@@ -23,4 +23,4 @@ Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
 - `src/config.ts` — every tuning number.
 - `src/main.ts` — game loop.
 
-Add `?seed=123` to the address to open a specific world.
+Add `#seed-123` to the address to open a specific world.

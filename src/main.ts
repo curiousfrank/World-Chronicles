@@ -11,10 +11,12 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const camera = new Camera();
 const renderer = new Renderer(canvas, camera);
 
-/** A seed from the address bar (?seed=123) or a fresh random one. */
+/** A seed from the address bar (#seed-123 or ?seed=123) or a fresh random one. */
 function initialSeed(): number {
-  const fromUrl = new URLSearchParams(location.search).get('seed');
-  const n = fromUrl === null ? NaN : Number(fromUrl);
+  const fromHash = /^#seed-(\d+)$/.exec(location.hash)?.[1];
+  const fromQuery = new URLSearchParams(location.search).get('seed');
+  const raw = fromHash ?? fromQuery;
+  const n = raw == null || raw === '' ? NaN : Number(raw);
   return Number.isFinite(n) ? n >>> 0 : randomSeed();
 }
 
@@ -32,9 +34,12 @@ const toolbar = new Toolbar(document.getElementById('toolbar')!, {
 function newWorld(seed: number): void {
   world = generateWorld(seed);
   toolbar.setSeed(seed);
-  const url = new URL(location.href);
-  url.searchParams.set('seed', String(seed));
-  history.replaceState(null, '', url);
+  try {
+    // Put the seed in the address so a world can be shared or reopened.
+    history.replaceState(null, '', `#seed-${seed}`);
+  } catch {
+    // Some embedded viewers do not allow this; the game works without it.
+  }
   camera.fit(world.width, world.height, canvas.width, canvas.height);
 }
 
