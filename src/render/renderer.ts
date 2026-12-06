@@ -1,8 +1,10 @@
 // Draws the world. Reads the simulation, never changes it.
 
 import type { World } from '../sim/world';
+import type { Sim } from '../sim/sim';
 import { Tile } from '../sim/tiles';
 import { Camera } from './camera';
+import { PeopleLayer } from './people';
 
 // Placeholder colours: simple flat squares, no art yet.
 const TILE_COLORS: Record<Tile, [number, number, number]> = {
@@ -13,11 +15,16 @@ const TILE_COLORS: Record<Tile, [number, number, number]> = {
   [Tile.Mountains]: [128, 122, 116],
 };
 
+const BAND_COLOR = '#f4efe2';
+const BAND_SPREAD = 0.9; // tiles
+const VILLAGE_SPREAD = 2.2; // tiles
+
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
   /** The map drawn once at 1 pixel per tile, then scaled up each frame. */
   private mapImage: HTMLCanvasElement | null = null;
   private mapWorld: World | null = null;
+  readonly people = new PeopleLayer();
 
   constructor(private canvas: HTMLCanvasElement, public camera: Camera) {
     const ctx = canvas.getContext('2d');
@@ -46,10 +53,12 @@ export class Renderer {
     return img;
   }
 
-  draw(world: World): void {
+  draw(sim: Sim, dtSeconds: number): void {
+    const world = sim.world;
     if (world !== this.mapWorld) {
       this.mapImage = this.buildMapImage(world);
       this.mapWorld = world;
+      this.people.clear();
     }
     const { ctx, canvas, camera } = this;
     ctx.fillStyle = '#1b2a44';
@@ -58,5 +67,65 @@ export class Renderer {
     ctx.imageSmoothingEnabled = false;
     const tl = camera.worldToScreen(0, 0);
     ctx.drawImage(this.mapImage!, tl.x, tl.y, world.width * camera.tilePx, world.height * camera.tilePx);
+
+    // Keep the wandering circles in step with what exists in the sim.
+    const alive = new Set<string>();
+    for (const b of sim.bands) alive.add('b' + b.id);
+    for (const v of sim.villages) alive.add('v' + v.id);
+    this.people.prune(alive);
+    this.people.update(dtSeconds, (key) => (key[0] === 'b' ? BAND_SPREAD : VILLAGE_SPREAD));
+
+    const r = Math.max(2, camera.tilePx * 0.16);
+
+    for (const v of sim.villages) this.drawVillage(v.id, v.x + 0.5, v.y + 0.5, v.population, v.color, v.name, r);
+    for (const b of sim.bands) this.drawGroup('b' + b.id, b.x, b.y, b.population, BAND_COLOR, BAND_SPREAD, r);
+  }
+
+  private drawGroup(key: string, cx: number, cy: number, population: number, color: string, spread: number, r: number): void {
+    const { ctx, camera } = this;
+    // Step 3: one circle per person, capped so huge villages stay readable.
+    // (Step 4 replaces this with the zoom rule.)
+    const count = Math.max(2, Math.min(population, 60));
+    const walkers = this.people.walkers(key, count, spread);
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = 1;
+    for (const w of walkers) {
+      const p = camera.worldToScreen(cx + w.ox, cy + w.oy);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  private drawVillage(id: number, cx: number, cy: number, population: number, color: string, name: string, r: number): void {
+    const { ctx, camera } = this;
+    const c = camera.worldToScreen(cx, cy);
+    // Village centre: a ring in the village colour.
+    const ring = Math.max(5, camera.tilePx * 0.7);
+    ctx.lineWidth = Math.max(2, camera.tilePx * 0.15);
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, ring + 1, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = color;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, ring, 0, Math.PI * 2);
+    ctx.stroke();
+
+    this.drawGroup('v' + id, cx, cy, population, color, VILLAGE_SPREAD, r);
+
+    // Name label above the village.
+    const fontPx = Math.max(11, Math.min(16, camera.tilePx * 0.9));
+    ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    const ly = c.y - VILLAGE_SPREAD * camera.tilePx - 4;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.strokeText(`${name} (${population})`, c.x, ly);
+    ctx.fillStyle = '#fff';
+    ctx.fillText(`${name} (${population})`, c.x, ly);
   }
 }

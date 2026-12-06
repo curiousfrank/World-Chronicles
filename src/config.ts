@@ -29,6 +29,21 @@ export const CONFIG = {
     mountains: 0,
   },
 
+  bands: {
+    dropSize: 20, // people in a band dropped by the player
+    minSettleSize: 6, // smaller bands cannot found a village
+    maxWalkTicks: 12, // a band walks at most 1 year before settling
+    walkTilesPerTick: 0.6, // walking speed
+    searchRange: 8, // how far (in tiles) a band looks for good land
+    foodRadius: 4, // land within this radius counts toward a site's food
+    joinVillageRadius: 4, // a band dropped this close to a village joins it
+  },
+
+  villages: {
+    // Distinct colours handed out to new villages, in order.
+    colors: ['#e6194b', '#f58231', '#ffe119', '#911eb4', '#46f0f0', '#f032e6', '#ffffff', '#fabebe', '#008080', '#e6beff', '#9a6324', '#800000', '#000075', '#ff8c69'],
+  },
+
   time: {
     ticksPerYear: 12, // 1 tick = 1 in-game month
     normalTicksPerSecond: 2,

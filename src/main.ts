@@ -2,7 +2,7 @@
 
 import './style.css';
 import { CONFIG } from './config';
-import { generateWorld, type World } from './sim/world';
+import { Sim } from './sim/sim';
 import { Camera } from './render/camera';
 import { Renderer } from './render/renderer';
 import { Toolbar } from './ui/toolbar';
@@ -25,22 +25,24 @@ function randomSeed(): number {
   return Math.floor(Math.random() * 1_000_000);
 }
 
-let world: World;
+let sim: Sim;
 
 const toolbar = new Toolbar(document.getElementById('toolbar')!, {
   onRegenerate: () => newWorld(randomSeed()),
+  onDropPeopleToggle: (active) => canvas.classList.toggle('dropping', active),
 });
 
 function newWorld(seed: number): void {
-  world = generateWorld(seed);
+  sim = new Sim(seed);
   toolbar.setSeed(seed);
+  toolbar.setYear(0);
   try {
     // Put the seed in the address so a world can be shared or reopened.
     history.replaceState(null, '', `#seed-${seed}`);
   } catch {
     // Some embedded viewers do not allow this; the game works without it.
   }
-  camera.fit(world.width, world.height, canvas.width, canvas.height);
+  camera.fit(sim.world.width, sim.world.height, canvas.width, canvas.height);
 }
 
 function resize(): void {
@@ -50,13 +52,16 @@ function resize(): void {
 }
 
 // --- Pan by dragging, zoom with the mouse wheel ---
+// A press that barely moves counts as a click (used to drop people).
 let dragging = false;
 let lastX = 0;
 let lastY = 0;
+let downX = 0;
+let downY = 0;
 canvas.addEventListener('pointerdown', (e) => {
   dragging = true;
-  lastX = e.clientX;
-  lastY = e.clientY;
+  lastX = downX = e.clientX;
+  lastY = downY = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
 canvas.addEventListener('pointermove', (e) => {
@@ -65,8 +70,17 @@ canvas.addEventListener('pointermove', (e) => {
   lastX = e.clientX;
   lastY = e.clientY;
 });
+canvas.addEventListener('pointerup', (e) => {
+  dragging = false;
+  const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
+  if (moved < 5 && toolbar.dropActive) {
+    const rect = canvas.getBoundingClientRect();
+    const p = camera.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    const problem = sim.dropBand(Math.floor(p.x), Math.floor(p.y));
+    if (problem) toolbar.showHint(problem);
+  }
+});
 const stopDrag = () => (dragging = false);
-canvas.addEventListener('pointerup', stopDrag);
 canvas.addEventListener('pointercancel', stopDrag);
 canvas.addEventListener(
   'wheel',
@@ -83,8 +97,25 @@ window.addEventListener('resize', resize);
 resize();
 newWorld(initialSeed());
 
-function frame(): void {
-  renderer.draw(world);
+// --- Game loop: fixed simulation ticks, drawing every frame ---
+let lastTime = performance.now();
+let tickAccumulator = 0;
+
+function frame(now: number): void {
+  const dt = Math.min(0.25, (now - lastTime) / 1000);
+  lastTime = now;
+  tickAccumulator += dt * CONFIG.time.normalTicksPerSecond;
+  while (tickAccumulator >= 1) {
+    sim.step();
+    tickAccumulator -= 1;
+  }
+  toolbar.setYear(sim.year);
+  renderer.draw(sim, dt);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// Escape leaves Drop People mode.
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && toolbar.dropActive) toolbar.setDropActive(false);
+});
