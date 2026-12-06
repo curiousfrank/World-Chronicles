@@ -39,6 +39,33 @@ export const CONFIG = {
     joinVillageRadius: 4, // a band dropped this close to a village joins it
   },
 
+  economy: {
+    workingShare: 0.6, // share of people who gather or farm
+    foodPerWorker: 2.5, // food one worker makes per year, if the land allows
+    foodEatenPerPerson: 1, // food one person eats per year
+    landRadius: 4, // a village farms land within this many tiles (until step 8)
+    startingFoodPerPerson: 0.5, // food a new village starts with, per settler
+    maxStoredYears: 2, // villages can store at most this many years of food
+    growthPerYear: 0.03, // population growth with food and room to spare
+    famineDeathShare: 0.5, // share of the unfed who die each month of famine
+  },
+
+  huts: {
+    peoplePerHut: 5,
+    builderShare: 0.25, // share of people who build
+    workMonthsPerHut: 10, // builder-months to put up one hut
+    buildWhenFullAbove: 0.8, // start a new hut when housing is this full
+  },
+
+  mood: {
+    start: 60,
+    base: 55, // mood with food just balanced and nobody dying
+    surplusBonusMax: 25, // most mood a big food surplus can add
+    shortageMax: 40, // most mood hunger can take away
+    deathPenaltyPerShare: 200, // mood lost per (deaths / population) this year
+    changePerMonth: 0.15, // how quickly mood drifts toward its target (0-1)
+  },
+
   villages: {
     // Distinct colours handed out to new villages, in order.
     colors: ['#e6194b', '#f58231', '#ffe119', '#911eb4', '#46f0f0', '#f032e6', '#ffffff', '#fabebe', '#008080', '#e6beff', '#9a6324', '#800000', '#000075', '#ff8c69'],
@@ -51,8 +78,12 @@ export const CONFIG = {
   },
 
   view: {
+    zoomedInTilePx: 16, // at this zoom or closer, 1 circle = 1 person
+    peoplePerCircleZoomedOut: 10,
+    minCirclesPerVillage: 2,
+    maxCircles: 2000,
     minTilePx: 3,
     maxTilePx: 48,
     zoomStep: 1.15,
   },
-} as const;
+};

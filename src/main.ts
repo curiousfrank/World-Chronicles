@@ -2,14 +2,17 @@
 
 import './style.css';
 import { CONFIG } from './config';
-import { Sim } from './sim/sim';
+import { Sim, type Village } from './sim/sim';
 import { Camera } from './render/camera';
-import { Renderer } from './render/renderer';
-import { Toolbar } from './ui/toolbar';
+import { Renderer, villageSpread } from './render/renderer';
+import { Toolbar, type Speed } from './ui/toolbar';
+import { InfoPanel } from './ui/infoPanel';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
+const mainEl = document.getElementById('main')!;
 const camera = new Camera();
 const renderer = new Renderer(canvas, camera);
+const info = new InfoPanel(mainEl);
 
 /** A seed from the address bar (#seed-123 or ?seed=123) or a fresh random one. */
 function initialSeed(): number {
@@ -26,14 +29,26 @@ function randomSeed(): number {
 }
 
 let sim: Sim;
+let ticksPerSecond: number = CONFIG.time.normalTicksPerSecond;
+
+/** What the player has clicked on, if anything. */
+type Selection = { kind: 'village'; id: number } | null;
+let selection: Selection = null;
 
 const toolbar = new Toolbar(document.getElementById('toolbar')!, {
   onRegenerate: () => newWorld(randomSeed()),
   onDropPeopleToggle: (active) => canvas.classList.toggle('dropping', active),
+  onSpeed: (speed: Speed) => {
+    ticksPerSecond = speed === 'pause' ? 0 : speed === 'fast' ? CONFIG.time.fastTicksPerSecond : CONFIG.time.normalTicksPerSecond;
+    renderer.walkSpeed = speed === 'pause' ? 0 : speed === 'fast' ? 2.5 : 1;
+  },
 });
+info.onClose = () => (selection = null);
 
 function newWorld(seed: number): void {
   sim = new Sim(seed);
+  selection = null;
+  info.hide();
   toolbar.setSeed(seed);
   toolbar.setYear(0);
   try {
@@ -51,8 +66,56 @@ function resize(): void {
   canvas.height = Math.max(1, Math.floor(rect.height));
 }
 
+// --- Clicking on things ---
+function villageAt(wx: number, wy: number): Village | null {
+  let best: Village | null = null;
+  let bestD = Infinity;
+  for (const v of sim.villages) {
+    const d = Math.hypot(v.x + 0.5 - wx, v.y + 0.5 - wy);
+    if (d <= villageSpread(v.huts) + 0.6 && d < bestD) {
+      best = v;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+function handleClick(sx: number, sy: number): void {
+  const p = camera.screenToWorld(sx, sy);
+  if (toolbar.dropActive) {
+    const problem = sim.dropBand(Math.floor(p.x), Math.floor(p.y));
+    if (problem) toolbar.showHint(problem);
+    return;
+  }
+  const v = villageAt(p.x, p.y);
+  selection = v ? { kind: 'village', id: v.id } : null;
+  if (!v) info.hide();
+  updateInfo();
+}
+
+function updateInfo(): void {
+  if (!selection) return;
+  const v = sim.villages.find((x) => x.id === selection!.id);
+  if (!v) {
+    info.show('Gone', [{ label: 'This village', value: 'has died out' }]);
+    return;
+  }
+  info.show(
+    v.name,
+    [
+      { label: 'Civilization', value: v.name },
+      { label: 'Chief', value: 'none yet' },
+      { label: 'Population', value: String(v.population) },
+      { label: 'Food', value: `${Math.floor(v.food)} (${v.surplus >= 0 ? '+' : ''}${v.surplus.toFixed(0)}/yr)` },
+      { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
+      { label: 'Mood', value: `${Math.round(v.mood)} / 100` },
+    ],
+    v.color,
+  );
+}
+
 // --- Pan by dragging, zoom with the mouse wheel ---
-// A press that barely moves counts as a click (used to drop people).
+// A press that barely moves counts as a click.
 let dragging = false;
 let lastX = 0;
 let lastY = 0;
@@ -72,16 +135,12 @@ canvas.addEventListener('pointermove', (e) => {
 });
 canvas.addEventListener('pointerup', (e) => {
   dragging = false;
-  const moved = Math.hypot(e.clientX - downX, e.clientY - downY);
-  if (moved < 5 && toolbar.dropActive) {
+  if (Math.hypot(e.clientX - downX, e.clientY - downY) < 5) {
     const rect = canvas.getBoundingClientRect();
-    const p = camera.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
-    const problem = sim.dropBand(Math.floor(p.x), Math.floor(p.y));
-    if (problem) toolbar.showHint(problem);
+    handleClick(e.clientX - rect.left, e.clientY - rect.top);
   }
 });
-const stopDrag = () => (dragging = false);
-canvas.addEventListener('pointercancel', stopDrag);
+canvas.addEventListener('pointercancel', () => (dragging = false));
 canvas.addEventListener(
   'wheel',
   (e) => {
@@ -93,6 +152,15 @@ canvas.addEventListener(
   { passive: false },
 );
 
+window.addEventListener('keydown', (e) => {
+  if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  if (e.key === 'Escape' && toolbar.dropActive) toolbar.setDropActive(false);
+  if (e.key === ' ') {
+    e.preventDefault();
+    toolbar.setSpeed(toolbar.speed === 'pause' ? 'normal' : 'pause');
+  }
+});
+
 window.addEventListener('resize', resize);
 resize();
 newWorld(initialSeed());
@@ -100,22 +168,26 @@ newWorld(initialSeed());
 // --- Game loop: fixed simulation ticks, drawing every frame ---
 let lastTime = performance.now();
 let tickAccumulator = 0;
+let infoTimer = 0;
 
 function frame(now: number): void {
   const dt = Math.min(0.25, (now - lastTime) / 1000);
   lastTime = now;
-  tickAccumulator += dt * CONFIG.time.normalTicksPerSecond;
+  tickAccumulator += dt * ticksPerSecond;
   while (tickAccumulator >= 1) {
     sim.step();
     tickAccumulator -= 1;
   }
   toolbar.setYear(sim.year);
   renderer.draw(sim, dt);
+  infoTimer += dt;
+  if (infoTimer > 0.25) {
+    infoTimer = 0;
+    updateInfo();
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
 
-// Escape leaves Drop People mode.
-window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && toolbar.dropActive) toolbar.setDropActive(false);
-});
+// Handy for testing from the browser console.
+(window as unknown as { game: unknown }).game = { get sim() { return sim; }, camera, renderer };

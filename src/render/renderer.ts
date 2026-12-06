@@ -1,7 +1,8 @@
 // Draws the world. Reads the simulation, never changes it.
 
 import type { World } from '../sim/world';
-import type { Sim } from '../sim/sim';
+import type { Sim, Village } from '../sim/sim';
+import { CONFIG } from '../config';
 import { Tile } from '../sim/tiles';
 import { Camera } from './camera';
 import { PeopleLayer } from './people';
@@ -17,7 +18,24 @@ const TILE_COLORS: Record<Tile, [number, number, number]> = {
 
 const BAND_COLOR = '#f4efe2';
 const BAND_SPREAD = 0.9; // tiles
-const VILLAGE_SPREAD = 2.2; // tiles
+
+/** How far a village's people and huts spread, in tiles. */
+export function villageSpread(huts: number): number {
+  return 1.2 + Math.sqrt(huts) * 0.32;
+}
+
+/** Hut positions around a village centre (a fixed spiral, so huts don't jump). */
+function hutOffset(i: number): [number, number] {
+  const golden = 2.39996;
+  const d = 0.9 + Math.sqrt(i + 1) * 0.32;
+  return [Math.cos(i * golden) * d, Math.sin(i * golden) * d];
+}
+
+function shade(hex: string, amt: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v: number) => Math.max(0, Math.min(255, v + amt));
+  return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
 
 export class Renderer {
   private ctx: CanvasRenderingContext2D;
@@ -73,19 +91,61 @@ export class Renderer {
     for (const b of sim.bands) alive.add('b' + b.id);
     for (const v of sim.villages) alive.add('v' + v.id);
     this.people.prune(alive);
-    this.people.update(dtSeconds, (key) => (key[0] === 'b' ? BAND_SPREAD : VILLAGE_SPREAD));
+    const spreads = new Map<string, number>();
+    for (const v of sim.villages) spreads.set('v' + v.id, villageSpread(v.huts));
+    this.people.update(dtSeconds * this.walkSpeed, (key) => spreads.get(key) ?? BAND_SPREAD);
 
     const r = Math.max(2, camera.tilePx * 0.16);
 
-    for (const v of sim.villages) this.drawVillage(v.id, v.x + 0.5, v.y + 0.5, v.population, v.color, v.name, r);
+    // The zoom rule: how many people one circle stands for.
+    const v = CONFIG.view;
+    let perCircle = camera.tilePx >= v.zoomedInTilePx ? 1 : v.peoplePerCircleZoomedOut;
+    const circlesAt = (per: number) => {
+      let n = 0;
+      for (const vil of sim.villages) n += Math.max(v.minCirclesPerVillage, Math.ceil(vil.population / per));
+      for (const b of sim.bands) n += Math.max(v.minCirclesPerVillage, Math.ceil(b.population / per));
+      return n;
+    };
+    while (circlesAt(perCircle) > v.maxCircles) perCircle *= 1.5;
+    this.peoplePerCircle = perCircle;
+    this.circlesDrawn = 0;
+
+    for (const vil of sim.villages) this.drawHuts(vil.x + 0.5, vil.y + 0.5, vil.huts, vil.color);
+    for (const vil of sim.villages) this.drawVillage(vil, r);
     for (const b of sim.bands) this.drawGroup('b' + b.id, b.x, b.y, b.population, BAND_COLOR, BAND_SPREAD, r);
+    for (const vil of sim.villages) this.drawLabel(vil);
+  }
+
+  /** Visual walking speed; set from the game speed so people hurry at fast speed. */
+  walkSpeed = 1;
+  peoplePerCircle = 10;
+  circlesDrawn = 0;
+
+  private drawHuts(cx: number, cy: number, huts: number, color: string): void {
+    const { ctx, camera } = this;
+    const size = Math.max(2.5, camera.tilePx * 0.32);
+    // Brown huts with a roof edge in the village colour.
+    ctx.fillStyle = '#8a6440';
+    ctx.strokeStyle = shade(color, -30);
+    ctx.lineWidth = Math.max(1, size * 0.3);
+    for (let i = 0; i < huts; i++) {
+      const [ox, oy] = hutOffset(i);
+      const p = camera.worldToScreen(cx + ox, cy + oy);
+      // A small triangle: the placeholder hut.
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y - size);
+      ctx.lineTo(p.x + size, p.y + size * 0.7);
+      ctx.lineTo(p.x - size, p.y + size * 0.7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   }
 
   private drawGroup(key: string, cx: number, cy: number, population: number, color: string, spread: number, r: number): void {
     const { ctx, camera } = this;
-    // Step 3: one circle per person, capped so huge villages stay readable.
-    // (Step 4 replaces this with the zoom rule.)
-    const count = Math.max(2, Math.min(population, 60));
+    const count = population <= 0 ? 0 : Math.max(CONFIG.view.minCirclesPerVillage, Math.ceil(population / this.peoplePerCircle));
+    this.circlesDrawn += count;
     const walkers = this.people.walkers(key, count, spread);
     ctx.fillStyle = color;
     ctx.strokeStyle = 'rgba(0,0,0,0.55)';
@@ -99,8 +159,11 @@ export class Renderer {
     }
   }
 
-  private drawVillage(id: number, cx: number, cy: number, population: number, color: string, name: string, r: number): void {
+  private drawVillage(vil: Village, r: number): void {
     const { ctx, camera } = this;
+    const cx = vil.x + 0.5;
+    const cy = vil.y + 0.5;
+    const color = vil.color;
     const c = camera.worldToScreen(cx, cy);
     // Village centre: a ring in the village colour.
     const ring = Math.max(5, camera.tilePx * 0.7);
@@ -114,18 +177,22 @@ export class Renderer {
     ctx.arc(c.x, c.y, ring, 0, Math.PI * 2);
     ctx.stroke();
 
-    this.drawGroup('v' + id, cx, cy, population, color, VILLAGE_SPREAD, r);
+    this.drawGroup('v' + vil.id, cx, cy, vil.population, color, villageSpread(vil.huts), r);
+  }
 
-    // Name label above the village.
+  private drawLabel(vil: Village): void {
+    const { ctx, camera } = this;
+    const c = camera.worldToScreen(vil.x + 0.5, vil.y + 0.5);
     const fontPx = Math.max(11, Math.min(16, camera.tilePx * 0.9));
     ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'bottom';
-    const ly = c.y - VILLAGE_SPREAD * camera.tilePx - 4;
+    const ly = c.y - villageSpread(vil.huts) * camera.tilePx - 4;
+    const text = `${vil.name} (${vil.population})`;
     ctx.lineWidth = 3;
     ctx.strokeStyle = 'rgba(0,0,0,0.7)';
-    ctx.strokeText(`${name} (${population})`, c.x, ly);
+    ctx.strokeText(text, c.x, ly);
     ctx.fillStyle = '#fff';
-    ctx.fillText(`${name} (${population})`, c.x, ly);
+    ctx.fillText(text, c.x, ly);
   }
 }

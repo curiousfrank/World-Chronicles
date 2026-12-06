@@ -36,6 +36,18 @@ export interface Village {
   /** 0-100, from food and recent deaths. */
   mood: number;
   foundedTick: number;
+  /** Builder-months put into the hut under construction. */
+  buildProgress: number;
+  /** Fractional births carried over between months. */
+  birthProgress: number;
+  /** People who died this year (famine etc.), for mood. */
+  deathsThisYear: number;
+  /** Food made minus food eaten, per year, at the last update. */
+  surplus: number;
+  /** Food the village's land can give per year at most. */
+  landFood: number;
+  /** Highest population milestone reached (for the Chronicle later). */
+  peakPopulation: number;
 }
 
 /** Things that happened this tick, for the UI (and later the Chronicle). */
@@ -43,7 +55,10 @@ export type SimEvent =
   | { kind: 'bandDropped'; tick: number; bandId: number; x: number; y: number; population: number }
   | { kind: 'bandJoined'; tick: number; bandId: number; villageId: number; population: number }
   | { kind: 'bandDiedOut'; tick: number; bandId: number }
-  | { kind: 'villageFounded'; tick: number; villageId: number; bandId: number };
+  | { kind: 'villageFounded'; tick: number; villageId: number; bandId: number }
+  | { kind: 'famine'; tick: number; villageId: number; deaths: number }
+  | { kind: 'villageDiedOut'; tick: number; villageId: number; name: string }
+  | { kind: 'hutBuilt'; tick: number; villageId: number; huts: number };
 
 export class Sim {
   readonly world: World;
@@ -101,7 +116,93 @@ export class Sim {
   step(): void {
     this.events = [];
     this.updateBands();
+    for (const v of [...this.villages]) this.updateVillage(v);
     this.tick++;
+    if (this.tick % CONFIG.time.ticksPerYear === 0) {
+      for (const v of this.villages) v.deathsThisYear = 0;
+    }
+  }
+
+  /** People who can live in a village's huts. */
+  housing(v: Village): number {
+    return v.huts * CONFIG.huts.peoplePerHut;
+  }
+
+  /** Food a village makes per year right now. */
+  foodProduced(v: Village): number {
+    const e = CONFIG.economy;
+    const workers = v.population * e.workingShare;
+    return Math.min(v.landFood, workers * e.foodPerWorker);
+  }
+
+  /** One month of life in a village: eat, store, grow or starve, build, feel. */
+  private updateVillage(v: Village): void {
+    const e = CONFIG.economy;
+    const months = CONFIG.time.ticksPerYear;
+
+    // Food.
+    const produced = this.foodProduced(v);
+    const eaten = v.population * e.foodEatenPerPerson;
+    v.surplus = produced - eaten;
+    v.food += v.surplus / months;
+    v.food = Math.min(v.food, v.population * e.foodEatenPerPerson * e.maxStoredYears);
+
+    // Famine: when stores run out, some of the unfed die.
+    if (v.food < 0) {
+      const unfed = Math.min(v.population, (-v.food / e.foodEatenPerPerson) * months);
+      const deaths = Math.min(v.population, Math.max(1, Math.round(unfed * e.famineDeathShare / months)));
+      v.population -= deaths;
+      v.deathsThisYear += deaths;
+      v.food = 0;
+      this.events.push({ kind: 'famine', tick: this.tick, villageId: v.id, deaths });
+    }
+
+    // Growth: only with food to spare and room in the huts.
+    if (v.surplus > 0 && v.food > 0 && v.population < this.housing(v)) {
+      v.birthProgress += (v.population * e.growthPerYear) / months;
+      const births = Math.min(Math.floor(v.birthProgress), this.housing(v) - v.population);
+      if (births > 0) {
+        v.population += births;
+        v.birthProgress -= births;
+      }
+    } else {
+      v.birthProgress = 0;
+    }
+    v.peakPopulation = Math.max(v.peakPopulation, v.population);
+
+    // Building: a new hut when nearly full and there is food to spare,
+    // or whenever people have no roof at all.
+    const h = CONFIG.huts;
+    const crowded = v.population > this.housing(v);
+    const nearlyFull = v.population >= this.housing(v) * h.buildWhenFullAbove;
+    if (crowded || (nearlyFull && v.surplus > 0 && v.food > 0)) {
+      v.buildProgress += v.population * h.builderShare;
+      if (v.buildProgress >= h.workMonthsPerHut) {
+        v.buildProgress -= h.workMonthsPerHut;
+        v.huts++;
+        this.events.push({ kind: 'hutBuilt', tick: this.tick, villageId: v.id, huts: v.huts });
+      }
+    } else {
+      v.buildProgress = 0;
+    }
+
+    // Mood drifts toward a target set by food and recent deaths.
+    const m = CONFIG.mood;
+    const perPerson = v.population > 0 ? v.surplus / (v.population * e.foodEatenPerPerson) : 0;
+    let target = m.base;
+    target += perPerson >= 0 ? Math.min(m.surplusBonusMax, perPerson * 100) : -Math.min(m.shortageMax, -perPerson * 100);
+    if (v.food <= 0 && v.surplus < 0) target -= m.shortageMax / 2;
+    target -= (v.deathsThisYear / Math.max(1, v.population)) * m.deathPenaltyPerShare;
+    target = Math.max(0, Math.min(100, target));
+    v.mood += (target - v.mood) * m.changePerMonth;
+    v.mood = Math.max(0, Math.min(100, v.mood));
+
+    // Nobody left.
+    if (v.population <= 0) {
+      v.population = 0;
+      this.villages = this.villages.filter((x) => x !== v);
+      this.events.push({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, name: v.name });
+    }
   }
 
   private updateBands(): void {
@@ -109,7 +210,7 @@ export class Sim {
     for (const band of [...this.bands]) {
       band.ticksWalked++;
       // Walk along the path.
-      let budget: number = speed;
+      let budget = speed;
       while (budget > 0 && band.path.length > 0) {
         const next = band.path[0];
         const tx = next.x + 0.5;
@@ -161,10 +262,16 @@ export class Sim {
       x: tx,
       y: ty,
       population: band.population,
-      food: 0,
+      food: band.population * CONFIG.economy.startingFoodPerPerson,
       huts: 0,
-      mood: 60,
+      mood: CONFIG.mood.start,
       foundedTick: this.tick,
+      buildProgress: 0,
+      birthProgress: 0,
+      deathsThisYear: 0,
+      surplus: 0,
+      landFood: this.siteFood(tx, ty, CONFIG.economy.landRadius),
+      peakPopulation: band.population,
     };
     this.villages.push(village);
     this.events.push({ kind: 'villageFounded', tick: this.tick, villageId: village.id, bandId: band.id });
@@ -172,6 +279,7 @@ export class Sim {
 
   private joinVillage(band: Band, village: Village): void {
     village.population += band.population;
+    village.food += band.population * CONFIG.economy.startingFoodPerPerson;
     this.bands = this.bands.filter((b) => b !== band);
     this.events.push({ kind: 'bandJoined', tick: this.tick, bandId: band.id, villageId: village.id, population: band.population });
   }
@@ -192,8 +300,7 @@ export class Sim {
   }
 
   /** Total food value of walkable land within the food radius of a tile. */
-  siteFood(x: number, y: number): number {
-    const r = CONFIG.bands.foodRadius;
+  siteFood(x: number, y: number, r: number = CONFIG.bands.foodRadius): number {
     let sum = 0;
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
