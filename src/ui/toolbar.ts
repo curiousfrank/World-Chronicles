@@ -1,10 +1,19 @@
 // Toolbar: buttons and the on-screen labels.
 
 export type Speed = 'pause' | 'normal' | 'fast';
+export type Tool = 'none' | 'drop' | 'food' | 'drought' | 'lightning';
+
+const TOOL_HINTS: Record<Tool, string> = {
+  none: '',
+  drop: 'Click on land to drop a band of people.',
+  food: 'Click on villages to send them food.',
+  drought: 'Click to bring a 3-year drought.',
+  lightning: 'Click to strike with lightning.',
+};
 
 export interface ToolbarHandlers {
   onRegenerate: () => void;
-  onDropPeopleToggle: (active: boolean) => void;
+  onTool: (tool: Tool) => void;
   onSpeed: (speed: Speed) => void;
   onChronicleToggle: (visible: boolean) => void;
 }
@@ -12,11 +21,11 @@ export interface ToolbarHandlers {
 export class Toolbar {
   private seedLabel: HTMLElement;
   private yearLabel: HTMLElement;
-  private dropBtn: HTMLButtonElement;
   private hint: HTMLElement;
   private speedBtns: Record<Speed, HTMLButtonElement>;
+  private toolBtns: Partial<Record<Tool, HTMLButtonElement>>;
   private hintTimer = 0;
-  dropActive = false;
+  tool: Tool = 'none';
   speed: Speed = 'normal';
 
   constructor(root: HTMLElement, private handlers: ToolbarHandlers) {
@@ -25,13 +34,17 @@ export class Toolbar {
       <button id="btn-regenerate" title="Make a brand new random world">Regenerate</button>
       <span class="sep"></span>
       <button id="btn-drop" title="Then click on land to drop a band of 20 people">Drop People</button>
+      <span class="group">
+        <button id="btn-food" title="Adds a year of stored food to villages in the circle">Spawn Food</button>
+        <button id="btn-drought" title="Land in the circle gives half its food for 3 years">Drought</button>
+        <button id="btn-lightning" title="Burns 1-3 huts; may kill a chief in the circle">Lightning</button>
+      </span>
       <span class="sep"></span>
       <span class="group">
         <button id="btn-pause" title="Pause (Space)">❚❚ Pause</button>
         <button id="btn-normal" title="Normal speed">▶ Normal</button>
         <button id="btn-fast" title="Fast speed">▶▶ Fast</button>
       </span>
-      <span id="hint" class="hint"></span>
       <span class="spacer"></span>
       <button id="btn-chronicle" class="active" title="Show or hide the Chronicle">Chronicle</button>
       <span class="label">Year <b id="year-label">0</b></span>
@@ -39,24 +52,34 @@ export class Toolbar {
     `;
     this.seedLabel = root.querySelector('#seed-label')!;
     this.yearLabel = root.querySelector('#year-label')!;
-    this.hint = root.querySelector('#hint')!;
-    this.dropBtn = root.querySelector('#btn-drop')!;
+    // The hint floats over the top of the map so the toolbar never wraps.
+    this.hint = document.createElement('div');
+    this.hint.className = 'hint empty';
+    document.getElementById('main')!.appendChild(this.hint);
     this.speedBtns = {
       pause: root.querySelector('#btn-pause')!,
       normal: root.querySelector('#btn-normal')!,
       fast: root.querySelector('#btn-fast')!,
     };
+    this.toolBtns = {
+      drop: root.querySelector('#btn-drop')!,
+      food: root.querySelector('#btn-food')!,
+      drought: root.querySelector('#btn-drought')!,
+      lightning: root.querySelector('#btn-lightning')!,
+    };
     root.querySelector('#btn-regenerate')!.addEventListener('click', handlers.onRegenerate);
-    this.dropBtn.addEventListener('click', () => this.setDropActive(!this.dropActive));
+    for (const t of Object.keys(this.toolBtns) as Tool[]) {
+      this.toolBtns[t]!.addEventListener('click', () => this.setTool(this.tool === t ? 'none' : t));
+    }
+    for (const s of ['pause', 'normal', 'fast'] as Speed[]) {
+      this.speedBtns[s].addEventListener('click', () => this.setSpeed(s));
+    }
     const chronBtn = root.querySelector('#btn-chronicle') as HTMLButtonElement;
     chronBtn.addEventListener('click', () => {
       const on = !chronBtn.classList.contains('active');
       chronBtn.classList.toggle('active', on);
       handlers.onChronicleToggle(on);
     });
-    for (const s of ['pause', 'normal', 'fast'] as Speed[]) {
-      this.speedBtns[s].addEventListener('click', () => this.setSpeed(s));
-    }
     this.setSpeed('normal');
   }
 
@@ -66,21 +89,20 @@ export class Toolbar {
     this.handlers.onSpeed(speed);
   }
 
-  setDropActive(active: boolean): void {
-    this.dropActive = active;
-    this.dropBtn.classList.toggle('active', active);
-    this.showHint(active ? 'Click on land to drop a band of people.' : '', active ? 0 : 1);
-    this.handlers.onDropPeopleToggle(active);
+  setTool(tool: Tool): void {
+    this.tool = tool;
+    for (const t of Object.keys(this.toolBtns) as Tool[]) this.toolBtns[t]!.classList.toggle('active', t === tool);
+    this.showHint(TOOL_HINTS[tool], 0);
+    this.handlers.onTool(tool);
   }
 
   /** Show a short message next to the buttons. seconds = 0 keeps it until replaced. */
   showHint(text: string, seconds = 3): void {
     this.hint.textContent = text;
+    this.hint.classList.toggle('empty', !text);
     window.clearTimeout(this.hintTimer);
     if (seconds > 0 && text) {
-      this.hintTimer = window.setTimeout(() => {
-        this.hint.textContent = this.dropActive ? 'Click on land to drop a band of people.' : '';
-      }, seconds * 1000);
+      this.hintTimer = window.setTimeout(() => this.showHint(TOOL_HINTS[this.tool], 0), seconds * 1000);
     }
   }
 

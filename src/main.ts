@@ -5,7 +5,7 @@ import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
 import { Camera } from './render/camera';
 import { Renderer, villageSpread } from './render/renderer';
-import { Toolbar, type Speed } from './ui/toolbar';
+import { Toolbar, type Speed, type Tool } from './ui/toolbar';
 import { InfoPanel, type InfoRow } from './ui/infoPanel';
 import { ChroniclePanel } from './ui/chroniclePanel';
 
@@ -40,7 +40,10 @@ let selection: Selection = null;
 
 const toolbar = new Toolbar(document.getElementById('toolbar')!, {
   onRegenerate: () => newWorld(randomSeed()),
-  onDropPeopleToggle: (active) => canvas.classList.toggle('dropping', active),
+  onTool: (tool: Tool) => {
+    canvas.classList.toggle('dropping', tool !== 'none');
+    if (tool === 'none' || tool === 'drop') renderer.brush = null;
+  },
   onChronicleToggle: (visible: boolean) => {
     chroniclePanel.setVisible(visible);
     resize();
@@ -89,11 +92,30 @@ function villageAt(wx: number, wy: number): Village | null {
 
 function handleClick(sx: number, sy: number): void {
   const p = camera.screenToWorld(sx, sy);
-  if (toolbar.dropActive) {
-    const problem = sim.dropBand(Math.floor(p.x), Math.floor(p.y));
-    if (problem) toolbar.showHint(problem);
-    sim.flushPlayerActions();
-    return;
+  const r = CONFIG.powers.brushRadius;
+  switch (toolbar.tool) {
+    case 'drop': {
+      const problem = sim.dropBand(Math.floor(p.x), Math.floor(p.y));
+      if (problem) toolbar.showHint(problem);
+      sim.flushPlayerActions();
+      return;
+    }
+    case 'food': {
+      const hit = sim.spawnFood(p.x, p.y, r);
+      renderer.effects.food(p.x, p.y, r);
+      toolbar.showHint(hit.length ? `Food sent to ${hit.map((v) => v.name).join(', ')}.` : 'No village there. The food went to waste.');
+      return;
+    }
+    case 'drought': {
+      sim.drought(p.x, p.y, r);
+      renderer.effects.drought(p.x, p.y, r);
+      return;
+    }
+    case 'lightning': {
+      const hits = sim.lightning(p.x, p.y, r);
+      renderer.effects.lightning(p.x, p.y, r, hits.map((h) => ({ x: h.village.x + 0.5, y: h.village.y + 0.5 })));
+      return;
+    }
   }
   // Chiefs first: they sit on top of their village.
   const chiefHitTiles = Math.max(0.5, 7 / camera.tilePx);
@@ -181,7 +203,14 @@ canvas.addEventListener('pointerdown', (e) => {
   lastY = downY = e.clientY;
   canvas.setPointerCapture(e.pointerId);
 });
+const BRUSH_COLORS: Partial<Record<Tool, string>> = { food: '#ffd65a', drought: '#ff9a3c', lightning: '#cfe6ff' };
 canvas.addEventListener('pointermove', (e) => {
+  const color = BRUSH_COLORS[toolbar.tool];
+  if (color) {
+    const rect = canvas.getBoundingClientRect();
+    const p = camera.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
+    renderer.brush = { x: p.x, y: p.y, r: CONFIG.powers.brushRadius, color };
+  }
   if (!dragging) return;
   camera.panByPixels(e.clientX - lastX, e.clientY - lastY);
   lastX = e.clientX;
@@ -195,6 +224,7 @@ canvas.addEventListener('pointerup', (e) => {
   }
 });
 canvas.addEventListener('pointercancel', () => (dragging = false));
+canvas.addEventListener('pointerleave', () => (renderer.brush = null));
 canvas.addEventListener(
   'wheel',
   (e) => {
@@ -208,7 +238,7 @@ canvas.addEventListener(
 
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).tagName === 'INPUT') return;
-  if (e.key === 'Escape' && toolbar.dropActive) toolbar.setDropActive(false);
+  if (e.key === 'Escape' && toolbar.tool !== 'none') toolbar.setTool('none');
   if (e.key === ' ') {
     e.preventDefault();
     toolbar.setSpeed(toolbar.speed === 'pause' ? 'normal' : 'pause');

@@ -6,6 +6,7 @@ import { CONFIG } from '../config';
 import { Tile } from '../sim/tiles';
 import { Camera } from './camera';
 import { PeopleLayer } from './people';
+import { Effects } from './effects';
 
 // Placeholder colours: simple flat squares, no art yet.
 const TILE_COLORS: Record<Tile, [number, number, number]> = {
@@ -43,6 +44,9 @@ export class Renderer {
   private mapImage: HTMLCanvasElement | null = null;
   private mapWorld: World | null = null;
   readonly people = new PeopleLayer();
+  readonly effects = new Effects();
+  /** Circle showing where a god power will land, if one is selected. */
+  brush: { x: number; y: number; r: number; color: string } | null = null;
 
   constructor(private canvas: HTMLCanvasElement, public camera: Camera) {
     const ctx = canvas.getContext('2d');
@@ -77,6 +81,7 @@ export class Renderer {
       this.mapImage = this.buildMapImage(world);
       this.mapWorld = world;
       this.people.clear();
+      this.effects.clear();
     }
     const { ctx, canvas, camera } = this;
     ctx.fillStyle = '#1b2a44';
@@ -85,6 +90,8 @@ export class Renderer {
     ctx.imageSmoothingEnabled = false;
     const tl = camera.worldToScreen(0, 0);
     ctx.drawImage(this.mapImage!, tl.x, tl.y, world.width * camera.tilePx, world.height * camera.tilePx);
+
+    this.drawDrought(sim);
 
     // Keep the wandering circles in step with what exists in the sim.
     const alive = new Set<string>();
@@ -130,6 +137,34 @@ export class Renderer {
     }
     for (const b of sim.bands) this.drawChief('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
     for (const vil of sim.villages) this.drawLabel(vil);
+
+    this.effects.draw(ctx, camera, dtSeconds);
+    if (this.brush) {
+      const b = this.brush;
+      const c = camera.worldToScreen(b.x, b.y);
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = b.color;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, b.r * camera.tilePx, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  /** Tiles in a drought get a dry, cracked-brown tint. */
+  private drawDrought(sim: Sim): void {
+    const { ctx, camera } = this;
+    const { width, height } = sim.world;
+    const px = camera.tilePx;
+    ctx.fillStyle = 'rgba(176, 112, 40, 0.55)';
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (!sim.inDrought(x, y)) continue;
+        const p = camera.worldToScreen(x, y);
+        ctx.fillRect(p.x, p.y, px + 0.5, px + 0.5);
+      }
+    }
   }
 
   /** Where each chief was drawn last frame, in world tiles, for clicking. */

@@ -132,6 +132,8 @@ export class Sim {
   characters = new Map<number, Character>();
   events: SimEvent[] = [];
   readonly chronicle: Chronicle;
+  /** Per tile: the tick a drought there ends (0 = no drought). */
+  readonly droughtUntil: Int32Array;
   /** Events from player actions between ticks, written at the next tick. */
   private pendingEvents: SimEvent[] = [];
   private nextId = 1;
@@ -142,6 +144,7 @@ export class Sim {
     // A separate random stream from world generation, still fixed by the seed.
     this.rng = new Rng((seed ^ 0x9e3779b9) >>> 0);
     this.chronicle = new Chronicle(seed);
+    this.droughtUntil = new Int32Array(this.world.width * this.world.height);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -217,6 +220,7 @@ export class Sim {
   step(): void {
     this.events = [];
     this.updateBands();
+    this.refreshLandFood(); // cheap, and picks up droughts starting or ending
     for (const v of [...this.villages]) this.updateVillage(v);
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
@@ -284,8 +288,9 @@ export class Sim {
     const produced = this.foodProduced(v);
     const eaten = v.population * e.foodEatenPerPerson;
     v.surplus = produced - eaten;
-    v.food += v.surplus / months;
-    v.food = Math.min(v.food, v.population * e.foodEatenPerPerson * e.maxStoredYears);
+    // Stores are capped, but a gift of food from the gods is never thrown away.
+    const cap = v.population * e.foodEatenPerPerson * e.maxStoredYears;
+    v.food = v.surplus > 0 ? Math.min(v.food + v.surplus / months, Math.max(cap, v.food)) : v.food + v.surplus / months;
 
     // Famine: when stores run out, some of the unfed die.
     if (v.food < 0) {
@@ -593,17 +598,123 @@ export class Sim {
     return best;
   }
 
+  /** Food one tile gives per year right now (halved in a drought). */
+  tileFood(x: number, y: number): number {
+    if (x < 0 || y < 0 || x >= this.world.width || y >= this.world.height) return 0;
+    const t = tileAt(this.world, x, y);
+    let f = CONFIG.tileFood[TILE_NAMES[t] as keyof typeof CONFIG.tileFood];
+    if (this.droughtUntil[y * this.world.width + x] > this.tick) f *= CONFIG.powers.droughtFoodFactor;
+    return f;
+  }
+
+  inDrought(x: number, y: number): boolean {
+    return this.droughtUntil[y * this.world.width + x] > this.tick;
+  }
+
   /** Total food value of land within a radius of a tile. */
   siteFood(x: number, y: number, r: number = CONFIG.bands.foodRadius): number {
     let sum = 0;
     for (let dy = -r; dy <= r; dy++) {
       for (let dx = -r; dx <= r; dx++) {
         if (dx * dx + dy * dy > r * r) continue;
-        const t = tileAt(this.world, x + dx, y + dy);
-        sum += CONFIG.tileFood[TILE_NAMES[t] as keyof typeof CONFIG.tileFood];
+        sum += this.tileFood(x + dx, y + dy);
       }
     }
     return sum;
+  }
+
+  /** Recompute what each village's land can give (after droughts start or end). */
+  refreshLandFood(): void {
+    for (const v of this.villages) v.landFood = this.siteFood(v.x, v.y, CONFIG.economy.landRadius);
+  }
+
+  // ---------------------------------------------------------------- god powers
+
+  villagesInBrush(x: number, y: number, r: number): Village[] {
+    return this.villages.filter((v) => Math.hypot(v.x + 0.5 - x, v.y + 0.5 - y) <= r);
+  }
+
+  /** Nearest village name, for describing where something happened. */
+  private placeNear(x: number, y: number): string {
+    const v = this.nearestVillage(x, y);
+    return v && dist(v, { x, y }) < 15 ? `near ${v.name}` : 'on empty land';
+  }
+
+  /** Spawn Food: stored food appears in every village in the brush. */
+  spawnFood(x: number, y: number, r: number = CONFIG.powers.brushRadius): Village[] {
+    const hit = this.villagesInBrush(x, y, r);
+    for (const v of hit) v.food += v.population * CONFIG.economy.foodEatenPerPerson * CONFIG.powers.spawnFoodYears;
+    const names = hit.map((v) => v.name);
+    const text =
+      names.length > 0
+        ? this.rng.pick([
+            `Food fell from the sky over ${listNames(names)}. The people filled their stores and gave thanks.`,
+            `The gods sent a great harvest to ${listNames(names)}.`,
+            `Baskets of grain and fruit appeared in ${listNames(names)}, a gift from the heavens.`,
+          ])
+        : `The gods scattered food ${this.placeNear(x, y)}, but no one was there to gather it.`;
+    this.emit({ kind: 'godPower', tick: this.tick, text });
+    this.flushChronicle();
+    return hit;
+  }
+
+  /** Drought: land in the brush gives half its food for a few years. */
+  drought(x: number, y: number, r: number = CONFIG.powers.brushRadius): Village[] {
+    const until = this.tick + CONFIG.powers.droughtYears * CONFIG.time.ticksPerYear;
+    const { width, height } = this.world;
+    for (let ty = Math.floor(y - r); ty <= Math.ceil(y + r); ty++) {
+      for (let tx = Math.floor(x - r); tx <= Math.ceil(x + r); tx++) {
+        if (tx < 0 || ty < 0 || tx >= width || ty >= height) continue;
+        if (Math.hypot(tx + 0.5 - x, ty + 0.5 - y) > r) continue;
+        this.droughtUntil[ty * width + tx] = Math.max(this.droughtUntil[ty * width + tx], until);
+      }
+    }
+    this.refreshLandFood();
+    // Villages whose farmland the drought touches.
+    const hit = this.villages.filter((v) => Math.hypot(v.x + 0.5 - x, v.y + 0.5 - y) <= r + CONFIG.economy.landRadius);
+    const names = hit.map((v) => v.name);
+    const yrs = CONFIG.powers.droughtYears;
+    const text =
+      names.length > 0
+        ? this.rng.pick([
+            `The gods withheld the rain. A ${yrs}-year drought fell on the fields of ${listNames(names)}.`,
+            `The sky dried up over ${listNames(names)}, and the crops withered.`,
+            `A curse of dry winds came to ${listNames(names)}. The land would give only half its food for ${yrs} years.`,
+          ])
+        : `A drought scorched the land ${this.placeNear(x, y)}.`;
+    this.emit({ kind: 'godPower', tick: this.tick, text });
+    this.flushChronicle();
+    return hit;
+  }
+
+  /** Lightning: burns huts, and may kill a chief standing in the brush. */
+  lightning(x: number, y: number, r: number = CONFIG.powers.brushRadius): { village: Village; burned: number }[] {
+    const p = CONFIG.powers;
+    const hit = this.villagesInBrush(x, y, r);
+    const results: { village: Village; burned: number }[] = [];
+    const parts: string[] = [];
+    for (const v of hit) {
+      const burned = Math.min(v.huts, this.rng.int(p.lightningHuts[0], p.lightningHuts[1]));
+      v.huts -= burned;
+      results.push({ village: v, burned });
+      parts.push(burned > 0 ? `${burned} hut${burned > 1 ? 's' : ''} burned in ${v.name}` : `${v.name} was spared`);
+    }
+    if (results.length === 0) {
+      this.emit({ kind: 'godPower', tick: this.tick, text: `Lightning struck the ground ${this.placeNear(x, y)}.` });
+    } else {
+      const text = this.rng.pick([`Lightning struck. ${capitalize(listNames(parts))}.`, `A storm of the gods broke overhead: ${listNames(parts)}.`, `Fire came down from the sky. ${capitalize(listNames(parts))}.`]);
+      this.emit({ kind: 'godPower', tick: this.tick, text });
+    }
+    this.flushChronicle();
+    // A chief in a capital inside the brush may be killed.
+    for (const v of hit) {
+      const civ = this.civ(v.civId);
+      if (civ && civ.alive && civ.capitalId === v.id && this.rng.chance(p.lightningChiefDeathChance)) {
+        this.killChief(civ, 'lightning');
+      }
+    }
+    this.flushChronicle();
+    return results;
   }
 
   /**
@@ -654,6 +765,15 @@ export class Sim {
     // Mostly food, with a small preference for not walking too far.
     return this.siteFood(p.x, p.y) - dist(p, start) * 0.3;
   }
+}
+
+function listNames(names: string[]): string {
+  if (names.length <= 1) return names.join('');
+  return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+}
+
+function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 function dist(a: Point, b: Point): number {

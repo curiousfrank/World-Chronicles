@@ -90,6 +90,15 @@ export const CONFIG = {
     brave: { moodBonus: 0, foodFactor: 1.0 }, // only shows in the Chronicle
   },
 
+  powers: {
+    brushRadius: 4, // tiles
+    spawnFoodYears: 1, // Spawn Food gives each village this many years of food
+    droughtYears: 3,
+    droughtFoodFactor: 0.5, // land in a drought gives this share of its food
+    lightningHuts: [1, 3], // huts burned per village hit
+    lightningChiefDeathChance: 0.35,
+  },
+
   chronicle: {
     populationMilestones: [100, 250, 500],
     // A famine is written down when a year's hunger deaths reach both of these.

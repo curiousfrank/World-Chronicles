@@ -11,7 +11,10 @@ html, body { margin: 0; height: 100%; background: #111a2b; color: #e8ecf3;
   border-radius: 6px; padding: 6px 11px; font-size: 14px; cursor: pointer; }
 #toolbar button:hover { background: #4a5f92; }
 #toolbar button.active { background: #e0b341; border-color: #f5d27a; color: #1b1b1b; }
-#toolbar .hint { color: #f5d27a; font-size: 13px; }
+.hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 2; pointer-events: none;
+  background: rgba(22, 31, 52, 0.92); color: #f5d27a; font-size: 14px; padding: 6px 14px; border-radius: 16px;
+  border: 1px solid #5a4a20; white-space: nowrap; }
+.hint.empty { display: none; }
 #toolbar .label b { font-variant-numeric: tabular-nums; }
 #main { flex: 1; display: flex; min-height: 0; position: relative; }
 #game { flex: 1; min-width: 0; height: 100%; display: block; cursor: grab; touch-action: none; }

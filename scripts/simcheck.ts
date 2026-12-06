@@ -65,6 +65,32 @@ function runWorld(seed: number): Sim {
   const overcrowdedYears = new Map<number, number>();
   for (let t = 0; t < YEARS * CONFIG.time.ticksPerYear; t++) {
     sim.step();
+    // God powers, at fixed times so runs stay comparable.
+    if (t === 60 * 12 && sim.villages.length > 0) {
+      const v = sim.villages[0];
+      const before = sim.chronicle.entries.length;
+      const food = v.food;
+      sim.spawnFood(v.x + 0.5, v.y + 0.5);
+      if (!(v.food > food)) fail('Spawn Food did not add food to the village under it.');
+      const land = v.landFood;
+      sim.drought(v.x + 0.5, v.y + 0.5);
+      if (!(v.landFood < land)) fail('Drought did not lower the land food of the village under it.');
+      const huts = v.huts;
+      const chiefsBefore = sim.civ(v.civId)!.chiefCount;
+      sim.lightning(v.x + 0.5, v.y + 0.5);
+      if (!(v.huts < huts) && huts > 0) fail('Lightning did not burn any huts.');
+      const godEntries = sim.chronicle.entries.slice(before).filter((e) => e.kind === 'godPower');
+      if (godEntries.length !== 3) fail(`God powers wrote ${godEntries.length} Chronicle entries, expected 3.`);
+      if (sim.civ(v.civId)!.chiefCount > chiefsBefore && !sim.chronicle.entries.slice(before).some((e) => /lightning/.test(e.text) && e.kind === 'chiefDied')) {
+        fail('Lightning killed a chief but the Chronicle did not say so.');
+      }
+      sim.lightning(5, 5); // on water: must not crash
+      sim.spawnFood(1, 1);
+    }
+    if (t === 64 * 12 && sim.villages.length > 0) {
+      const v = sim.villages[0];
+      if (sim.inDrought(v.x, v.y)) fail('A drought lasted longer than 3 years.');
+    }
     for (const b of sim.bands) {
       checkNumber(`Band ${b.id} x`, b.x);
       checkNumber(`Band ${b.id} y`, b.y);
