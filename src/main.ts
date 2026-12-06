@@ -6,7 +6,7 @@ import { Sim, type Village } from './sim/sim';
 import { Camera } from './render/camera';
 import { Renderer, villageSpread } from './render/renderer';
 import { Toolbar, type Speed } from './ui/toolbar';
-import { InfoPanel } from './ui/infoPanel';
+import { InfoPanel, type InfoRow } from './ui/infoPanel';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const mainEl = document.getElementById('main')!;
@@ -32,7 +32,7 @@ let sim: Sim;
 let ticksPerSecond: number = CONFIG.time.normalTicksPerSecond;
 
 /** What the player has clicked on, if anything. */
-type Selection = { kind: 'village'; id: number } | null;
+type Selection = { kind: 'village'; id: number } | { kind: 'chief'; id: number } | null;
 let selection: Selection = null;
 
 const toolbar = new Toolbar(document.getElementById('toolbar')!, {
@@ -87,14 +87,54 @@ function handleClick(sx: number, sy: number): void {
     if (problem) toolbar.showHint(problem);
     return;
   }
+  // Chiefs first: they sit on top of their village.
+  const chiefHitTiles = Math.max(0.5, 7 / camera.tilePx);
+  for (const [id, spot] of renderer.chiefSpots) {
+    if (Math.hypot(spot.x - p.x, spot.y - p.y) <= chiefHitTiles) {
+      selection = { kind: 'chief', id };
+      updateInfo();
+      return;
+    }
+  }
   const v = villageAt(p.x, p.y);
   selection = v ? { kind: 'village', id: v.id } : null;
   if (!v) info.hide();
   updateInfo();
 }
 
+const TRAIT_WORD: Record<string, string> = { kind: 'Kind', cruel: 'Cruel', wise: 'Wise', foolish: 'Foolish', brave: 'Brave' };
+
+function showChief(id: number): void {
+  const ch = sim.characters.get(id);
+  if (!ch) {
+    info.show('Gone', [{ label: 'This person', value: 'is no longer remembered' }]);
+    return;
+  }
+  const civ = sim.civs.find((c) => c.chiefId === id || c.heirIds.includes(id));
+  const isChief = civ?.chiefId === id;
+  const rows: InfoRow[] = [
+    { label: 'Age', value: String(ch.age) },
+    { label: 'Trait', value: TRAIT_WORD[ch.trait] },
+    { label: 'Dynasty', value: ch.family },
+  ];
+  if (!ch.alive) rows.unshift({ label: 'Status', value: 'Dead' });
+  if (civ) rows.unshift({ label: isChief ? 'Chief of' : 'Heir of', value: civ.name });
+  if (isChief && civ) {
+    if (civ.heirIds.length === 0) rows.push({ label: 'Heirs', value: 'none' });
+    civ.heirIds.forEach((hid, i) => {
+      const h = sim.char(hid);
+      rows.push({ label: i === 0 ? 'Heirs' : '', value: `${h.name} ${h.family}, ${h.age}`, onClick: () => (selection = { kind: 'chief', id: hid }, updateInfo()) });
+    });
+  }
+  info.show(`${isChief ? 'Chief ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
+}
+
 function updateInfo(): void {
   if (!selection) return;
+  if (selection.kind === 'chief') {
+    showChief(selection.id);
+    return;
+  }
   const v = sim.villages.find((x) => x.id === selection!.id);
   if (!v) {
     info.show('Gone', [{ label: 'This village', value: 'has died out' }]);
@@ -103,8 +143,8 @@ function updateInfo(): void {
   info.show(
     v.name,
     [
-      { label: 'Civilization', value: v.name },
-      { label: 'Chief', value: 'none yet' },
+      { label: 'Civilization', value: sim.civ(v.civId)?.name ?? '-' },
+      chiefRow(v),
       { label: 'Population', value: String(v.population) },
       { label: 'Food', value: `${Math.floor(v.food)} (${v.surplus >= 0 ? '+' : ''}${v.surplus.toFixed(0)}/yr)` },
       { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
@@ -112,6 +152,12 @@ function updateInfo(): void {
     ],
     v.color,
   );
+}
+
+function chiefRow(v: Village): InfoRow {
+  const ch = sim.chiefOf(v);
+  if (!ch) return { label: 'Chief', value: 'none' };
+  return { label: 'Chief', value: `${ch.name} the ${TRAIT_WORD[ch.trait]}`, onClick: () => (selection = { kind: 'chief', id: ch.id }, updateInfo()) };
 }
 
 // --- Pan by dragging, zoom with the mouse wheel ---

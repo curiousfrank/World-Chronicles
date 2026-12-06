@@ -88,12 +88,20 @@ export class Renderer {
 
     // Keep the wandering circles in step with what exists in the sim.
     const alive = new Set<string>();
-    for (const b of sim.bands) alive.add('b' + b.id);
+    for (const b of sim.bands) {
+      alive.add('b' + b.id);
+      alive.add('bc' + b.id);
+    }
     for (const v of sim.villages) alive.add('v' + v.id);
+    for (const c of sim.civs) if (c.alive) alive.add('c' + c.id);
     this.people.prune(alive);
     const spreads = new Map<string, number>();
     for (const v of sim.villages) spreads.set('v' + v.id, villageSpread(v.huts));
-    this.people.update(dtSeconds * this.walkSpeed, (key) => spreads.get(key) ?? BAND_SPREAD);
+    for (const c of sim.livingCivs()) {
+      const cap = sim.village(c.capitalId);
+      if (cap) spreads.set('c' + c.id, villageSpread(cap.huts) * 0.5);
+    }
+    this.people.update(dtSeconds * this.walkSpeed, (key) => spreads.get(key) ?? (key.startsWith('bc') ? 0.3 : BAND_SPREAD));
 
     const r = Math.max(2, camera.tilePx * 0.16);
 
@@ -113,7 +121,40 @@ export class Renderer {
     for (const vil of sim.villages) this.drawHuts(vil.x + 0.5, vil.y + 0.5, vil.huts, vil.color);
     for (const vil of sim.villages) this.drawVillage(vil, r);
     for (const b of sim.bands) this.drawGroup('b' + b.id, b.x, b.y, b.population, BAND_COLOR, BAND_SPREAD, r);
+    // Chiefs: always drawn bigger, with a gold outline, at every zoom.
+    this.chiefSpots.clear();
+    for (const civ of sim.livingCivs()) {
+      const cap = sim.village(civ.capitalId);
+      if (!cap) continue;
+      this.drawChief('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, villageSpread(cap.huts) * 0.5, civ.chiefId);
+    }
+    for (const b of sim.bands) this.drawChief('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
     for (const vil of sim.villages) this.drawLabel(vil);
+  }
+
+  /** Where each chief was drawn last frame, in world tiles, for clicking. */
+  readonly chiefSpots = new Map<number, { x: number; y: number }>();
+
+  private drawChief(key: string, cx: number, cy: number, color: string, spread: number, chiefId: number): void {
+    const { ctx, camera } = this;
+    const [w] = this.people.walkers(key, 1, spread);
+    const wx = cx + w.ox;
+    const wy = cy + w.oy;
+    this.chiefSpots.set(chiefId, { x: wx, y: wy });
+    const p = camera.worldToScreen(wx, wy);
+    const r = Math.max(4.5, camera.tilePx * 0.32);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.lineWidth = Math.max(2, r * 0.4);
+    ctx.strokeStyle = '#ffd34d';
+    ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, r + ctx.lineWidth + 1, 0, Math.PI * 2);
+    ctx.stroke();
   }
 
   /** Visual walking speed; set from the game speed so people hurry at fast speed. */

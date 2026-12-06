@@ -5,11 +5,29 @@ import { CONFIG } from '../config';
 import { Rng } from './rng';
 import { generateWorld, tileAt, walkable, type World } from './world';
 import { TILE_NAMES } from './tiles';
-import { makePlaceName } from './names';
+import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 
 export interface Point {
   x: number;
   y: number;
+}
+
+export type Trait = 'kind' | 'cruel' | 'wise' | 'foolish' | 'brave';
+export const TRAITS: Trait[] = ['kind', 'cruel', 'wise', 'foolish', 'brave'];
+export type Sex = 'f' | 'm';
+
+/** A named person: a chief or an heir. Everyone else is just a number. */
+export interface Character {
+  id: number;
+  name: string;
+  /** Family name. A chief's family is their dynasty. */
+  family: string;
+  sex: Sex;
+  age: number;
+  trait: Trait;
+  alive: boolean;
+  /** The chief this person is the child of, if any. */
+  parentId: number | null;
 }
 
 export interface Band {
@@ -21,10 +39,27 @@ export interface Band {
   /** Tile path the band is walking along, ending at its chosen site. */
   path: Point[];
   ticksWalked: number;
+  chiefId: number;
+  heirIds: number[];
+}
+
+/** A people with one name, one colour and one chief. */
+export interface Civ {
+  id: number;
+  name: string;
+  color: string;
+  capitalId: number;
+  chiefId: number;
+  heirIds: number[];
+  alive: boolean;
+  foundedTick: number;
+  /** How many chiefs this civilization has had. */
+  chiefCount: number;
 }
 
 export interface Village {
   id: number;
+  civId: number;
   name: string;
   color: string;
   /** Centre tile. */
@@ -46,19 +81,37 @@ export interface Village {
   surplus: number;
   /** Food the village's land can give per year at most. */
   landFood: number;
-  /** Highest population milestone reached (for the Chronicle later). */
+  /** Largest population ever reached. */
   peakPopulation: number;
 }
 
-/** Things that happened this tick, for the UI (and later the Chronicle). */
+/** A copy of a character at the moment of an event, so history keeps it. */
+export interface CharSnap {
+  id: number;
+  name: string;
+  family: string;
+  sex: Sex;
+  age: number;
+  trait: Trait;
+}
+
+/** Things that happened this tick, for the Chronicle and the UI. */
 export type SimEvent =
-  | { kind: 'bandDropped'; tick: number; bandId: number; x: number; y: number; population: number }
-  | { kind: 'bandJoined'; tick: number; bandId: number; villageId: number; population: number }
-  | { kind: 'bandDiedOut'; tick: number; bandId: number }
-  | { kind: 'villageFounded'; tick: number; villageId: number; bandId: number }
-  | { kind: 'famine'; tick: number; villageId: number; deaths: number }
-  | { kind: 'villageDiedOut'; tick: number; villageId: number; name: string }
-  | { kind: 'hutBuilt'; tick: number; villageId: number; huts: number };
+  | { kind: 'bandDropped'; tick: number; bandId: number; x: number; y: number; population: number; chief: CharSnap; terrain: string }
+  | { kind: 'bandJoined'; tick: number; bandId: number; villageId: number; villageName: string; population: number }
+  | { kind: 'bandDiedOut'; tick: number; bandId: number; chief: CharSnap }
+  | { kind: 'villageFounded'; tick: number; villageId: number; villageName: string; civName: string; chief: CharSnap; population: number; terrain: string }
+  | { kind: 'famine'; tick: number; villageId: number; villageName: string; deaths: number }
+  | { kind: 'villageDiedOut'; tick: number; villageId: number; villageName: string; civName: string; cause: string }
+  | { kind: 'hutBuilt'; tick: number; villageId: number; huts: number }
+  | { kind: 'chiefDied'; tick: number; civId: number; civName: string; villageName: string; chief: CharSnap; cause: string; successor: CharSnap | null; relation: string | null; newDynasty: boolean }
+  | { kind: 'heirBorn'; tick: number; civId: number; civName: string; chief: CharSnap; heir: CharSnap }
+  | { kind: 'heirDied'; tick: number; civId: number; civName: string; chief: CharSnap; heir: CharSnap }
+  | { kind: 'civEnded'; tick: number; civId: number; civName: string; chief: CharSnap | null; cause: string };
+
+export function snap(c: Character): CharSnap {
+  return { id: c.id, name: c.name, family: c.family, sex: c.sex, age: c.age, trait: c.trait };
+}
 
 export class Sim {
   readonly world: World;
@@ -66,6 +119,8 @@ export class Sim {
   tick = 0;
   bands: Band[] = [];
   villages: Village[] = [];
+  civs: Civ[] = [];
+  characters = new Map<number, Character>();
   events: SimEvent[] = [];
   private nextId = 1;
   private colorIndex = 0;
@@ -84,6 +139,24 @@ export class Sim {
     return this.tick % CONFIG.time.ticksPerYear;
   }
 
+  char(id: number): Character {
+    const c = this.characters.get(id);
+    if (!c) throw new Error(`No character ${id}`);
+    return c;
+  }
+
+  civ(id: number): Civ | undefined {
+    return this.civs.find((c) => c.id === id);
+  }
+
+  village(id: number): Village | undefined {
+    return this.villages.find((v) => v.id === id);
+  }
+
+  livingCivs(): Civ[] {
+    return this.civs.filter((c) => c.alive);
+  }
+
   // ---------------------------------------------------------------- player actions
 
   /**
@@ -96,8 +169,12 @@ export class Sim {
     if (!walkable(this.world, x, y)) {
       return `People can't live on ${TILE_NAMES[tileAt(this.world, x, y)]}. Pick land.`;
     }
-    const band: Band = { id: this.nextId++, x: x + 0.5, y: y + 0.5, population, path: [], ticksWalked: 0 };
-    this.events.push({ kind: 'bandDropped', tick: this.tick, bandId: band.id, x, y, population });
+    const c = CONFIG.chiefs;
+    const family = makeFamilyName(this.rng, this.takenFamilies());
+    const chief = this.newCharacter(family, this.rng.int(c.chiefStartAge[0], c.chiefStartAge[1]), null);
+    const heir = this.newCharacter(family, this.rng.int(c.heirStartAge[0], c.heirStartAge[1]), chief.id);
+    const band: Band = { id: this.nextId++, x: x + 0.5, y: y + 0.5, population, path: [], ticksWalked: 0, chiefId: chief.id, heirIds: [heir.id] };
+    this.events.push({ kind: 'bandDropped', tick: this.tick, bandId: band.id, x, y, population, chief: snap(chief), terrain: TILE_NAMES[tileAt(this.world, x, y)] });
 
     // Dropped right next to a village: join it straight away.
     const near = this.nearestVillage(x, y);
@@ -119,8 +196,31 @@ export class Sim {
     for (const v of [...this.villages]) this.updateVillage(v);
     this.tick++;
     if (this.tick % CONFIG.time.ticksPerYear === 0) {
+      this.yearlyCharacters();
       for (const v of this.villages) v.deathsThisYear = 0;
     }
+  }
+
+  private newCharacter(family: string, age: number, parentId: number | null): Character {
+    const sex: Sex = this.rng.chance(0.5) ? 'f' : 'm';
+    const ch: Character = {
+      id: this.nextId++,
+      name: makeGivenName(this.rng, sex),
+      family,
+      sex,
+      age,
+      trait: this.rng.pick(TRAITS),
+      alive: true,
+      parentId,
+    };
+    this.characters.set(ch.id, ch);
+    return ch;
+  }
+
+  private takenFamilies(): Set<string> {
+    const s = new Set<string>();
+    for (const c of this.characters.values()) s.add(c.family);
+    return s;
   }
 
   /** People who can live in a village's huts. */
@@ -128,11 +228,18 @@ export class Sim {
     return v.huts * CONFIG.huts.peoplePerHut;
   }
 
+  chiefOf(v: Village): Character | null {
+    const civ = this.civ(v.civId);
+    return civ ? this.char(civ.chiefId) : null;
+  }
+
   /** Food a village makes per year right now. */
   foodProduced(v: Village): number {
     const e = CONFIG.economy;
     const workers = v.population * e.workingShare;
-    return Math.min(v.landFood, workers * e.foodPerWorker);
+    const chief = this.chiefOf(v);
+    const factor = chief ? CONFIG.traits[chief.trait].foodFactor : 1;
+    return Math.min(v.landFood * factor, workers * e.foodPerWorker * factor);
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */
@@ -150,11 +257,11 @@ export class Sim {
     // Famine: when stores run out, some of the unfed die.
     if (v.food < 0) {
       const unfed = Math.min(v.population, (-v.food / e.foodEatenPerPerson) * months);
-      const deaths = Math.min(v.population, Math.max(1, Math.round(unfed * e.famineDeathShare / months)));
+      const deaths = Math.min(v.population, Math.max(1, Math.round((unfed * e.famineDeathShare) / months)));
       v.population -= deaths;
       v.deathsThisYear += deaths;
       v.food = 0;
-      this.events.push({ kind: 'famine', tick: this.tick, villageId: v.id, deaths });
+      this.events.push({ kind: 'famine', tick: this.tick, villageId: v.id, villageName: v.name, deaths });
     }
 
     // Growth: only with food to spare and room in the huts.
@@ -186,13 +293,15 @@ export class Sim {
       v.buildProgress = 0;
     }
 
-    // Mood drifts toward a target set by food and recent deaths.
+    // Mood drifts toward a target set by food, recent deaths and the chief.
     const m = CONFIG.mood;
     const perPerson = v.population > 0 ? v.surplus / (v.population * e.foodEatenPerPerson) : 0;
     let target = m.base;
     target += perPerson >= 0 ? Math.min(m.surplusBonusMax, perPerson * 100) : -Math.min(m.shortageMax, -perPerson * 100);
     if (v.food <= 0 && v.surplus < 0) target -= m.shortageMax / 2;
     target -= (v.deathsThisYear / Math.max(1, v.population)) * m.deathPenaltyPerShare;
+    const chief = this.chiefOf(v);
+    if (chief) target += CONFIG.traits[chief.trait].moodBonus;
     target = Math.max(0, Math.min(100, target));
     v.mood += (target - v.mood) * m.changePerMonth;
     v.mood = Math.max(0, Math.min(100, v.mood));
@@ -200,10 +309,116 @@ export class Sim {
     // Nobody left.
     if (v.population <= 0) {
       v.population = 0;
-      this.villages = this.villages.filter((x) => x !== v);
-      this.events.push({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, name: v.name });
+      this.removeVillage(v, 'starved');
     }
   }
+
+  /** A village has died out. Its civilization may move its capital, or end. */
+  removeVillage(v: Village, cause: string): void {
+    this.villages = this.villages.filter((x) => x !== v);
+    const civ = this.civ(v.civId);
+    this.events.push({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
+    if (!civ) return;
+    const remaining = this.villages.filter((x) => x.civId === civ.id);
+    if (remaining.length === 0) {
+      const chief = this.char(civ.chiefId);
+      civ.alive = false;
+      chief.alive = false;
+      for (const id of civ.heirIds) this.char(id).alive = false;
+      this.events.push({ kind: 'civEnded', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), cause });
+    } else if (civ.capitalId === v.id) {
+      // The largest remaining village becomes the capital (used from step 8).
+      remaining.sort((a, b) => b.population - a.population || a.id - b.id);
+      civ.capitalId = remaining[0].id;
+    }
+  }
+
+  // ---------------------------------------------------------------- chiefs and heirs
+
+  /** Once a year: everyone named ages, some die, chiefs may gain heirs. */
+  private yearlyCharacters(): void {
+    const c = CONFIG.chiefs;
+    // Bands' chiefs and heirs age too.
+    for (const b of this.bands) {
+      for (const id of [b.chiefId, ...b.heirIds]) this.char(id).age++;
+    }
+    for (const civ of this.livingCivs()) {
+      const chief = this.char(civ.chiefId);
+      chief.age++;
+      for (const id of civ.heirIds) this.char(id).age++;
+
+      // Heirs can die too (rarely while young).
+      for (const id of [...civ.heirIds]) {
+        const heir = this.char(id);
+        if (this.rng.chance(this.deathChance(heir.age))) {
+          heir.alive = false;
+          civ.heirIds = civ.heirIds.filter((x) => x !== id);
+          this.events.push({ kind: 'heirDied', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), heir: snap(heir) });
+        }
+      }
+
+      // The chief may die of old age.
+      if (this.rng.chance(this.deathChance(chief.age))) {
+        this.killChief(civ, 'old age');
+        continue;
+      }
+
+      // A chief of the right age may gain a child heir.
+      if (civ.heirIds.length < c.maxHeirs && chief.age >= c.parentAgeRange[0] && chief.age <= c.parentAgeRange[1] && this.rng.chance(c.newHeirChancePerYear)) {
+        const child = this.newCharacter(chief.family, 0, chief.id);
+        civ.heirIds.push(child.id);
+        this.events.push({ kind: 'heirBorn', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), heir: snap(child) });
+      }
+    }
+  }
+
+  deathChance(age: number): number {
+    const c = CONFIG.chiefs;
+    if (age < c.oldAgeFrom) return c.baseDeathChance;
+    return Math.min(1, c.deathChanceAtOldAge + (age - c.oldAgeFrom) * c.deathChanceGrowthPerYear);
+  }
+
+  /** The chief dies; the oldest adult heir takes over, or the crowd picks someone. */
+  killChief(civ: Civ, cause: string): void {
+    const c = CONFIG.chiefs;
+    const old = this.char(civ.chiefId);
+    old.alive = false;
+    const capital = this.village(civ.capitalId);
+
+    const adults = civ.heirIds.map((id) => this.char(id)).filter((h) => h.age >= c.adultAge);
+    adults.sort((a, b) => b.age - a.age || a.id - b.id);
+    let successor: Character;
+    let newDynasty = false;
+    let relation: string | null = null;
+    if (adults.length > 0) {
+      successor = adults[0];
+      civ.heirIds = civ.heirIds.filter((id) => id !== successor.id);
+      if (successor.parentId === old.id) relation = successor.sex === 'f' ? 'daughter' : 'son';
+      else relation = successor.sex === 'f' ? 'kinswoman' : 'kinsman';
+    } else {
+      // No adult heir: a new chief from the crowd starts a new dynasty.
+      // Child heirs of the old line lose their claim and leave history.
+      civ.heirIds = [];
+      successor = this.newCharacter(makeFamilyName(this.rng, this.takenFamilies()), this.rng.int(c.crowdChiefAge[0], c.crowdChiefAge[1]), null);
+      newDynasty = true;
+    }
+    civ.chiefId = successor.id;
+    civ.chiefCount++;
+    this.events.push({
+      kind: 'chiefDied',
+      tick: this.tick,
+      civId: civ.id,
+      civName: civ.name,
+      villageName: capital?.name ?? civ.name,
+      chief: snap(old),
+      cause,
+      successor: snap(successor),
+      relation,
+      newDynasty,
+    });
+  }
+
+  // ---------------------------------------------------------------- bands
 
   private updateBands(): void {
     const speed = CONFIG.bands.walkTilesPerTick;
@@ -243,7 +458,10 @@ export class Sim {
     if (band.population < CONFIG.bands.minSettleSize) {
       const near = this.nearestVillage(tx, ty);
       if (near) this.joinVillage(band, near);
-      else this.events.push({ kind: 'bandDiedOut', tick: this.tick, bandId: band.id });
+      else {
+        for (const id of [band.chiefId, ...band.heirIds]) this.char(id).alive = false;
+        this.events.push({ kind: 'bandDiedOut', tick: this.tick, bandId: band.id, chief: snap(this.char(band.chiefId)) });
+      }
       return;
     }
 
@@ -255,14 +473,49 @@ export class Sim {
     }
 
     const colors = CONFIG.villages.colors;
-    const village: Village = {
+    const color = colors[this.colorIndex++ % colors.length];
+    const name = makePlaceName(this.rng, this.takenPlaceNames());
+    const civ: Civ = {
       id: this.nextId++,
-      name: makePlaceName(this.rng, new Set(this.villages.map((v) => v.name))),
-      color: colors[this.colorIndex++ % colors.length],
-      x: tx,
-      y: ty,
-      population: band.population,
-      food: band.population * CONFIG.economy.startingFoodPerPerson,
+      name,
+      color,
+      capitalId: -1,
+      chiefId: band.chiefId,
+      heirIds: [...band.heirIds],
+      alive: true,
+      foundedTick: this.tick,
+      chiefCount: 1,
+    };
+    const village = this.makeVillage(civ, name, tx, ty, band.population);
+    civ.capitalId = village.id;
+    this.civs.push(civ);
+    this.villages.push(village);
+    this.events.push({
+      kind: 'villageFounded',
+      tick: this.tick,
+      villageId: village.id,
+      villageName: village.name,
+      civName: civ.name,
+      chief: snap(this.char(civ.chiefId)),
+      population: village.population,
+      terrain: TILE_NAMES[tileAt(this.world, tx, ty)],
+    });
+  }
+
+  private takenPlaceNames(): Set<string> {
+    return new Set([...this.villages.map((v) => v.name), ...this.civs.map((c) => c.name)]);
+  }
+
+  private makeVillage(civ: Civ, name: string, x: number, y: number, population: number): Village {
+    return {
+      id: this.nextId++,
+      civId: civ.id,
+      name,
+      color: civ.color,
+      x,
+      y,
+      population,
+      food: population * CONFIG.economy.startingFoodPerPerson,
       huts: 0,
       mood: CONFIG.mood.start,
       foundedTick: this.tick,
@@ -270,18 +523,18 @@ export class Sim {
       birthProgress: 0,
       deathsThisYear: 0,
       surplus: 0,
-      landFood: this.siteFood(tx, ty, CONFIG.economy.landRadius),
-      peakPopulation: band.population,
+      landFood: this.siteFood(x, y, CONFIG.economy.landRadius),
+      peakPopulation: population,
     };
-    this.villages.push(village);
-    this.events.push({ kind: 'villageFounded', tick: this.tick, villageId: village.id, bandId: band.id });
   }
 
   private joinVillage(band: Band, village: Village): void {
     village.population += band.population;
     village.food += band.population * CONFIG.economy.startingFoodPerPerson;
     this.bands = this.bands.filter((b) => b !== band);
-    this.events.push({ kind: 'bandJoined', tick: this.tick, bandId: band.id, villageId: village.id, population: band.population });
+    // The band's chief and heir join the crowd and leave history.
+    for (const id of [band.chiefId, ...band.heirIds]) this.characters.delete(id);
+    this.events.push({ kind: 'bandJoined', tick: this.tick, bandId: band.id, villageId: village.id, villageName: village.name, population: band.population });
   }
 
   // ---------------------------------------------------------------- helpers
@@ -299,7 +552,7 @@ export class Sim {
     return best;
   }
 
-  /** Total food value of walkable land within the food radius of a tile. */
+  /** Total food value of land within a radius of a tile. */
   siteFood(x: number, y: number, r: number = CONFIG.bands.foodRadius): number {
     let sum = 0;
     for (let dy = -r; dy <= r; dy++) {
@@ -327,8 +580,8 @@ export class Sim {
     let best = start;
     let bestScore = this.siteScore(start, start);
 
-    while (queue.length > 0) {
-      const p = queue.shift()!;
+    for (let qi = 0; qi < queue.length; qi++) {
+      const p = queue[qi];
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const n = { x: p.x + dx, y: p.y + dy };
         const key = n.y * width + n.x;

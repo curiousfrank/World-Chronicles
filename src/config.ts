@@ -66,6 +66,29 @@ export const CONFIG = {
     changePerMonth: 0.15, // how quickly mood drifts toward its target (0-1)
   },
 
+  chiefs: {
+    chiefStartAge: [25, 40], // age range of a dropped band's chief
+    heirStartAge: [6, 16], // age range of the heir a band starts with
+    adultAge: 16, // heirs younger than this can't become chief
+    baseDeathChance: 0.004, // yearly chance to die before age 50
+    oldAgeFrom: 50, // after this age the chance of dying grows
+    deathChanceAtOldAge: 0.02, // yearly chance at that age
+    deathChanceGrowthPerYear: 0.012, // added per year past it
+    maxHeirs: 2,
+    newHeirChancePerYear: 0.15, // when the chief has fewer than 2 heirs
+    parentAgeRange: [18, 48], // chiefs this age can gain a child heir
+    crowdChiefAge: [22, 45], // age of a chief picked from the crowd
+  },
+
+  traits: {
+    // Each trait nudges the village a little.
+    kind: { moodBonus: 8, foodFactor: 1.0 },
+    cruel: { moodBonus: -8, foodFactor: 1.1 }, // people work harder
+    wise: { moodBonus: 0, foodFactor: 1.1 },
+    foolish: { moodBonus: 0, foodFactor: 0.9 },
+    brave: { moodBonus: 0, foodFactor: 1.0 }, // only shows in the Chronicle
+  },
+
   villages: {
     // Distinct colours handed out to new villages, in order.
     colors: ['#e6194b', '#f58231', '#ffe119', '#911eb4', '#46f0f0', '#f032e6', '#ffffff', '#fabebe', '#008080', '#e6beff', '#9a6324', '#800000', '#000075', '#ff8c69'],

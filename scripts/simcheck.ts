@@ -79,6 +79,17 @@ function runWorld(seed: number): Sim {
       if (v.mood > 100) fail(`Village ${v.name} mood is above 100.`);
       if (!isWalkable(sim.world.tiles[v.y * sim.world.width + v.x] as Tile)) fail(`Village ${v.name} sits on water or mountains.`);
     }
+    for (const civ of sim.livingCivs()) {
+      const chief = sim.characters.get(civ.chiefId);
+      if (!chief || !chief.alive) fail(`Seed ${seed}: living civilization ${civ.name} has no living chief.`);
+      if (civ.heirIds.length > CONFIG.chiefs.maxHeirs) fail(`Civilization ${civ.name} has too many heirs.`);
+      for (const id of civ.heirIds) if (!sim.characters.get(id)?.alive) fail(`Civilization ${civ.name} lists a dead heir.`);
+      if (!sim.villages.some((v) => v.civId === civ.id)) fail(`Living civilization ${civ.name} has no villages.`);
+      if (!sim.village(civ.capitalId)) fail(`Civilization ${civ.name}'s capital does not exist.`);
+      if (chief) checkNumber(`Chief ${chief.name} age`, chief.age);
+    }
+    for (const v of sim.villages) if (!sim.civ(v.civId)?.alive) fail(`Village ${v.name} belongs to a dead civilization.`);
+    for (const e of sim.events) if (e.kind === 'chiefDied') chiefDeaths.set(seed, (chiefDeaths.get(seed) ?? 0) + 1);
     // Once a year: count years a village has more people than its huts hold.
     if (sim.tick % CONFIG.time.ticksPerYear === 0) {
       for (const v of sim.villages) {
@@ -92,6 +103,7 @@ function runWorld(seed: number): Sim {
   return sim;
 }
 
+const chiefDeaths = new Map<number, number>();
 const sim = runWorld(FIXED_SEED);
 
 // Same seed, same history.
@@ -101,13 +113,18 @@ if (sig(sim) !== sig(again)) fail('Same seed and same drops produced a different
 
 // A few more seeds, to catch bugs that only show up on some maps.
 for (const seed of [1, 2, 3]) runWorld(seed);
+// Count only the first world's chief deaths for the summary (it ran twice).
+const firstWorldChiefDeaths = (chiefDeaths.get(FIXED_SEED) ?? 0) / 2;
 
 // ---------------------------------------------------------------- summary
 console.log(`World seed ${FIXED_SEED}, 3 bands, ${YEARS} years:`);
 console.log(`  ${sim.villages.length} village(s) alive`);
 for (const v of sim.villages) {
-  console.log(`  ${v.name.padEnd(14)} pop ${String(v.population).padStart(4)}  huts ${String(v.huts).padStart(3)}  food ${v.food.toFixed(0).padStart(4)}  mood ${v.mood.toFixed(0)}`);
+  const chief = sim.chiefOf(v)!;
+  console.log(`  ${v.name.padEnd(14)} chief ${(chief.name + ' ' + chief.family).padEnd(18)} age ${String(chief.age).padStart(2)}  pop ${String(v.population).padStart(4)}  huts ${String(v.huts).padStart(3)}  food ${v.food.toFixed(0).padStart(4)}  mood ${v.mood.toFixed(0)}`);
 }
+console.log(`  ${sim.civs.length} civilization(s) founded, ${sim.livingCivs().length} alive`);
+console.log(`  ${sim.characters.size} named people, ${firstWorldChiefDeaths} chief deaths and successions`);
 console.log(`  (ran 5 worlds x ${YEARS} years in ${((Date.now() - started) / 1000).toFixed(1)}s)`);
 
 if (failures.length > 0) {
