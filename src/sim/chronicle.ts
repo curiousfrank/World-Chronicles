@@ -1,0 +1,240 @@
+// The Chronicle: turns simulation events into short history entries.
+// Pure logic, no browser code. Uses its own random stream (for picking
+// templates) so writing history never changes what happens in the world.
+
+import { CONFIG } from '../config';
+import { Rng } from './rng';
+import type { CharSnap, SimEvent, Trait } from './sim';
+
+export interface ChronicleEntry {
+  year: number;
+  text: string;
+  kind: string;
+}
+
+const EPITHET: Record<Trait, string> = {
+  kind: 'the Kind',
+  cruel: 'the Cruel',
+  wise: 'the Wise',
+  foolish: 'the Foolish',
+  brave: 'the Brave',
+};
+
+const TERRAIN_PLACE: Record<string, string> = {
+  grassland: 'the grasslands',
+  forest: 'the edge of the forest',
+  desert: 'the dry sands',
+  mountains: 'the foot of the mountains',
+  water: 'the shore',
+};
+
+/** "Orra the Wise" */
+function titled(c: CharSnap): string {
+  return `${c.name} ${EPITHET[c.trait]}`;
+}
+
+function full(c: CharSnap): string {
+  return `${c.name} ${c.family}`;
+}
+
+function their(c: CharSnap): string {
+  return c.sex === 'f' ? 'Her' : 'His';
+}
+
+type Template<E> = (e: E) => string;
+
+export class Chronicle {
+  entries: ChronicleEntry[] = [];
+  private rng: Rng;
+  /** Hunger deaths this year, per village (for famine entries). */
+  private famineDeaths = new Map<number, { name: string; deaths: number }>();
+  private lastFamineYear = new Map<number, number>();
+  private milestonesHit = new Map<number, Set<number>>();
+
+  constructor(seed: number) {
+    this.rng = new Rng((seed ^ 0x5bd1e995) >>> 0);
+  }
+
+  private add(year: number, kind: string, text: string): void {
+    this.entries.push({ year, kind, text: `Year ${year}. ${text}` });
+    if (this.entries.length > CONFIG.chronicle.maxEntries) this.entries.shift();
+  }
+
+  private pick<E>(templates: Template<E>[], e: E): string {
+    return this.rng.pick(templates)(e);
+  }
+
+  /** Write down whatever is worth remembering from one tick's events. */
+  record(events: SimEvent[], year: number, villages: { id: number; name: string; population: number }[]): void {
+    for (const e of events) {
+      switch (e.kind) {
+        case 'bandDropped':
+          this.add(year, e.kind, this.pick(BAND_DROPPED, e));
+          break;
+        case 'bandJoined':
+          this.add(year, e.kind, this.pick(BAND_JOINED, e));
+          break;
+        case 'bandDiedOut':
+          this.add(year, e.kind, `The band of ${full(e.chief)} wandered, found nowhere to settle, and was lost.`);
+          break;
+        case 'villageFounded':
+          this.add(year, e.kind, this.pick(VILLAGE_FOUNDED, e));
+          break;
+        case 'chiefDied':
+          this.add(year, e.kind, this.pick(e.newDynasty ? CHIEF_DIED_NEW_DYNASTY : CHIEF_DIED_HEIR, e));
+          break;
+        case 'famine': {
+          const f = this.famineDeaths.get(e.villageId) ?? { name: e.villageName, deaths: 0 };
+          f.deaths += e.deaths;
+          this.famineDeaths.set(e.villageId, f);
+          break;
+        }
+        case 'villageDiedOut':
+          this.add(year, e.kind, this.pick(VILLAGE_DIED_OUT, e));
+          break;
+        case 'civEnded':
+          // A one-village people ending is already told by the village dying out.
+          break;
+        case 'godPower':
+          this.add(year, e.kind, e.text);
+          break;
+        case 'settlersLeft':
+          this.add(year, e.kind, this.pick(SETTLERS_LEFT, e));
+          break;
+        case 'colonyFounded':
+          this.add(year, e.kind, this.pick(COLONY_FOUNDED, e));
+          break;
+        case 'bordersMet':
+          this.add(year, e.kind, this.pick(BORDERS_MET, e));
+          break;
+        case 'capitalMoved':
+          this.add(year, e.kind, `With ${e.oldName} gone, the people of ${e.civName} made ${e.newName} their capital, and Chief ${e.chiefName} moved there.`);
+          break;
+        default:
+          break;
+      }
+      if (e.kind === 'civEnded' && e.multiVillage) {
+        this.add(year, e.kind, this.pick(CIV_ENDED, e));
+      }
+    }
+
+    // Population milestones.
+    for (const v of villages) {
+      const hit = this.milestonesHit.get(v.id) ?? new Set<number>();
+      for (const m of CONFIG.chronicle.populationMilestones) {
+        if (v.population >= m && !hit.has(m)) {
+          hit.add(m);
+          this.add(year, 'milestone', this.pick(MILESTONE, { name: v.name, count: m }));
+        }
+      }
+      this.milestonesHit.set(v.id, hit);
+    }
+  }
+
+  /** Once a year: famines that killed enough people get an entry. */
+  endOfYear(year: number, villagePop: (id: number) => number | null): void {
+    const c = CONFIG.chronicle;
+    for (const [id, f] of this.famineDeaths) {
+      const pop = villagePop(id) ?? 0;
+      const share = f.deaths / Math.max(1, pop + f.deaths);
+      const last = this.lastFamineYear.get(id) ?? -Infinity;
+      if (f.deaths >= c.famineMinDeaths && share >= c.famineMinShare && year - last >= c.famineCooldownYears) {
+        this.lastFamineYear.set(id, year);
+        this.add(year, 'famine', this.pick(FAMINE, { name: f.name, deaths: f.deaths }));
+      }
+    }
+    this.famineDeaths.clear();
+  }
+
+  asText(title: string): string {
+    return `${title}\n\n` + this.entries.map((e) => e.text).join('\n');
+  }
+}
+
+// ---------------------------------------------------------------- templates
+// At least 3 per event type, so the history doesn't feel repetitive.
+
+type Ev<K extends SimEvent['kind']> = Extract<SimEvent, { kind: K }>;
+
+const BAND_DROPPED: Template<Ev<'bandDropped'>>[] = [
+  (e) => `The gods set down a band of ${e.population} on ${TERRAIN_PLACE[e.terrain]}, led by ${titled(e.chief)} of the ${e.chief.family} family.`,
+  (e) => `A band of ${e.population} wanderers appeared on ${TERRAIN_PLACE[e.terrain]}. Their leader was ${full(e.chief)}, called ${EPITHET[e.chief.trait]}.`,
+  (e) => `${titled(e.chief)} led ${e.population} people out onto ${TERRAIN_PLACE[e.terrain]}, looking for a home.`,
+];
+
+const BAND_JOINED: Template<Ev<'bandJoined'>>[] = [
+  (e) => `A band of ${e.population} wanderers came to ${e.villageName} and were taken in.`,
+  (e) => `${e.population} newcomers joined the people of ${e.villageName}.`,
+  (e) => `The people of ${e.villageName} welcomed ${e.population} strangers into their huts.`,
+];
+
+const VILLAGE_FOUNDED: Template<Ev<'villageFounded'>>[] = [
+  (e) => `${e.chief.name}'s band settled on ${TERRAIN_PLACE[e.terrain]} and named their home ${e.villageName}. ${e.chief.name} became its first chief.`,
+  (e) => `${e.villageName} was founded by ${e.population} settlers under ${titled(e.chief)}.`,
+  (e) => `After a long walk, ${full(e.chief)} chose a place on ${TERRAIN_PLACE[e.terrain]}. The village of ${e.villageName} was born.`,
+];
+
+const CHIEF_DIED_HEIR: Template<Ev<'chiefDied'>>[] = [
+  (e) => `Chief ${titled(e.chief)} ${deathPhrase(e)}. ${their(e.chief)} ${e.relation} ${e.successor!.name} became chief of ${e.civName}.`,
+  (e) => `${full(e.chief)}, chief of ${e.civName}, ${deathPhrase(e)}. ${e.successor!.name} ${EPITHET[e.successor!.trait]}, ${their(e.chief).toLowerCase()} ${e.relation}, took ${their(e.chief).toLowerCase()} place.`,
+  (e) => `${e.civName} mourned ${titled(e.chief)}, who ${deathPhrase(e)}. The ${e.chief.family} line went on with ${e.successor!.name}, aged ${e.successor!.age}.`,
+];
+
+const CHIEF_DIED_NEW_DYNASTY: Template<Ev<'chiefDied'>>[] = [
+  (e) => `Chief ${titled(e.chief)} ${deathPhrase(e)}, leaving no grown heir. The people of ${e.civName} chose ${full(e.successor!)}, and the ${e.successor!.family} dynasty began.`,
+  (e) => `With the death of ${full(e.chief)}, the ${e.chief.family} line ended in ${e.civName}. ${titled(e.successor!)} of the ${e.successor!.family} family was raised up as chief.`,
+  (e) => `${titled(e.chief)} ${deathPhrase(e)} with no heir old enough to rule. ${e.civName} turned to ${full(e.successor!)}, founder of a new dynasty.`,
+];
+
+function deathPhrase(e: Ev<'chiefDied'>): string {
+  switch (e.cause) {
+    case 'lightning':
+      return `was struck down by lightning at ${e.chief.age}`;
+    case 'old age':
+      return `died at ${e.chief.age}`;
+    default:
+      return `died at ${e.chief.age} (${e.cause})`;
+  }
+}
+
+const MILESTONE: Template<{ name: string; count: number }>[] = [
+  (e) => `${e.name} grew to ${e.count} people.`,
+  (e) => `The huts of ${e.name} now sheltered ${e.count} souls.`,
+  (e) => `${e.name} reached ${e.count} people, the talk of the land.`,
+];
+
+const FAMINE: Template<{ name: string; deaths: number }>[] = [
+  (e) => `Famine struck ${e.name}. ${e.deaths} people starved.`,
+  (e) => `The stores of ${e.name} ran empty, and ${e.deaths} died of hunger.`,
+  (e) => `A hungry year in ${e.name}: ${e.deaths} were buried.`,
+];
+
+const VILLAGE_DIED_OUT: Template<Ev<'villageDiedOut'>>[] = [
+  (e) => `${e.villageName} was abandoned. The last of its people ${e.cause === 'starved' ? 'starved' : 'were gone'}, and its huts fell silent.`,
+  (e) => `No one lives in ${e.villageName} any more.`,
+  (e) => `${e.villageName} died out${e.cause === 'starved' ? ' after its food ran out' : ''}.`,
+];
+
+const SETTLERS_LEFT: Template<Ev<'settlersLeft'>>[] = [
+  (e) => `${e.population} settlers left crowded ${e.fromName} to look for new land.`,
+  (e) => `${e.fromName} had grown too full. ${e.population} of its people set out with their tools.`,
+  (e) => `A party of ${e.population} walked out of ${e.fromName}, sent by Chief ${e.chiefName} to find fresh fields.`,
+];
+
+const COLONY_FOUNDED: Template<Ev<'colonyFounded'>>[] = [
+  (e) => `Settlers from ${e.fromName} founded ${e.villageName}, a new village of ${e.civName}.`,
+  (e) => `${e.villageName} was built by people of ${e.civName}, ${e.distance} days' walk from ${e.fromName}.`,
+  (e) => `${e.civName} grew: its settlers raised the first huts of ${e.villageName}.`,
+];
+
+const BORDERS_MET: Template<Ev<'bordersMet'>>[] = [
+  (e) => `The lands of ${e.civA} and ${e.civB} now touch.`,
+  (e) => `Hunters of ${e.civA} met hunters of ${e.civB} at the edge of their lands.`,
+  (e) => `${e.civA} and ${e.civB} became neighbours. Their borders met near ${e.placeName}.`,
+];
+
+const CIV_ENDED: Template<Ev<'civEnded'>>[] = [
+  (e) => `The people of ${e.civName} were no more.${e.chief ? ` ${full(e.chief)} was their last chief.` : ''}`,
+  (e) => `${e.civName} came to an end. Its last village was gone.`,
+  (e) => `So ended ${e.civName}${e.chief ? `, last ruled by ${titled(e.chief)}` : ''}.`,
+];

@@ -7,12 +7,15 @@ import { Camera } from './render/camera';
 import { Renderer, villageSpread } from './render/renderer';
 import { Toolbar, type Speed } from './ui/toolbar';
 import { InfoPanel, type InfoRow } from './ui/infoPanel';
+import { ChroniclePanel } from './ui/chroniclePanel';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const mainEl = document.getElementById('main')!;
 const camera = new Camera();
 const renderer = new Renderer(canvas, camera);
 const info = new InfoPanel(mainEl);
+const chroniclePanel = new ChroniclePanel(mainEl);
+chroniclePanel.getText = () => sim.chronicle.asText(`The Chronicle of world ${sim.world.seed}, to year ${sim.year}`);
 
 /** A seed from the address bar (#seed-123 or ?seed=123) or a fresh random one. */
 function initialSeed(): number {
@@ -38,6 +41,10 @@ let selection: Selection = null;
 const toolbar = new Toolbar(document.getElementById('toolbar')!, {
   onRegenerate: () => newWorld(randomSeed()),
   onDropPeopleToggle: (active) => canvas.classList.toggle('dropping', active),
+  onChronicleToggle: (visible: boolean) => {
+    chroniclePanel.setVisible(visible);
+    resize();
+  },
   onSpeed: (speed: Speed) => {
     ticksPerSecond = speed === 'pause' ? 0 : speed === 'fast' ? CONFIG.time.fastTicksPerSecond : CONFIG.time.normalTicksPerSecond;
     renderer.walkSpeed = speed === 'pause' ? 0 : speed === 'fast' ? 2.5 : 1;
@@ -85,6 +92,7 @@ function handleClick(sx: number, sy: number): void {
   if (toolbar.dropActive) {
     const problem = sim.dropBand(Math.floor(p.x), Math.floor(p.y));
     if (problem) toolbar.showHint(problem);
+    sim.flushPlayerActions();
     return;
   }
   // Chiefs first: they sit on top of their village.
@@ -226,6 +234,7 @@ function frame(now: number): void {
   }
   toolbar.setYear(sim.year);
   renderer.draw(sim, dt);
+  chroniclePanel.update(sim.chronicle.entries);
   infoTimer += dt;
   if (infoTimer > 0.25) {
     infoTimer = 0;

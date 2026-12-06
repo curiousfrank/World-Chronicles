@@ -6,6 +6,7 @@ import { Rng } from './rng';
 import { generateWorld, tileAt, walkable, type World } from './world';
 import { TILE_NAMES } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
+import { Chronicle } from './chronicle';
 
 export interface Point {
   x: number;
@@ -55,6 +56,8 @@ export interface Civ {
   foundedTick: number;
   /** How many chiefs this civilization has had. */
   chiefCount: number;
+  /** How many villages it has ever founded. */
+  villagesFounded: number;
 }
 
 export interface Village {
@@ -107,7 +110,13 @@ export type SimEvent =
   | { kind: 'chiefDied'; tick: number; civId: number; civName: string; villageName: string; chief: CharSnap; cause: string; successor: CharSnap | null; relation: string | null; newDynasty: boolean }
   | { kind: 'heirBorn'; tick: number; civId: number; civName: string; chief: CharSnap; heir: CharSnap }
   | { kind: 'heirDied'; tick: number; civId: number; civName: string; chief: CharSnap; heir: CharSnap }
-  | { kind: 'civEnded'; tick: number; civId: number; civName: string; chief: CharSnap | null; cause: string };
+  | { kind: 'civEnded'; tick: number; civId: number; civName: string; chief: CharSnap | null; cause: string; multiVillage: boolean }
+  // Used from step 7 (god powers) and step 8 (expansion):
+  | { kind: 'godPower'; tick: number; text: string }
+  | { kind: 'settlersLeft'; tick: number; fromName: string; civName: string; chiefName: string; population: number }
+  | { kind: 'colonyFounded'; tick: number; villageId: number; villageName: string; fromName: string; civName: string; distance: number }
+  | { kind: 'bordersMet'; tick: number; civA: string; civB: string; placeName: string }
+  | { kind: 'capitalMoved'; tick: number; civName: string; oldName: string; newName: string; chiefName: string };
 
 export function snap(c: Character): CharSnap {
   return { id: c.id, name: c.name, family: c.family, sex: c.sex, age: c.age, trait: c.trait };
@@ -122,6 +131,9 @@ export class Sim {
   civs: Civ[] = [];
   characters = new Map<number, Character>();
   events: SimEvent[] = [];
+  readonly chronicle: Chronicle;
+  /** Events from player actions between ticks, written at the next tick. */
+  private pendingEvents: SimEvent[] = [];
   private nextId = 1;
   private colorIndex = 0;
 
@@ -129,6 +141,18 @@ export class Sim {
     this.world = generateWorld(seed);
     // A separate random stream from world generation, still fixed by the seed.
     this.rng = new Rng((seed ^ 0x9e3779b9) >>> 0);
+    this.chronicle = new Chronicle(seed);
+  }
+
+  /** Record an event now; it is written into the Chronicle straight away. */
+  private emit(e: SimEvent): void {
+    this.events.push(e);
+    this.pendingEvents.push(e);
+  }
+
+  private flushChronicle(): void {
+    this.chronicle.record(this.pendingEvents, this.year, this.villages);
+    this.pendingEvents = [];
   }
 
   get year(): number {
@@ -174,7 +198,7 @@ export class Sim {
     const chief = this.newCharacter(family, this.rng.int(c.chiefStartAge[0], c.chiefStartAge[1]), null);
     const heir = this.newCharacter(family, this.rng.int(c.heirStartAge[0], c.heirStartAge[1]), chief.id);
     const band: Band = { id: this.nextId++, x: x + 0.5, y: y + 0.5, population, path: [], ticksWalked: 0, chiefId: chief.id, heirIds: [heir.id] };
-    this.events.push({ kind: 'bandDropped', tick: this.tick, bandId: band.id, x, y, population, chief: snap(chief), terrain: TILE_NAMES[tileAt(this.world, x, y)] });
+    this.emit({ kind: 'bandDropped', tick: this.tick, bandId: band.id, x, y, population, chief: snap(chief), terrain: TILE_NAMES[tileAt(this.world, x, y)] });
 
     // Dropped right next to a village: join it straight away.
     const near = this.nearestVillage(x, y);
@@ -194,11 +218,20 @@ export class Sim {
     this.events = [];
     this.updateBands();
     for (const v of [...this.villages]) this.updateVillage(v);
+    // This month's happenings belong to the year that is ending.
+    this.flushChronicle();
     this.tick++;
     if (this.tick % CONFIG.time.ticksPerYear === 0) {
-      this.yearlyCharacters();
+      this.chronicle.endOfYear(this.year - 1, (id) => this.village(id)?.population ?? null);
       for (const v of this.villages) v.deathsThisYear = 0;
+      this.yearlyCharacters();
+      this.flushChronicle();
     }
+  }
+
+  /** Write player actions taken while paused into the Chronicle at once. */
+  flushPlayerActions(): void {
+    if (this.pendingEvents.length > 0) this.flushChronicle();
   }
 
   private newCharacter(family: string, age: number, parentId: number | null): Character {
@@ -261,11 +294,11 @@ export class Sim {
       v.population -= deaths;
       v.deathsThisYear += deaths;
       v.food = 0;
-      this.events.push({ kind: 'famine', tick: this.tick, villageId: v.id, villageName: v.name, deaths });
+      this.emit({ kind: 'famine', tick: this.tick, villageId: v.id, villageName: v.name, deaths });
     }
 
     // Growth: only with food to spare and room in the huts.
-    if (v.surplus > 0 && v.food > 0 && v.population < this.housing(v)) {
+    if (v.surplus > eaten * e.growthNeedsSurplusShare && v.food > 0 && v.population < this.housing(v)) {
       v.birthProgress += (v.population * e.growthPerYear) / months;
       const births = Math.min(Math.floor(v.birthProgress), this.housing(v) - v.population);
       if (births > 0) {
@@ -287,7 +320,7 @@ export class Sim {
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
         v.huts++;
-        this.events.push({ kind: 'hutBuilt', tick: this.tick, villageId: v.id, huts: v.huts });
+        this.emit({ kind: 'hutBuilt', tick: this.tick, villageId: v.id, huts: v.huts });
       }
     } else {
       v.buildProgress = 0;
@@ -317,7 +350,7 @@ export class Sim {
   removeVillage(v: Village, cause: string): void {
     this.villages = this.villages.filter((x) => x !== v);
     const civ = this.civ(v.civId);
-    this.events.push({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
+    this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;
     const remaining = this.villages.filter((x) => x.civId === civ.id);
     if (remaining.length === 0) {
@@ -325,12 +358,18 @@ export class Sim {
       civ.alive = false;
       chief.alive = false;
       for (const id of civ.heirIds) this.char(id).alive = false;
-      this.events.push({ kind: 'civEnded', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), cause });
+      const multiVillage = this.villagesEverFounded(civ.id) > 1;
+      this.emit({ kind: 'civEnded', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), cause, multiVillage });
     } else if (civ.capitalId === v.id) {
       // The largest remaining village becomes the capital (used from step 8).
       remaining.sort((a, b) => b.population - a.population || a.id - b.id);
       civ.capitalId = remaining[0].id;
     }
+  }
+
+  /** How many villages a civilization has ever founded (step 8 makes this grow). */
+  villagesEverFounded(civId: number): number {
+    return this.civ(civId)?.villagesFounded ?? 0;
   }
 
   // ---------------------------------------------------------------- chiefs and heirs
@@ -353,7 +392,7 @@ export class Sim {
         if (this.rng.chance(this.deathChance(heir.age))) {
           heir.alive = false;
           civ.heirIds = civ.heirIds.filter((x) => x !== id);
-          this.events.push({ kind: 'heirDied', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), heir: snap(heir) });
+          this.emit({ kind: 'heirDied', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), heir: snap(heir) });
         }
       }
 
@@ -367,7 +406,7 @@ export class Sim {
       if (civ.heirIds.length < c.maxHeirs && chief.age >= c.parentAgeRange[0] && chief.age <= c.parentAgeRange[1] && this.rng.chance(c.newHeirChancePerYear)) {
         const child = this.newCharacter(chief.family, 0, chief.id);
         civ.heirIds.push(child.id);
-        this.events.push({ kind: 'heirBorn', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), heir: snap(child) });
+        this.emit({ kind: 'heirBorn', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), heir: snap(child) });
       }
     }
   }
@@ -394,6 +433,7 @@ export class Sim {
       successor = adults[0];
       civ.heirIds = civ.heirIds.filter((id) => id !== successor.id);
       if (successor.parentId === old.id) relation = successor.sex === 'f' ? 'daughter' : 'son';
+      else if (successor.parentId !== null && successor.parentId === old.parentId) relation = successor.sex === 'f' ? 'sister' : 'brother';
       else relation = successor.sex === 'f' ? 'kinswoman' : 'kinsman';
     } else {
       // No adult heir: a new chief from the crowd starts a new dynasty.
@@ -404,7 +444,7 @@ export class Sim {
     }
     civ.chiefId = successor.id;
     civ.chiefCount++;
-    this.events.push({
+    this.emit({
       kind: 'chiefDied',
       tick: this.tick,
       civId: civ.id,
@@ -460,7 +500,7 @@ export class Sim {
       if (near) this.joinVillage(band, near);
       else {
         for (const id of [band.chiefId, ...band.heirIds]) this.char(id).alive = false;
-        this.events.push({ kind: 'bandDiedOut', tick: this.tick, bandId: band.id, chief: snap(this.char(band.chiefId)) });
+        this.emit({ kind: 'bandDiedOut', tick: this.tick, bandId: band.id, chief: snap(this.char(band.chiefId)) });
       }
       return;
     }
@@ -485,12 +525,13 @@ export class Sim {
       alive: true,
       foundedTick: this.tick,
       chiefCount: 1,
+      villagesFounded: 1,
     };
     const village = this.makeVillage(civ, name, tx, ty, band.population);
     civ.capitalId = village.id;
     this.civs.push(civ);
     this.villages.push(village);
-    this.events.push({
+    this.emit({
       kind: 'villageFounded',
       tick: this.tick,
       villageId: village.id,
@@ -534,7 +575,7 @@ export class Sim {
     this.bands = this.bands.filter((b) => b !== band);
     // The band's chief and heir join the crowd and leave history.
     for (const id of [band.chiefId, ...band.heirIds]) this.characters.delete(id);
-    this.events.push({ kind: 'bandJoined', tick: this.tick, bandId: band.id, villageId: village.id, villageName: village.name, population: band.population });
+    this.emit({ kind: 'bandJoined', tick: this.tick, bandId: band.id, villageId: village.id, villageName: village.name, population: band.population });
   }
 
   // ---------------------------------------------------------------- helpers

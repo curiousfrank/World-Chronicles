@@ -100,6 +100,10 @@ function runWorld(seed: number): Sim {
     }
   }
   if (sim.bands.length > 0) fail(`Seed ${seed}: ${sim.bands.length} band(s) never settled.`);
+  for (const e of sim.chronicle.entries) {
+    if (/undefined|NaN|null|\[object/.test(e.text)) fail(`Chronicle entry has a missing value: "${e.text}"`);
+  }
+  if (sim.chronicle.entries.length < 5) fail(`Seed ${seed}: only ${sim.chronicle.entries.length} Chronicle entries in ${YEARS} years.`);
   return sim;
 }
 
@@ -125,7 +129,11 @@ for (const v of sim.villages) {
 }
 console.log(`  ${sim.civs.length} civilization(s) founded, ${sim.livingCivs().length} alive`);
 console.log(`  ${sim.characters.size} named people, ${firstWorldChiefDeaths} chief deaths and successions`);
+console.log(`  ${sim.chronicle.entries.length} Chronicle entries`);
 console.log(`  (ran 5 worlds x ${YEARS} years in ${((Date.now() - started) / 1000).toFixed(1)}s)`);
+
+console.log('\nFirst Chronicle entries:');
+for (const e of sim.chronicle.entries.slice(0, 18)) console.log('  ' + e.text);
 
 if (failures.length > 0) {
   console.error(`\nSIMCHECK FAILED (${failures.length} problem${failures.length > 1 ? 's' : ''}):`);

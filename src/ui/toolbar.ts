@@ -6,6 +6,7 @@ export interface ToolbarHandlers {
   onRegenerate: () => void;
   onDropPeopleToggle: (active: boolean) => void;
   onSpeed: (speed: Speed) => void;
+  onChronicleToggle: (visible: boolean) => void;
 }
 
 export class Toolbar {
@@ -32,6 +33,7 @@ export class Toolbar {
       </span>
       <span id="hint" class="hint"></span>
       <span class="spacer"></span>
+      <button id="btn-chronicle" class="active" title="Show or hide the Chronicle">Chronicle</button>
       <span class="label">Year <b id="year-label">0</b></span>
       <span class="label seed">Seed <b id="seed-label">-</b></span>
     `;
@@ -46,6 +48,12 @@ export class Toolbar {
     };
     root.querySelector('#btn-regenerate')!.addEventListener('click', handlers.onRegenerate);
     this.dropBtn.addEventListener('click', () => this.setDropActive(!this.dropActive));
+    const chronBtn = root.querySelector('#btn-chronicle') as HTMLButtonElement;
+    chronBtn.addEventListener('click', () => {
+      const on = !chronBtn.classList.contains('active');
+      chronBtn.classList.toggle('active', on);
+      handlers.onChronicleToggle(on);
+    });
     for (const s of ['pause', 'normal', 'fast'] as Speed[]) {
       this.speedBtns[s].addEventListener('click', () => this.setSpeed(s));
     }

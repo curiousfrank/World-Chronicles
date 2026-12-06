@@ -47,6 +47,7 @@ export const CONFIG = {
     startingFoodPerPerson: 0.5, // food a new village starts with, per settler
     maxStoredYears: 2, // villages can store at most this many years of food
     growthPerYear: 0.03, // population growth with food and room to spare
+    growthNeedsSurplusShare: 0.05, // grow only when food made beats food eaten by this share
     famineDeathShare: 0.5, // share of the unfed who die each month of famine
   },
 
@@ -87,6 +88,15 @@ export const CONFIG = {
     wise: { moodBonus: 0, foodFactor: 1.1 },
     foolish: { moodBonus: 0, foodFactor: 0.9 },
     brave: { moodBonus: 0, foodFactor: 1.0 }, // only shows in the Chronicle
+  },
+
+  chronicle: {
+    populationMilestones: [100, 250, 500],
+    // A famine is written down when a year's hunger deaths reach both of these.
+    famineMinDeaths: 4,
+    famineMinShare: 0.04,
+    famineCooldownYears: 5, // don't repeat a famine entry for a village sooner
+    maxEntries: 2000,
   },
 
   villages: {
