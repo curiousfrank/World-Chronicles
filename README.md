@@ -1,7 +1,11 @@
 # God Sim (first playable)
 
-A browser sandbox god game: generate an island, drop bands of people, and watch
-villages, chiefs and history emerge. Build plan: `docs/first-playable.md`.
+A browser sandbox god game. An island is generated at random. Drop bands of
+people on it and watch them settle, build huts, grow into villages led by
+chiefs, send out settlers, and push their coloured borders outward, while the
+Chronicle writes the history down. Bless or punish them with three god powers.
+
+Build plan: `docs/first-playable.md`.
 Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
 
 ## Run it
@@ -12,15 +16,29 @@ Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
 ## Commands
 
 - `npm run dev` — play the game in your browser.
-- `npm run simcheck` — run the simulation with no graphics and fail loudly on bugs.
+- `npm run simcheck` — run the simulation with no graphics (10 worlds x 300
+  years) and fail loudly on bugs. Also reports the "Done when" goals.
 - `npm run build` — make a playable copy in `dist/`.
+
+## How to play
+
+- **Regenerate** makes a new island. The seed is shown top right; add
+  `#seed-123` to the address to reopen a world.
+- **Drop People**, then click on land: a band of 20 walks to good land and
+  founds a village.
+- **Spawn Food**, **Drought**, **Lightning**: pick one, then click. The dashed
+  circle shows where it lands.
+- **Pause / Normal / Fast** (Space pauses). Drag to pan, mouse wheel to zoom.
+- Click a village (or its land) for its panel; click the gold-ringed chief, or
+  the chief's name in the panel, for the chief's panel.
+- **Chronicle** shows or hides the history; **Copy history** copies it.
 
 ## Layout
 
-- `src/sim/` — simulation only (no drawing, no browser code).
+- `src/sim/` — simulation only (no drawing, no browser code): world
+  generation, villages, chiefs, expansion, god powers, the Chronicle.
 - `src/render/` — drawing only; reads the sim, never changes it.
 - `src/ui/` — buttons and panels.
 - `src/config.ts` — every tuning number.
 - `src/main.ts` — game loop.
-
-Add `#seed-123` to the address to open a specific world.
+- `scripts/simcheck.ts` — the health check.

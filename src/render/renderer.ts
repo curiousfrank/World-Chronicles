@@ -82,6 +82,7 @@ export class Renderer {
       this.mapWorld = world;
       this.people.clear();
       this.effects.clear();
+      this.borderVersion = -1; // a new world: rebuild its borders
     }
     const { ctx, canvas, camera } = this;
     ctx.fillStyle = '#1b2a44';
@@ -91,6 +92,7 @@ export class Renderer {
     const tl = camera.worldToScreen(0, 0);
     ctx.drawImage(this.mapImage!, tl.x, tl.y, world.width * camera.tilePx, world.height * camera.tilePx);
 
+    this.drawBorders(sim);
     this.drawDrought(sim);
 
     // Keep the wandering circles in step with what exists in the sim.
@@ -127,7 +129,10 @@ export class Renderer {
 
     for (const vil of sim.villages) this.drawHuts(vil.x + 0.5, vil.y + 0.5, vil.huts, vil.color);
     for (const vil of sim.villages) this.drawVillage(vil, r);
-    for (const b of sim.bands) this.drawGroup('b' + b.id, b.x, b.y, b.population, BAND_COLOR, BAND_SPREAD, r);
+    for (const b of sim.bands) {
+      const color = b.civId !== null ? sim.civ(b.civId)?.color ?? BAND_COLOR : BAND_COLOR;
+      this.drawGroup('b' + b.id, b.x, b.y, b.population, color, BAND_SPREAD, r);
+    }
     // Chiefs: always drawn bigger, with a gold outline, at every zoom.
     this.chiefSpots.clear();
     for (const civ of sim.livingCivs()) {
@@ -135,8 +140,8 @@ export class Renderer {
       if (!cap) continue;
       this.drawChief('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, villageSpread(cap.huts) * 0.5, civ.chiefId);
     }
-    for (const b of sim.bands) this.drawChief('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
-    for (const vil of sim.villages) this.drawLabel(vil);
+    for (const b of sim.bands) if (b.civId === null) this.drawChief('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
+    for (const vil of sim.villages) this.drawLabel(vil, sim.civ(vil.civId)?.capitalId === vil.id);
 
     this.effects.draw(ctx, camera, dtSeconds);
     if (this.brush) {
@@ -149,6 +154,85 @@ export class Renderer {
       ctx.arc(c.x, c.y, b.r * camera.tilePx, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+  }
+
+  private borderVersion = -1;
+  private borderImage: HTMLCanvasElement | null = null;
+  private borderEdges = new Map<string, number[]>();
+
+  /** Rebuild the tint image and the edge lines when claims change. */
+  private buildBorders(sim: Sim): void {
+    const { width, height } = sim.world;
+    const img = document.createElement('canvas');
+    img.width = width;
+    img.height = height;
+    const ictx = img.getContext('2d')!;
+    const data = ictx.createImageData(width, height);
+    const colorOfVillage = new Map<number, string>();
+    const civOfVillage = new Map<number, number>();
+    for (const v of sim.villages) {
+      colorOfVillage.set(v.id, v.color);
+      civOfVillage.set(v.id, v.civId);
+    }
+    const rgb = (hex: string) => {
+      const n = parseInt(hex.slice(1), 16);
+      return [n >> 16, (n >> 8) & 255, n & 255];
+    };
+    const civAt = (x: number, y: number) => {
+      if (x < 0 || y < 0 || x >= width || y >= height) return -1;
+      const o = sim.owner[y * width + x];
+      return o ? civOfVillage.get(o) ?? -1 : -1;
+    };
+    this.borderEdges.clear();
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const o = sim.owner[y * width + x];
+        if (!o) continue;
+        const color = colorOfVillage.get(o);
+        if (!color) continue;
+        const [r, g, b] = rgb(color);
+        const i = (y * width + x) * 4;
+        data.data[i] = r;
+        data.data[i + 1] = g;
+        data.data[i + 2] = b;
+        data.data[i + 3] = 95;
+        // Border edges: where the next tile belongs to a different people (or nobody).
+        const civ = civAt(x, y);
+        const edges = this.borderEdges.get(color) ?? [];
+        if (civAt(x - 1, y) !== civ) edges.push(x, y, x, y + 1);
+        if (civAt(x + 1, y) !== civ) edges.push(x + 1, y, x + 1, y + 1);
+        if (civAt(x, y - 1) !== civ) edges.push(x, y, x + 1, y);
+        if (civAt(x, y + 1) !== civ) edges.push(x, y + 1, x + 1, y + 1);
+        this.borderEdges.set(color, edges);
+      }
+    }
+    ictx.putImageData(data, 0, 0);
+    this.borderImage = img;
+  }
+
+  /** Claimed land is tinted with its people's colour, with a darker outline. */
+  private drawBorders(sim: Sim): void {
+    if (sim.claimVersion !== this.borderVersion || !this.borderImage) {
+      this.buildBorders(sim);
+      this.borderVersion = sim.claimVersion;
+    }
+    const { ctx, camera } = this;
+    const tl = camera.worldToScreen(0, 0);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(this.borderImage!, tl.x, tl.y, sim.world.width * camera.tilePx, sim.world.height * camera.tilePx);
+    ctx.lineWidth = Math.max(1.5, camera.tilePx * 0.14);
+    ctx.lineCap = 'round';
+    for (const [color, e] of this.borderEdges) {
+      ctx.strokeStyle = shade(color, -70);
+      ctx.beginPath();
+      for (let i = 0; i < e.length; i += 4) {
+        const a = camera.worldToScreen(e[i], e[i + 1]);
+        const b = camera.worldToScreen(e[i + 2], e[i + 3]);
+        ctx.moveTo(a.x, a.y);
+        ctx.lineTo(b.x, b.y);
+      }
+      ctx.stroke();
     }
   }
 
@@ -256,8 +340,10 @@ export class Renderer {
     this.drawGroup('v' + vil.id, cx, cy, vil.population, color, villageSpread(vil.huts), r);
   }
 
-  private drawLabel(vil: Village): void {
+  private drawLabel(vil: Village, isCapital: boolean): void {
     const { ctx, camera } = this;
+    // Zoomed far out, only capitals are named so labels don't pile up.
+    if (!isCapital && camera.tilePx < CONFIG.view.allLabelsTilePx) return;
     const c = camera.worldToScreen(vil.x + 0.5, vil.y + 0.5);
     const fontPx = Math.max(11, Math.min(16, camera.tilePx * 0.9));
     ctx.font = `600 ${fontPx}px system-ui, sans-serif`;

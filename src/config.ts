@@ -23,9 +23,9 @@ export const CONFIG = {
   // Food each land tile gives per year (used from step 4).
   tileFood: {
     water: 0,
-    grassland: 3,
-    forest: 2,
-    desert: 0.5,
+    grassland: 5,
+    forest: 3.5,
+    desert: 1,
     mountains: 0,
   },
 
@@ -43,7 +43,7 @@ export const CONFIG = {
     workingShare: 0.6, // share of people who gather or farm
     foodPerWorker: 2.5, // food one worker makes per year, if the land allows
     foodEatenPerPerson: 1, // food one person eats per year
-    landRadius: 4, // a village farms land within this many tiles (until step 8)
+    // A village farms the land it has claimed (see expansion).
     startingFoodPerPerson: 0.5, // food a new village starts with, per settler
     maxStoredYears: 2, // villages can store at most this many years of food
     growthPerYear: 0.03, // population growth with food and room to spare
@@ -55,7 +55,7 @@ export const CONFIG = {
     peoplePerHut: 5,
     builderShare: 0.25, // share of people who build
     workMonthsPerHut: 10, // builder-months to put up one hut
-    buildWhenFullAbove: 0.8, // start a new hut when housing is this full
+    buildWhenFullAbove: 0.9, // start a new hut when housing is this full
   },
 
   mood: {
@@ -99,6 +99,22 @@ export const CONFIG = {
     lightningChiefDeathChance: 0.35,
   },
 
+  expansion: {
+    claimRadiusStart: 3, // tiles claimed around a new village
+    claimRadiusPerPeople: 100, // +1 tile of radius per this many people
+    claimRadiusMax: 7,
+    settlers: 15, // people sent to found a new village
+    surplusYearsNeeded: 3, // years in a row with spare food before sending settlers
+    housingFullShare: 0.8, // and at least this full
+    minPopulationToSend: 40, // never send settlers from a village smaller than this
+    cooldownYears: 8, // a village waits this long between sending settlers
+    minDistance: 6, // settlers look for land this far away ...
+    maxDistance: 15, // ... up to this far, on foot
+    maxWalkTicks: 48, // settlers give up and go home after this many months
+    maxVillagesPerCiv: 6,
+    maxVillagesInWorld: 30,
+  },
+
   chronicle: {
     populationMilestones: [100, 250, 500],
     // A famine is written down when a year's hunger deaths reach both of these.
@@ -121,6 +137,7 @@ export const CONFIG = {
 
   view: {
     zoomedInTilePx: 16, // at this zoom or closer, 1 circle = 1 person
+    allLabelsTilePx: 11, // closer than this, every village shows its name (else only capitals)
     peoplePerCircleZoomedOut: 10,
     minCirclesPerVillage: 2,
     maxCircles: 2000,

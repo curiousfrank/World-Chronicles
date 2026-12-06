@@ -113,7 +113,7 @@ export class Chronicle {
         default:
           break;
       }
-      if (e.kind === 'civEnded' && e.multiVillage) {
+      if (e.kind === 'civEnded') {
         this.add(year, e.kind, this.pick(CIV_ENDED, e));
       }
     }
@@ -182,7 +182,7 @@ const CHIEF_DIED_HEIR: Template<Ev<'chiefDied'>>[] = [
 
 const CHIEF_DIED_NEW_DYNASTY: Template<Ev<'chiefDied'>>[] = [
   (e) => `Chief ${titled(e.chief)} ${deathPhrase(e)}, leaving no grown heir. The people of ${e.civName} chose ${full(e.successor!)}, and the ${e.successor!.family} dynasty began.`,
-  (e) => `With the death of ${full(e.chief)}, the ${e.chief.family} line ended in ${e.civName}. ${titled(e.successor!)} of the ${e.successor!.family} family was raised up as chief.`,
+  (e) => `${full(e.chief)} ${deathPhrase(e)}, and the ${e.chief.family} line ended in ${e.civName}. ${titled(e.successor!)} of the ${e.successor!.family} family was raised up as chief.`,
   (e) => `${titled(e.chief)} ${deathPhrase(e)} with no heir old enough to rule. ${e.civName} turned to ${full(e.successor!)}, founder of a new dynasty.`,
 ];
 

@@ -68,6 +68,7 @@ function newWorld(seed: number): void {
     // Some embedded viewers do not allow this; the game works without it.
   }
   camera.fit(sim.world.width, sim.world.height, canvas.width, canvas.height);
+  if (toolbar.tool === 'none') toolbar.showHint('Start by clicking Drop People, then click on land.', 0);
 }
 
 function resize(): void {
@@ -126,7 +127,16 @@ function handleClick(sx: number, sy: number): void {
       return;
     }
   }
-  const v = villageAt(p.x, p.y);
+  let v = villageAt(p.x, p.y);
+  if (!v) {
+    // Clicking on claimed land opens the village that owns it.
+    const tx = Math.floor(p.x);
+    const ty = Math.floor(p.y);
+    if (tx >= 0 && ty >= 0 && tx < sim.world.width && ty < sim.world.height) {
+      const o = sim.owner[ty * sim.world.width + tx];
+      v = o ? sim.village(o) ?? null : null;
+    }
+  }
   selection = v ? { kind: 'village', id: v.id } : null;
   if (!v) info.hide();
   updateInfo();
@@ -170,15 +180,18 @@ function updateInfo(): void {
     info.show('Gone', [{ label: 'This village', value: 'has died out' }]);
     return;
   }
+  const civ = sim.civ(v.civId);
+  const isCapital = civ?.capitalId === v.id;
   info.show(
-    v.name,
+    v.name + (isCapital ? ' (capital)' : ''),
     [
-      { label: 'Civilization', value: sim.civ(v.civId)?.name ?? '-' },
+      { label: 'Civilization', value: civ ? `${civ.name}, ${sim.villagesOf(civ.id).length} village${sim.villagesOf(civ.id).length > 1 ? 's' : ''}` : '-' },
       chiefRow(v),
       { label: 'Population', value: String(v.population) },
       { label: 'Food', value: `${Math.floor(v.food)} (${v.surplus >= 0 ? '+' : ''}${v.surplus.toFixed(0)}/yr)` },
       { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
       { label: 'Mood', value: `${Math.round(v.mood)} / 100` },
+      { label: 'Land', value: `${sim.claims.get(v.id)?.length ?? 0} tiles` },
     ],
     v.color,
   );

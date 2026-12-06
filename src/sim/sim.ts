@@ -40,8 +40,12 @@ export interface Band {
   /** Tile path the band is walking along, ending at its chosen site. */
   path: Point[];
   ticksWalked: number;
+  /** Player-dropped bands have a chief and heir; settler groups don't. */
   chiefId: number;
   heirIds: number[];
+  /** Set for settlers: the civilization and village that sent them. */
+  civId: number | null;
+  fromVillageId: number | null;
 }
 
 /** A people with one name, one colour and one chief. */
@@ -86,6 +90,12 @@ export interface Village {
   landFood: number;
   /** Largest population ever reached. */
   peakPopulation: number;
+  /** Years in a row with spare food (for sending settlers). */
+  surplusYears: number;
+  /** Tick settlers last left, or -Infinity. */
+  lastSettlersTick: number;
+  /** Radius of land claimed so far. */
+  claimRadius: number;
 }
 
 /** A copy of a character at the moment of an event, so history keeps it. */
@@ -134,6 +144,14 @@ export class Sim {
   readonly chronicle: Chronicle;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
+  /** Per tile: the id of the village that claimed it (0 = nobody). */
+  readonly owner: Int32Array;
+  /** Tiles each village has claimed. */
+  readonly claims = new Map<number, number[]>();
+  /** Goes up whenever claims change, so drawing knows to refresh. */
+  claimVersion = 0;
+  /** Pairs of civilizations whose borders have met (for the Chronicle). */
+  private metPairs = new Set<string>();
   /** Events from player actions between ticks, written at the next tick. */
   private pendingEvents: SimEvent[] = [];
   private nextId = 1;
@@ -145,6 +163,7 @@ export class Sim {
     this.rng = new Rng((seed ^ 0x9e3779b9) >>> 0);
     this.chronicle = new Chronicle(seed);
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
+    this.owner = new Int32Array(this.world.width * this.world.height);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -200,7 +219,7 @@ export class Sim {
     const family = makeFamilyName(this.rng, this.takenFamilies());
     const chief = this.newCharacter(family, this.rng.int(c.chiefStartAge[0], c.chiefStartAge[1]), null);
     const heir = this.newCharacter(family, this.rng.int(c.heirStartAge[0], c.heirStartAge[1]), chief.id);
-    const band: Band = { id: this.nextId++, x: x + 0.5, y: y + 0.5, population, path: [], ticksWalked: 0, chiefId: chief.id, heirIds: [heir.id] };
+    const band: Band = { id: this.nextId++, x: x + 0.5, y: y + 0.5, population, path: [], ticksWalked: 0, chiefId: chief.id, heirIds: [heir.id], civId: null, fromVillageId: null };
     this.emit({ kind: 'bandDropped', tick: this.tick, bandId: band.id, x, y, population, chief: snap(chief), terrain: TILE_NAMES[tileAt(this.world, x, y)] });
 
     // Dropped right next to a village: join it straight away.
@@ -229,6 +248,7 @@ export class Sim {
       this.chronicle.endOfYear(this.year - 1, (id) => this.village(id)?.population ?? null);
       for (const v of this.villages) v.deathsThisYear = 0;
       this.yearlyCharacters();
+      this.yearlyExpansion();
       this.flushChronicle();
     }
   }
@@ -354,6 +374,7 @@ export class Sim {
   /** A village has died out. Its civilization may move its capital, or end. */
   removeVillage(v: Village, cause: string): void {
     this.villages = this.villages.filter((x) => x !== v);
+    this.releaseClaims(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;
@@ -363,12 +384,14 @@ export class Sim {
       civ.alive = false;
       chief.alive = false;
       for (const id of civ.heirIds) this.char(id).alive = false;
-      const multiVillage = this.villagesEverFounded(civ.id) > 1;
+      const multiVillage = true;
       this.emit({ kind: 'civEnded', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), cause, multiVillage });
     } else if (civ.capitalId === v.id) {
       // The largest remaining village becomes the capital (used from step 8).
       remaining.sort((a, b) => b.population - a.population || a.id - b.id);
       civ.capitalId = remaining[0].id;
+      const chief = this.char(civ.chiefId);
+      this.emit({ kind: 'capitalMoved', tick: this.tick, civName: civ.name, oldName: v.name, newName: remaining[0].name, chiefName: `${chief.name} ${chief.family}` });
     }
   }
 
@@ -384,6 +407,7 @@ export class Sim {
     const c = CONFIG.chiefs;
     // Bands' chiefs and heirs age too.
     for (const b of this.bands) {
+      if (b.civId !== null) continue; // settlers' chief stays at home
       for (const id of [b.chiefId, ...b.heirIds]) this.char(id).age++;
     }
     for (const civ of this.livingCivs()) {
@@ -488,7 +512,9 @@ export class Sim {
         }
       }
       const arrived = band.path.length === 0;
-      if (arrived || band.ticksWalked >= CONFIG.bands.maxWalkTicks) {
+      if (band.civId !== null) {
+        if (arrived || band.ticksWalked >= CONFIG.expansion.maxWalkTicks) this.settlersArrive(band, arrived);
+      } else if (arrived || band.ticksWalked >= CONFIG.bands.maxWalkTicks) {
         this.settle(band);
       }
     }
@@ -516,6 +542,21 @@ export class Sim {
       this.joinVillage(band, near);
       return;
     }
+    // Stopped on land someone else has claimed: join the village that owns it.
+    const ownerId = this.owner[ty * this.world.width + tx];
+    const ownerVillage = ownerId ? this.village(ownerId) : undefined;
+    if (ownerVillage) {
+      this.joinVillage(band, ownerVillage);
+      return;
+    }
+    if (this.villages.length >= CONFIG.expansion.maxVillagesInWorld) {
+      if (near) this.joinVillage(band, near);
+      else {
+        for (const id of [band.chiefId, ...band.heirIds]) this.char(id).alive = false;
+        this.emit({ kind: 'bandDiedOut', tick: this.tick, bandId: band.id, chief: snap(this.char(band.chiefId)) });
+      }
+      return;
+    }
 
     const colors = CONFIG.villages.colors;
     const color = colors[this.colorIndex++ % colors.length];
@@ -536,6 +577,7 @@ export class Sim {
     civ.capitalId = village.id;
     this.civs.push(civ);
     this.villages.push(village);
+    this.claimLand(village);
     this.emit({
       kind: 'villageFounded',
       tick: this.tick,
@@ -569,8 +611,11 @@ export class Sim {
       birthProgress: 0,
       deathsThisYear: 0,
       surplus: 0,
-      landFood: this.siteFood(x, y, CONFIG.economy.landRadius),
+      landFood: 0,
       peakPopulation: population,
+      surplusYears: 0,
+      lastSettlersTick: -Infinity,
+      claimRadius: CONFIG.expansion.claimRadiusStart,
     };
   }
 
@@ -581,6 +626,228 @@ export class Sim {
     // The band's chief and heir join the crowd and leave history.
     for (const id of [band.chiefId, ...band.heirIds]) this.characters.delete(id);
     this.emit({ kind: 'bandJoined', tick: this.tick, bandId: band.id, villageId: village.id, villageName: village.name, population: band.population });
+  }
+
+  // ---------------------------------------------------------------- land and expansion
+
+  /** How far a village's claim reaches, from its population. */
+  claimRadiusFor(v: Village): number {
+    const e = CONFIG.expansion;
+    return Math.min(e.claimRadiusMax, e.claimRadiusStart + Math.floor(v.population / e.claimRadiusPerPeople));
+  }
+
+  /**
+   * Claim free land around a village, out to its radius. Claims spread
+   * outward over walkable land and stop where another village's land begins,
+   * so a tile always belongs to whoever claimed it first.
+   */
+  claimLand(v: Village): void {
+    const { width } = this.world;
+    const r = Math.max(v.claimRadius, this.claimRadiusFor(v));
+    v.claimRadius = r;
+    const mine = this.claims.get(v.id) ?? [];
+    const start = v.y * width + v.x;
+    const seen = new Set<number>([start]);
+    const queue = [start];
+    let changed = false;
+    if (this.owner[start] === 0) {
+      this.owner[start] = v.id;
+      mine.push(start);
+      changed = true;
+    }
+    for (let qi = 0; qi < queue.length; qi++) {
+      const i = queue[qi];
+      const x = i % width;
+      const y = Math.floor(i / width);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        const ni = ny * width + nx;
+        if (seen.has(ni) || !walkable(this.world, nx, ny)) continue;
+        if ((nx - v.x) ** 2 + (ny - v.y) ** 2 > r * r) continue;
+        seen.add(ni);
+        const o = this.owner[ni];
+        if (o === 0) {
+          this.owner[ni] = v.id;
+          mine.push(ni);
+          changed = true;
+          queue.push(ni);
+        } else if (o === v.id) {
+          queue.push(ni);
+        }
+        // Someone else's land: stop here.
+      }
+    }
+    this.claims.set(v.id, mine);
+    if (changed) {
+      this.claimVersion++;
+      this.refreshLandFood();
+    }
+  }
+
+  private releaseClaims(villageId: number): void {
+    for (const i of this.claims.get(villageId) ?? []) if (this.owner[i] === villageId) this.owner[i] = 0;
+    this.claims.delete(villageId);
+    this.claimVersion++;
+  }
+
+  /** Once a year: claims grow, crowded villages send settlers, borders meet. */
+  private yearlyExpansion(): void {
+    const e = CONFIG.expansion;
+    for (const v of [...this.villages]) {
+      v.surplusYears = v.surplus > 0 ? v.surplusYears + 1 : 0;
+      if (this.claimRadiusFor(v) > v.claimRadius) this.claimLand(v);
+    }
+
+    for (const v of [...this.villages]) {
+      const civ = this.civ(v.civId);
+      if (!civ || !civ.alive) continue;
+      if (v.surplusYears < e.surplusYearsNeeded) continue;
+      if (v.population < e.minPopulationToSend) continue;
+      if (v.population < this.housing(v) * e.housingFullShare) continue;
+      if (this.tick - v.lastSettlersTick < e.cooldownYears * CONFIG.time.ticksPerYear) continue;
+      const inFlightCiv = this.bands.filter((b) => b.civId === civ.id).length;
+      const civVillages = this.villages.filter((x) => x.civId === civ.id).length;
+      if (civVillages + inFlightCiv >= e.maxVillagesPerCiv) continue;
+      if (this.villages.length + this.bands.length >= e.maxVillagesInWorld) continue;
+
+      const path = this.planSettlerRoute(v);
+      if (!path) continue; // no room: the village stops growing when its land runs out
+
+      v.population -= e.settlers;
+      v.lastSettlersTick = this.tick;
+      v.surplusYears = 0;
+      const band: Band = { id: this.nextId++, x: v.x + 0.5, y: v.y + 0.5, population: e.settlers, path, ticksWalked: 0, chiefId: civ.chiefId, heirIds: [], civId: civ.id, fromVillageId: v.id };
+      this.bands.push(band);
+      const chief = this.char(civ.chiefId);
+      this.emit({ kind: 'settlersLeft', tick: this.tick, fromName: v.name, civName: civ.name, chiefName: `${chief.name} ${chief.family}`, population: e.settlers });
+    }
+
+    this.checkBordersMet();
+  }
+
+  /**
+   * Where settlers from a village should go: the best unclaimed land tile
+   * 6-15 tiles away that they can reach on foot. Null if there is none.
+   */
+  planSettlerRoute(v: Village): Point[] | null {
+    const e = CONFIG.expansion;
+    const { width } = this.world;
+    const start = { x: v.x, y: v.y };
+    const startKey = start.y * width + start.x;
+    const prev = new Map<number, number>([[startKey, -1]]);
+    const steps = new Map<number, number>([[startKey, 0]]);
+    const queue: Point[] = [start];
+    let best: Point | null = null;
+    let bestScore = -Infinity;
+    for (let qi = 0; qi < queue.length; qi++) {
+      const p = queue[qi];
+      const pk = p.y * width + p.x;
+      const d = steps.get(pk)!;
+      if (d >= e.maxDistance) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const n = { x: p.x + dx, y: p.y + dy };
+        const key = n.y * width + n.x;
+        if (prev.has(key) || !walkable(this.world, n.x, n.y)) continue;
+        prev.set(key, pk);
+        steps.set(key, d + 1);
+        queue.push(n);
+        const straight = dist(n, start);
+        if (straight < e.minDistance || this.owner[key] !== 0) continue;
+        const near = this.nearestVillage(n.x, n.y);
+        if (near && dist(near, n) < e.minDistance) continue;
+        const score = this.freeFood(n.x, n.y, e.claimRadiusStart) - straight * 0.5;
+        if (score > bestScore) {
+          bestScore = score;
+          best = n;
+        }
+      }
+    }
+    if (!best || bestScore <= 0) return null;
+    const path: Point[] = [];
+    let key = best.y * width + best.x;
+    while (key !== startKey && key !== -1) {
+      path.unshift({ x: key % width, y: Math.floor(key / width) });
+      key = prev.get(key)!;
+    }
+    return path;
+  }
+
+  /** Food of unclaimed land around a tile. */
+  private freeFood(x: number, y: number, r: number): number {
+    let sum = 0;
+    const w = this.world.width;
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy > r * r) continue;
+        const tx = x + dx;
+        const ty = y + dy;
+        if (tx < 0 || ty < 0 || tx >= w || ty >= this.world.height) continue;
+        if (this.owner[ty * w + tx] === 0) sum += this.tileFood(tx, ty);
+      }
+    }
+    return sum;
+  }
+
+  /** Settlers reach their spot: found a village, or go home if it was taken. */
+  private settlersArrive(band: Band, arrived: boolean): void {
+    this.bands = this.bands.filter((b) => b !== band);
+    const civ = band.civId !== null ? this.civ(band.civId) : undefined;
+    const tx = Math.floor(band.x);
+    const ty = Math.floor(band.y);
+    const home = (band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined) ?? this.villages.find((v) => v.civId === band.civId);
+    const free = this.owner[ty * this.world.width + tx] === 0;
+    const near = this.nearestVillage(tx, ty);
+    const tooClose = near && dist(near, { x: tx, y: ty }) < CONFIG.expansion.minDistance / 2;
+    if (!civ || !civ.alive || !arrived || !free || tooClose || this.villages.length >= CONFIG.expansion.maxVillagesInWorld) {
+      if (home) home.population += band.population; // they walk back home
+      return;
+    }
+    const from = band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined;
+    const village = this.makeVillage(civ, makePlaceName(this.rng, this.takenPlaceNames()), tx, ty, band.population);
+    this.villages.push(village);
+    civ.villagesFounded++;
+    this.claimLand(village);
+    this.emit({
+      kind: 'colonyFounded',
+      tick: this.tick,
+      villageId: village.id,
+      villageName: village.name,
+      fromName: from?.name ?? civ.name,
+      civName: civ.name,
+      distance: from ? Math.round(dist(from, village)) : 0,
+    });
+  }
+
+  /** Write a Chronicle entry the first time two civilizations' lands touch. */
+  private checkBordersMet(): void {
+    const { width, height } = this.world;
+    const civOf = new Map<number, number>();
+    for (const v of this.villages) civOf.set(v.id, v.civId);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width - 1; x++) {
+        for (const [nx, ny] of [[x + 1, y], [x, y + 1]]) {
+          if (ny >= height) continue;
+          const a = this.owner[y * width + x];
+          const b = this.owner[ny * width + nx];
+          if (!a || !b || a === b) continue;
+          const ca = civOf.get(a);
+          const cb = civOf.get(b);
+          if (ca === undefined || cb === undefined || ca === cb) continue;
+          const key = ca < cb ? `${ca}-${cb}` : `${cb}-${ca}`;
+          if (this.metPairs.has(key)) continue;
+          this.metPairs.add(key);
+          const civA = this.civ(ca)!;
+          const civB = this.civ(cb)!;
+          this.emit({ kind: 'bordersMet', tick: this.tick, civA: civA.name, civB: civB.name, placeName: this.village(a)!.name });
+        }
+      }
+    }
+  }
+
+  /** Villages in a civilization. */
+  villagesOf(civId: number): Village[] {
+    return this.villages.filter((v) => v.civId === civId);
   }
 
   // ---------------------------------------------------------------- helpers
@@ -625,7 +892,12 @@ export class Sim {
 
   /** Recompute what each village's land can give (after droughts start or end). */
   refreshLandFood(): void {
-    for (const v of this.villages) v.landFood = this.siteFood(v.x, v.y, CONFIG.economy.landRadius);
+    const w = this.world.width;
+    for (const v of this.villages) {
+      let sum = 0;
+      for (const i of this.claims.get(v.id) ?? []) sum += this.tileFood(i % w, Math.floor(i / w));
+      v.landFood = sum;
+    }
   }
 
   // ---------------------------------------------------------------- god powers
@@ -671,7 +943,8 @@ export class Sim {
     }
     this.refreshLandFood();
     // Villages whose farmland the drought touches.
-    const hit = this.villages.filter((v) => Math.hypot(v.x + 0.5 - x, v.y + 0.5 - y) <= r + CONFIG.economy.landRadius);
+    const w = this.world.width;
+    const hit = this.villages.filter((v) => (this.claims.get(v.id) ?? []).some((i) => this.droughtUntil[i] === until && Math.hypot((i % w) + 0.5 - x, Math.floor(i / w) + 0.5 - y) <= r));
     const names = hit.map((v) => v.name);
     const yrs = CONFIG.powers.droughtYears;
     const text =
@@ -760,6 +1033,7 @@ export class Sim {
   }
 
   private siteScore(p: Point, start: Point): number {
+    if (this.owner[p.y * this.world.width + p.x] !== 0) return -Infinity;
     const near = this.nearestVillage(p.x, p.y);
     if (near && dist(near, p) <= CONFIG.bands.joinVillageRadius * 2) return -Infinity;
     // Mostly food, with a small preference for not walking too far.

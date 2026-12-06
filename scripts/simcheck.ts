@@ -52,6 +52,26 @@ function checkNumber(label: string, val: number): void {
   else if (val < 0) fail(`${label} went negative (${val}).`);
 }
 
+/** Every claimed tile has exactly one owner, and the claim lists agree with the map. */
+function checkClaims(sim: Sim, seed: number): void {
+  const w = sim.world.width;
+  const counted = new Map<number, number>();
+  for (const [vid, tiles] of sim.claims) {
+    const v = sim.village(vid);
+    if (!v) fail(`Seed ${seed}: claims kept for a village that no longer exists.`);
+    for (const i of tiles) {
+      if (counted.has(i)) fail(`Seed ${seed}: tile (${i % w},${Math.floor(i / w)}) is claimed by two villages.`);
+      counted.set(i, vid);
+      if (sim.owner[i] !== vid) fail(`Seed ${seed}: claim list and land map disagree at (${i % w},${Math.floor(i / w)}).`);
+      if (v && (i % w - v.x) ** 2 + (Math.floor(i / w) - v.y) ** 2 > CONFIG.expansion.claimRadiusMax ** 2) fail(`Seed ${seed}: ${v.name} claimed land beyond the maximum radius.`);
+      if (!isWalkable(sim.world.tiles[i] as Tile)) fail(`Seed ${seed}: water or mountains were claimed.`);
+    }
+  }
+  for (let i = 0; i < sim.owner.length; i++) {
+    if (sim.owner[i] !== 0 && counted.get(i) !== sim.owner[i]) fail(`Seed ${seed}: tile ${i} is owned on the map but not in any claim list.`);
+  }
+}
+
 function runWorld(seed: number): Sim {
   const sim = new Sim(seed);
   const land = landSpots(sim);
@@ -63,6 +83,7 @@ function runWorld(seed: number): Sim {
   if (sim.dropBand(0, 0) === null) fail('A band was allowed on water.');
 
   const overcrowdedYears = new Map<number, number>();
+  const at200 = { maxPop: 0, chiefDeaths: 0, entries: 0, secondVillage: false };
   for (let t = 0; t < YEARS * CONFIG.time.ticksPerYear; t++) {
     sim.step();
     // God powers, at fixed times so runs stay comparable.
@@ -82,7 +103,7 @@ function runWorld(seed: number): Sim {
       const godEntries = sim.chronicle.entries.slice(before).filter((e) => e.kind === 'godPower');
       if (godEntries.length !== 3) fail(`God powers wrote ${godEntries.length} Chronicle entries, expected 3.`);
       if (sim.civ(v.civId)!.chiefCount > chiefsBefore && !sim.chronicle.entries.slice(before).some((e) => /lightning/.test(e.text) && e.kind === 'chiefDied')) {
-        fail('Lightning killed a chief but the Chronicle did not say so.');
+        fail('Lightning killed a chief but the Chronicle did not say so: ' + JSON.stringify(sim.chronicle.entries.slice(before)));
       }
       sim.lightning(5, 5); // on water: must not crash
       sim.spawnFood(1, 1);
@@ -95,7 +116,8 @@ function runWorld(seed: number): Sim {
       checkNumber(`Band ${b.id} x`, b.x);
       checkNumber(`Band ${b.id} y`, b.y);
       checkNumber(`Band ${b.id} population`, b.population);
-      if (b.ticksWalked > CONFIG.bands.maxWalkTicks) fail(`Band ${b.id} walked more than 1 year without settling.`);
+      const limit = b.civId === null ? CONFIG.bands.maxWalkTicks : CONFIG.expansion.maxWalkTicks;
+      if (b.ticksWalked > limit) fail(`Band ${b.id} walked longer than allowed without settling.`);
     }
     for (const v of sim.villages) {
       for (const [k, val] of Object.entries({ population: v.population, food: v.food, huts: v.huts, mood: v.mood, landFood: v.landFood })) {
@@ -115,7 +137,21 @@ function runWorld(seed: number): Sim {
       if (chief) checkNumber(`Chief ${chief.name} age`, chief.age);
     }
     for (const v of sim.villages) if (!sim.civ(v.civId)?.alive) fail(`Village ${v.name} belongs to a dead civilization.`);
+    // Expansion limits and land claims.
+    if (sim.villages.length > CONFIG.expansion.maxVillagesInWorld) fail(`More than ${CONFIG.expansion.maxVillagesInWorld} villages in the world.`);
+    for (const civ of sim.livingCivs()) {
+      if (sim.villagesOf(civ.id).length > CONFIG.expansion.maxVillagesPerCiv) fail(`${civ.name} has more than ${CONFIG.expansion.maxVillagesPerCiv} villages.`);
+      const cap = sim.village(civ.capitalId);
+      if (cap && cap.civId !== civ.id) fail(`${civ.name}'s capital belongs to another civilization.`);
+    }
+    if (sim.tick % 12 === 0) checkClaims(sim, seed);
     for (const e of sim.events) if (e.kind === 'chiefDied') chiefDeaths.set(seed, (chiefDeaths.get(seed) ?? 0) + 1);
+    if (sim.tick <= 200 * 12) {
+      for (const v of sim.villages) at200.maxPop = Math.max(at200.maxPop, v.population);
+      for (const e of sim.events) if (e.kind === 'chiefDied') at200.chiefDeaths++;
+      if (sim.civs.some((c) => c.villagesFounded > 1)) at200.secondVillage = true;
+      if (sim.tick === 200 * 12) at200.entries = sim.chronicle.entries.filter((e) => e.kind !== 'godPower').length;
+    }
     // Once a year: count years a village has more people than its huts hold.
     if (sim.tick % CONFIG.time.ticksPerYear === 0) {
       for (const v of sim.villages) {
@@ -125,7 +161,12 @@ function runWorld(seed: number): Sim {
       }
     }
   }
-  if (sim.bands.length > 0) fail(`Seed ${seed}: ${sim.bands.length} band(s) never settled.`);
+  // The doc's "Done when" goals for a 200-year run with 3 bands.
+  if (at200.maxPop < 150) fail(`Seed ${seed}: no village reached 150 people in 200 years (best ${at200.maxPop}).`);
+  if (at200.chiefDeaths < 1) fail(`Seed ${seed}: no chief died and was succeeded in 200 years.`);
+  if (at200.entries < 15) fail(`Seed ${seed}: only ${at200.entries} Chronicle entries in 200 years.`);
+  if (!at200.secondVillage) fail(`Seed ${seed}: no civilization founded a second village in 200 years.`);
+  doneGoals.set(seed, at200);
   for (const e of sim.chronicle.entries) {
     if (/undefined|NaN|null|\[object/.test(e.text)) fail(`Chronicle entry has a missing value: "${e.text}"`);
   }
@@ -134,6 +175,7 @@ function runWorld(seed: number): Sim {
 }
 
 const chiefDeaths = new Map<number, number>();
+const doneGoals = new Map<number, { maxPop: number; chiefDeaths: number; entries: number; secondVillage: boolean }>();
 const sim = runWorld(FIXED_SEED);
 
 // Same seed, same history.
@@ -142,7 +184,7 @@ const sig = (s: Sim) => JSON.stringify(s.villages.map((v) => [v.name, v.populati
 if (sig(sim) !== sig(again)) fail('Same seed and same drops produced a different history.');
 
 // A few more seeds, to catch bugs that only show up on some maps.
-for (const seed of [1, 2, 3]) runWorld(seed);
+for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) runWorld(seed);
 // Count only the first world's chief deaths for the summary (it ran twice).
 const firstWorldChiefDeaths = (chiefDeaths.get(FIXED_SEED) ?? 0) / 2;
 
@@ -156,7 +198,15 @@ for (const v of sim.villages) {
 console.log(`  ${sim.civs.length} civilization(s) founded, ${sim.livingCivs().length} alive`);
 console.log(`  ${sim.characters.size} named people, ${firstWorldChiefDeaths} chief deaths and successions`);
 console.log(`  ${sim.chronicle.entries.length} Chronicle entries`);
-console.log(`  (ran 5 worlds x ${YEARS} years in ${((Date.now() - started) / 1000).toFixed(1)}s)`);
+for (const civ of sim.civs) {
+  const vs = sim.villagesOf(civ.id);
+  console.log(`  ${civ.name}: ${civ.alive ? 'alive' : 'ended'}, ${civ.villagesFounded} village(s) founded, ${vs.length} now, ${vs.reduce((n, v) => n + (sim.claims.get(v.id)?.length ?? 0), 0)} tiles`);
+}
+console.log('\n"Done when" goals after 200 years (3 bands, no god powers before year 60):');
+for (const [seed, g] of doneGoals) {
+  console.log(`  seed ${String(seed).padEnd(6)} biggest village ${String(g.maxPop).padStart(4)}, chief successions ${String(g.chiefDeaths).padStart(2)}, Chronicle entries ${String(g.entries).padStart(3)}, second village ${g.secondVillage ? 'yes' : 'NO'}`);
+}
+console.log(`  (ran 10 worlds x ${YEARS} years in ${((Date.now() - started) / 1000).toFixed(1)}s)`);
 
 console.log('\nFirst Chronicle entries:');
 for (const e of sim.chronicle.entries.slice(0, 18)) console.log('  ' + e.text);
