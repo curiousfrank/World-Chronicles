@@ -190,6 +190,11 @@ export class TradeSystem {
     if (!best) return;
     const path = this.route(v, best.to);
     if (!path) return;
+    // A ship's hold takes more than a cart, but still only so much.
+    const W = this.sim.world.width;
+    if (path.some((p) => this.sim.world.tiles[Math.floor(p.y) * W + Math.floor(p.x)] === Tile.Water)) {
+      best.load = Math.min(best.load * t.shipLoad, this.stock(v, best.ware) - this.keep(v, best.ware), best.to.coins / this.price(best.to, best.ware), t.maxLoad[best.ware] * t.shipLoad);
+    }
     this.take(v, best.ware, best.load);
     const c = this.newCaravan('trade', v.civId, v, best.to, best.ware, best.load, 0, path);
     if (best.ware !== 'horses' && v.store.horses >= 1) {

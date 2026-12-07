@@ -4,7 +4,7 @@
 import type { CubeBatch } from './cubes';
 import { rgb } from './cubes';
 
-export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'hunter' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'swordsman' | 'crossbowman' | 'horseman' | 'knight' | 'wanderer' | 'warchief' | 'hero';
+export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'hunter' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'swordsman' | 'crossbowman' | 'horseman' | 'knight' | 'pikeman' | 'militia' | 'wanderer' | 'warchief' | 'hero';
 
 export interface Figure3DOpts {
   role: Role3D;
@@ -336,6 +336,15 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
       b.part(x, y, z, yaw, s, 0, 1.02, 0, 0, 0, 0, 0, 0.3, 0.08, 0.32, CAP);
       b.part(x, y, z, yaw, s, 0.12, 1.1, -0.06, 0, 0, 0, 0, 0.03, 0.14, 0.08, rgb('#f4efe2'));
       break;
+    case 'militia':
+      // Bare-headed townsfolk.
+      b.part(x, y, z, yaw, s, 0, 1.01, -0.02, 0, 0, 0, 0, 0.3, 0.06, 0.3, HAIR);
+      break;
+    case 'pikeman':
+      // An open helmet with a brim.
+      b.part(x, y, z, yaw, s, 0, 1.03, 0, 0, 0, 0, 0, 0.32, 0.12, 0.32, HELM);
+      b.part(x, y, z, yaw, s, 0, 0.98, 0, 0, 0, 0, 0, 0.4, 0.03, 0.4, HELM);
+      break;
     case 'soldier':
     case 'swordsman':
       b.part(x, y, z, yaw, s, 0, 1.03, 0, 0, 0, 0, 0, 0.32, 0.12, 0.32, HELM);
@@ -417,6 +426,25 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
       const g = c ? c.guard : 0;
       b.part(x, y, z, yaw, s, -0.3 + g * 0.1, 0.58 + g * 0.14, 0.18 + g * 0.08, 0, 0, 0, 0, 0.4, 0.4, 0.06, tunic);
       b.part(x, y, z, yaw, s, -0.3 + g * 0.1, 0.58 + g * 0.14, 0.22 + g * 0.08, 0, 0, 0, 0, 0.12, 0.12, 0.04, METAL);
+      break;
+    }
+    case 'pikeman': {
+      // A very long pike, levelled at the enemy in a fight, held upright on the march.
+      if (c) {
+        const reach = 0.3 + c.thrust * 0.4;
+        b.part(x, y, z, yaw, s, 0.22, 0.7, reach + 0.6, 0, 0, 0, 0, 0.05, 0.05, 2.1, WOOD);
+        b.part(x, y, z, yaw, s, 0.22, 0.7, reach + 1.7, 0, 0, 0, 0, 0.07, 0.07, 0.16, METAL);
+      } else {
+        b.part(x, y, z, yaw, s, 0.3, 1.05, 0.08, 0, 0, 0, 0, 0.05, 2.1, 0.05, WOOD);
+        b.part(x, y, z, yaw, s, 0.3, 2.15, 0.08, 0, 0, 0, 0, 0.07, 0.16, 0.07, METAL);
+      }
+      break;
+    }
+    case 'militia': {
+      // A pitchfork or a woodsman's axe, whatever came to hand.
+      hand(0.55, 0.05, 0.75, 0.05, WOOD);
+      if (o.phase % 2 > 1) hand(0.9, 0.16, 0.05, 0.04, METAL, 0.1);
+      else hand(0.8, 0.04, 0.16, 0.2, METAL, 0.2);
       break;
     }
     case 'crossbowman': {

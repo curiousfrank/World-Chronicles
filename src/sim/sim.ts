@@ -194,6 +194,9 @@ export type SimEvent =
   | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
   | { kind: 'outpostSpent'; tick: number; villageName: string }
+  | { kind: 'militiaRaised'; tick: number; villageName: string; count: number }
+  | { kind: 'siegeCamp'; tick: number; civName: string; villageName: string }
+  | { kind: 'villageCoerced'; tick: number; civName: string; villageName: string; soldiers: number; food: number }
   | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string }
   | { kind: 'fleetSailed'; tick: number; civName: string; port: string; target: string; transports: number; warships: number }
   | { kind: 'warshipsOut'; tick: number; civName: string; port: string; count: number }
@@ -636,7 +639,15 @@ export class Sim {
     // Boats from a shipyard fish further out, and bring in more.
     const yard = this.buildings.gain(v, 'shipyard');
     const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, yard > 0 ? 5 : 2) ? v.population * t.fishersShare * t.fishPerFisher * (1 + CONFIG.sea.shipyardFishBonus * yard) : 0;
-    return Math.min(v.landFood * factor * farming * out, workers * e.foodPerWorker * factor * farming) + (this.animals.hunt(v).food + fish) * out + this.animals.tameFood(v);
+    // Under siege the boats still go out from the harbour, as long as no enemy ships close the sea:
+    // fewer of them, so the catch only slows the hunger.
+    let seaOut = out;
+    if (fish > 0 && v.alarm > 0.5) {
+      const foe = this.war.enemyOf(v.civId);
+      const blockaded = foe !== null && this.war.navy.ships.some((s) => s.civId === foe && Math.abs(s.x - v.x) < CONFIG.sea.blockadeTiles && Math.abs(s.y - v.y) < CONFIG.sea.blockadeTiles);
+      seaOut = blockaded ? 0 : Math.max(out, CONFIG.sea.besiegedFishShare);
+    }
+    return Math.min(v.landFood * factor * farming * out, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food * out + fish * seaOut + this.animals.tameFood(v);
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */

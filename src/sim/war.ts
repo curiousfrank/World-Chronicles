@@ -15,10 +15,10 @@ import { NavySystem } from './navy';
 
 export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'assault';
 
-export type TroopClass = 'spear' | 'archer' | 'sword' | 'horse' | 'crossbow' | 'knight';
-export const TROOP_CLASSES: TroopClass[] = ['spear', 'archer', 'sword', 'horse', 'crossbow', 'knight'];
+export type TroopClass = 'spear' | 'archer' | 'sword' | 'pike' | 'horse' | 'crossbow' | 'knight' | 'militia';
+export const TROOP_CLASSES: TroopClass[] = ['spear', 'archer', 'sword', 'pike', 'horse', 'crossbow', 'knight'];
 /** Best first: the order a village tries to arm its men in. */
-const ARM_ORDER: TroopClass[] = ['knight', 'crossbow', 'horse', 'sword', 'archer'];
+const ARM_ORDER: TroopClass[] = ['knight', 'crossbow', 'horse', 'sword', 'pike', 'archer'];
 
 export function troop(k: TroopClass) {
   return CONFIG.troops.classes[k];
@@ -80,6 +80,8 @@ export interface Soldier {
   level?: number;
   /** Fought this month (for experience). */
   fought?: boolean;
+  /** Out with a foraging party, to this village. */
+  forageId?: number;
 }
 
 export interface War {
@@ -96,6 +98,12 @@ export interface War {
   raid?: boolean;
   /** Months the besieged town has been out of food. */
   starving?: number;
+  /** The besiegers' camp: where it stands, and how far its palisade is built (0 to 1). */
+  camp?: { x: number; y: number; built: number } | null;
+  /** Food the besiegers' camp has gathered from foraging and from villages made to pay. */
+  campFood?: number;
+  /** No new foraging party before this tick. */
+  forageReady?: number;
   /** When the attackers last had nobody in the field (while they try to raise more). */
   emptySince?: number;
   startTick: number;
@@ -463,31 +471,53 @@ export class WarSystem {
   kit(v: Village): Record<TroopClass, number> {
     let k = this.kits.get(v.id);
     if (!k) {
-      k = { spear: 0, archer: 0, sword: 0, horse: 0, crossbow: 0, knight: 0 };
+      k = { spear: 0, archer: 0, sword: 0, pike: 0, horse: 0, crossbow: 0, knight: 0, militia: 0 };
       this.kits.set(v.id, k);
     }
     return k;
   }
 
   /** Can the village pay for this kit? (Coins come from its purse, or the treasury at the capital.) */
-  private canPay(v: Village, civId: number, cost: Record<string, number>): boolean {
+  /**
+   * What a kit costs in coins once any goods the town lacks are bought from
+   * traders (only with a market in the town or its capital); null if some good
+   * can't be had at all.
+   */
+  private price(v: Village, civId: number, cost: Record<string, number>): number | null {
     const civ = this.sim.civ(civId);
+    const capital = civ ? this.sim.village(civ.capitalId) : undefined;
+    const market = this.sim.buildings.has(v, 'market') || (!!capital && this.sim.buildings.has(capital, 'market'));
+    let coins = 0;
     for (const [g, n] of Object.entries(cost)) {
       if (g === 'coins') {
-        const purse = v.coins + (civ && civ.capitalId === v.id ? civ.treasury : 0);
-        if (purse < n) return false;
-      } else if ((v.store as Record<string, number>)[g] < n) return false;
+        coins += n;
+        continue;
+      }
+      const short = n - (v.store as Record<string, number>)[g];
+      if (short <= 0) continue;
+      const each = CONFIG.troops.buyPrice[g];
+      if (!market || each === undefined) return null;
+      coins += short * each;
     }
-    return true;
+    return coins;
+  }
+
+  private canPay(v: Village, civId: number, cost: Record<string, number>): boolean {
+    const civ = this.sim.civ(civId);
+    const coins = this.price(v, civId, cost);
+    if (coins === null) return false;
+    const purse = v.coins + (civ && civ.capitalId === v.id ? civ.treasury : 0);
+    return purse >= coins;
   }
 
   private pay(v: Village, civId: number, cost: Record<string, number>): void {
     const civ = this.sim.civ(civId);
+    const coins = this.price(v, civId, cost) ?? 0;
     for (const [g, n] of Object.entries(cost)) {
-      if (g !== 'coins') {
-        (v.store as Record<string, number>)[g] -= n;
-        continue;
-      }
+      if (g !== 'coins') (v.store as Record<string, number>)[g] = Math.max(0, (v.store as Record<string, number>)[g] - n);
+    }
+    {
+      const n = coins;
       const fromPurse = Math.min(v.coins, n);
       v.coins -= fromPurse;
       if (civ && n > fromPurse) civ.treasury -= n - fromPurse;
@@ -530,7 +560,7 @@ export class WarSystem {
 
   /** A soldier home from the war puts their kit away for next time. */
   private stowKit(s: Soldier, home: Village): void {
-    if (s.leader) return;
+    if (s.leader || s.kind === 'militia') return;
     this.kit(home)[s.kind]++;
     if (s.jerkin) home.store.leather += 1;
   }
@@ -649,6 +679,9 @@ export class WarSystem {
         break;
       }
     }
+    // Behind the stakes of the besiegers' camp, blows and arrows find their mark less often.
+    const war = this.wars.find((x) => x.id === foe.warId);
+    if (war?.camp && war.camp.built >= 1 && foe.civId === war.attackerId && Math.hypot(war.camp.x - foe.x, war.camp.y - foe.y) <= CONFIG.war.camp.radius) p *= 1 - CONFIG.war.camp.cover;
     return Math.max(0.05, Math.min(0.95, p));
   }
 
@@ -703,7 +736,7 @@ export class WarSystem {
     const w = CONFIG.war;
     const byCiv = new Map<number, Soldier[]>();
     for (const s of this.soldiers) {
-      if (s.leader || s.hp <= 0 || s.state === 'return') continue;
+      if (s.leader || s.hp <= 0 || s.state === 'return' || s.kind === 'militia') continue;
       let l = byCiv.get(s.civId);
       if (!l) byCiv.set(s.civId, (l = []));
       l.push(s);
@@ -772,7 +805,7 @@ export class WarSystem {
     };
     const hungryCivs = new Set<number>();
     for (const s of this.soldiers) {
-      if (s.hp <= 0 || s.aboard !== undefined || s.leader) continue;
+      if (s.hp <= 0 || s.aboard !== undefined || s.leader || s.kind === 'militia') continue;
       if (s.food === undefined) s.food = sup.startMonths;
       const camped = s.state === 'siege' || s.state === 'guard';
       s.food -= camped ? sup.campEat : 1;
@@ -789,6 +822,14 @@ export class WarSystem {
         break;
       }
       if (fed) continue;
+      // The besiegers' camp, stocked by its foraging parties.
+      const sw = this.wars.find((x) => x.id === s.warId);
+      if (sw?.camp && (sw.campFood ?? 0) > 0 && s.civId === sw.attackerId && Math.hypot(sw.camp.x - s.x, sw.camp.y - s.y) <= CONFIG.war.camp.feedTiles) {
+        const take = Math.min(sw.campFood!, need * per);
+        sw.campFood! -= take;
+        s.food += take / per;
+        continue;
+      }
       // The camp on the beach, for an army over the sea.
       const plan = this.navy.planOf(s.warId);
       if (plan && plan.depot > 0 && Math.hypot(plan.landX - s.x, plan.landY - s.y) <= sup.depotTiles) {
@@ -834,6 +875,136 @@ export class WarSystem {
       if ((this.hungryTold.get(civId) ?? -99) > sim.tick - 24) continue;
       this.hungryTold.set(civId, sim.tick);
       sim.emit({ kind: 'armyHungry', tick: sim.tick, civName: sim.civ(civId)?.name ?? '?' });
+    }
+  }
+
+  // ---------------------------------------------------------------- the besiegers' camp
+
+  /**
+   * An army settling in for a siege pitches camp out of bowshot, on the side
+   * it came from, and rings it with a palisade against sallies and attacks on
+   * its flank. When food runs short it sends parties out to forage, or to make
+   * the villages round about hand over their stores.
+   */
+  private siegeCamp(war: War, target: Village, ringers: number): void {
+    const sim = this.sim;
+    const c = CONFIG.war.camp;
+    if (ringers < c.minSoldiers) return;
+    if (!war.camp) {
+      // Out of bowshot, toward home.
+      const home = sim.village(sim.civ(war.attackerId)?.capitalId ?? -1);
+      const plan = this.navy.planOf(war.id);
+      const from = plan ? { x: plan.landX, y: plan.landY } : home ?? { x: target.x + 10, y: target.y };
+      const dx = from.x - target.x;
+      const dy = from.y - target.y;
+      const d = Math.hypot(dx, dy) || 1;
+      const r = CONFIG.town.maxRadius * 0.6 + c.offsetTiles;
+      let x = target.x + 0.5 + (dx / d) * r;
+      let y = target.y + 0.5 + (dy / d) * r;
+      // Nudge onto dry, open land.
+      for (let k = 0; k < 12 && (!walkable(sim.world, Math.floor(x), Math.floor(y)) || sim.forts.at(Math.floor(x), Math.floor(y))); k++) {
+        x += (dx / d) * 1;
+        y += (dy / d) * 1;
+      }
+      if (!walkable(sim.world, Math.floor(x), Math.floor(y))) return;
+      war.camp = { x, y, built: 0 };
+      war.campFood = 0;
+      sim.emit({ kind: 'siegeCamp', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', villageName: target.name });
+    }
+    // The soldiers cut stakes and raise the palisade, a little each month.
+    war.camp.built = Math.min(1, war.camp.built + ringers * c.buildPerSoldierMonth);
+    // Hungry: send out a foraging party to the nearest village that can't hold them off.
+    if ((war.forageReady ?? 0) > sim.tick) return;
+    const mine = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && !s.leader && s.aboard === undefined && s.forageId === undefined && !s.routed);
+    if (mine.length < c.minSoldiers) return;
+    const hungry = mine.reduce((n, s) => n + (s.food ?? 0), 0) / mine.length < CONFIG.war.supply.maxMonths * c.forageBelowShare;
+    if (!hungry) return;
+    let best: Village | null = null;
+    let bestD = c.forageTiles;
+    for (const v of sim.villages) {
+      if (v.id === target.id || v.civId === war.attackerId || v.food <= 1) continue;
+      // Not one that would shut its gates; only their own enemy's villages, or anyone's if the chief is cruel.
+      if (sim.forts.fortOf(v) && (sim.forts.fortOf(v)!.tiles.some((t) => !t.rising))) continue;
+      const cruel = sim.char(sim.civ(war.attackerId)?.chiefId ?? -1)?.trait === 'cruel';
+      if (v.civId !== war.defenderId && !cruel) continue;
+      const d = Math.hypot(v.x - war.camp.x, v.y - war.camp.y);
+      if (d < bestD) {
+        bestD = d;
+        best = v;
+      }
+    }
+    if (!best) return;
+    const n = Math.max(c.partyMin, Math.min(c.partyMax, Math.floor(mine.length * c.partyShare)));
+    // The ones nearest the camp go.
+    mine.sort((a, b) => Math.hypot(a.x - war.camp!.x, a.y - war.camp!.y) - Math.hypot(b.x - war.camp!.x, b.y - war.camp!.y));
+    for (const s of mine.slice(0, n)) s.forageId = best.id;
+    war.forageReady = sim.tick + c.forageEveryMonths;
+  }
+
+  /** A foraging party reaches a village: the people hand over food (or it is taken), and the party heads back to camp. */
+  private coerce(war: War, v: Village): void {
+    const sim = this.sim;
+    const c = CONFIG.war.camp;
+    const party = this.soldiers.filter((s) => s.warId === war.id && s.forageId === v.id);
+    const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    const take = Math.min(v.food * c.takeShare, party.length * per * c.monthsPerForager);
+    v.food -= take;
+    war.campFood = (war.campFood ?? 0) + take;
+    for (const s of party) s.forageId = undefined;
+    // Their own enemy's people are frightened; anyone else's are angered.
+    v.mood = Math.max(0, v.mood - c.moodHit);
+    sim.emit({ kind: 'villageCoerced', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', villageName: v.name, soldiers: party.length, food: Math.round(take) });
+  }
+
+  // ---------------------------------------------------------------- the last resort
+
+  /** Towns already called to arms, by war: village id -> when. */
+  private militiaCalled = new Map<string, number>();
+
+  /**
+   * When enemies reach a town and too few soldiers stand to defend it, the
+   * townsfolk take up pitchforks, axes and cleavers. They are weak, and they
+   * run when the fighting turns against them.
+   */
+  private callMilitia(): void {
+    const sim = this.sim;
+    const t = CONFIG.troops;
+    for (const war of this.wars) {
+      if (war.over) continue;
+      const v = sim.village(war.targetId);
+      if (!v || v.civId !== war.defenderId) continue;
+      const key = `${war.id}:${v.id}`;
+      if ((this.militiaCalled.get(key) ?? -99) > sim.tick - 12) continue;
+      let atk = 0;
+      let def = 0;
+      for (const s of this.soldiers) {
+        if (s.hp <= 0 || s.warId !== war.id || s.aboard !== undefined) continue;
+        const d = Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5);
+        if (s.civId === war.attackerId && d < 8) atk++;
+        else if (s.civId === war.defenderId && d < 10) def++;
+      }
+      if (atk === 0 || def >= atk * t.militiaWhenOutnumbered) continue;
+      const n = Math.min(Math.floor(v.population * t.militiaShare), Math.max(0, Math.ceil(atk * 1.5) - def), CONFIG.war.maxSoldiersInWorld - this.soldiers.length);
+      if (n < 3) continue;
+      this.militiaCalled.set(key, sim.tick);
+      for (let i = 0; i < n; i++) {
+        v.population--;
+        const s = this.spawn(war, war.defenderId, v, v.x + 0.5 + (sim.rng.next() - 0.5) * 1.5, v.y + 0.5 + (sim.rng.next() - 0.5) * 1.5, null, null);
+        s.kind = 'militia';
+        s.hp = troop('militia').hp;
+        s.goalId = v.id;
+      }
+      sim.emit({ kind: 'militiaRaised', tick: sim.tick, villageName: v.name, count: n });
+    }
+  }
+
+  /** Armed villagers struck in a fight may lose their nerve and run for home. */
+  private shaken(s: Soldier): void {
+    if (s.kind !== 'militia' || s.routed || s.hp <= 0) return;
+    if (this.sim.rng.chance(CONFIG.troops.militiaBreakChance)) {
+      s.routed = true;
+      s.state = 'return';
+      s.foeId = null;
     }
   }
 
@@ -911,6 +1082,7 @@ export class WarSystem {
     this.payArmies();
     this.feedArmies();
     this.learn();
+    this.callMilitia();
     this.navy.monthly();
     for (const s of this.soldiers) {
       s.prevX = s.x;
@@ -1109,6 +1281,7 @@ export class WarSystem {
             foe.hp -= Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1) * this.slope(s, foe)));
             foe.lastHit = this.substep;
             foe.fought = true;
+            this.shaken(foe);
             this.knockBack(foe, s);
             if (foe.hp <= 0) this.felled(s, foe);
             if (war && !war.clashed) {
@@ -1196,6 +1369,17 @@ export class WarSystem {
       }
     }
 
+    // Out with a foraging party: to the village, take what they can, and back to camp.
+    if (war && s.forageId !== undefined) {
+      const fv = sim.village(s.forageId);
+      if (!fv || fv.civId === s.civId) s.forageId = undefined;
+      else if (Math.hypot(fv.x + 0.5 - s.x, fv.y + 0.5 - s.y) < 2.2) this.coerce(war, fv);
+      else {
+        s.state = 'march';
+        this.marchTo(s, fv);
+        return;
+      }
+    }
     const dGoal = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
     if (war && s.civId === war.attackerId && this.holdRing(s, goal)) {
       // Holding a post in the ring round the town, cutting it off.
@@ -1388,6 +1572,7 @@ export class WarSystem {
     } else foe.hp -= sim.rng.int(w.arrowDamage[0], w.arrowDamage[1]);
     foe.fought = true;
     foe.lastHit = this.substep;
+    this.shaken(foe);
     // An arrow staggers its target backward, away from the shot.
     const dx = foe.x - x;
     const dy = foe.y - y;
@@ -1891,6 +2076,7 @@ export class WarSystem {
       if (ringed && target.food <= 0.5) war.starving = (war.starving ?? 0) + 1;
       else war.starving = Math.max(0, (war.starving ?? 0) - 1);
       this.sallies(war, target);
+      this.siegeCamp(war, target, ringers);
       if ((war.starving ?? 0) >= w.starveSurrenderMonths) {
         sim.emit({ kind: 'townStarved', tick: sim.tick, villageName: target.name, attacker: sim.civ(war.attackerId)?.name ?? '?' });
         this.capture(war, target);

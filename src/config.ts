@@ -100,13 +100,21 @@ export const CONFIG = {
     classes: {
       spear: { name: 'spearmen', tech: null, hp: 8, damage: [1, 3], pace: 1, kit: { wood: 1 } },
       archer: { name: 'archers', tech: 'archery', hp: 6, damage: [1, 2], pace: 1, ranged: 4.5, kit: { wood: 2 } },
-      sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { iron: 2, leather: 1 } },
-      horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1, leather: 1 } },
+      sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { iron: 1, wood: 1 } },
+      pike: { name: 'pikemen', tech: 'bronze', hp: 9, damage: [1, 3], pace: 0.9, kit: { wood: 3 } },
+      horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1 } },
       crossbow: { name: 'crossbowmen', tech: 'crossbows', hp: 7, damage: [2, 3], pace: 1, ranged: 3.5, kit: { wood: 2, iron: 1 } },
-      knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, iron: 3, leather: 1, coins: 8 } },
+      knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, iron: 3, coins: 8 } },
+      // Townsfolk with pitchforks and cleavers: only a last resort when their own town is attacked.
+      militia: { name: 'armed villagers', tech: null, hp: 5, damage: [0, 2], pace: 1, kit: {} },
     } as Record<string, { name: string; tech: string | null; hp: number; damage: [number, number]; pace: number; ranged?: number; kit: Record<string, number> }>,
     // How much of each class a village wants in its levy (it settles for spearmen when it can't do better).
-    want: { knight: 0.12, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.2 } as Record<string, number>,
+    want: { knight: 0.12, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.18, pike: 0.18 } as Record<string, number>,
+    // Goods a town with a market can buy from traders when its own stores run short, in coins each.
+    buyPrice: { iron: 5, horses: 14, leather: 3, wood: 1 } as Record<string, number>,
+    militiaShare: 0.25, // share of a town's people who take up arms when it is attacked and its defenders are too few
+    militiaWhenOutnumbered: 0.6, // ...when the defenders near the town are fewer than this to every attacker
+    militiaBreakChance: 0.25, // an armed villager who is struck may lose heart and run
     // Counters: damage dealt by the first class to the second is multiplied by this.
     counters: {
       spear: { horse: 2, knight: 2 },
@@ -115,6 +123,7 @@ export const CONFIG = {
       knight: { spear: 1.3, sword: 1.6, archer: 2, crossbow: 1.3 },
       archer: { spear: 1.3, sword: 1.2 },
       crossbow: { knight: 2.2, horse: 1.6, sword: 1.3 },
+      pike: { horse: 2.6, knight: 2.4 },
     } as Record<string, Record<string, number>>,
     leatherArmourHp: 2, // spearmen and archers given a leather jerkin (if the village has leather to spare)
     interceptTiles: 22, // defenders march out to meet an army this close to the town it is marching on...
@@ -234,8 +243,10 @@ export const CONFIG = {
     keepFoodYears: 0.6, // ...or this many years of food
     minMarkup: 1.1, // only worth it if the buyer pays this much more
     costPerTile: 0.05, // coins of trouble per tile walked
-    maxLoad: { food: 60, wood: 50, stone: 40, iron: 20, gold: 6, silver: 10, wool: 30, leather: 20, horses: 4 } as Record<string, number>,
-    minLoad: { food: 10, wood: 10, stone: 8, iron: 4, gold: 1, silver: 2, wool: 5, leather: 4, horses: 1 } as Record<string, number>,
+    // Most one cart (with a horse) carries; a ship carries shipLoad times as much. One load never fills a town's needs.
+    maxLoad: { food: 25, wood: 20, stone: 15, iron: 8, gold: 3, silver: 5, wool: 12, leather: 8, horses: 3 } as Record<string, number>,
+    minLoad: { food: 5, wood: 5, stone: 4, iron: 2, gold: 1, silver: 1, wool: 3, leather: 2, horses: 1 } as Record<string, number>,
+    shipLoad: 2,
     maxTradeTiles: 32, // traders walk at most this far (straight line)
     maxTradersPerVillage: 3,
     peoplePerTrader: 120, // one more trader on the road per this many people
@@ -376,6 +387,24 @@ export const CONFIG = {
       maxDamage: 0.35,
       hitPerTile: 0.12,
       maxHit: 0.12,
+    },
+    /** The besiegers' camp: a palisade, and foraging parties sent out to the villages round about. */
+    camp: {
+      minSoldiers: 8, // an army this big digs in for a siege
+      offsetTiles: 6, // camp this far beyond the town's edge, out of bowshot
+      radius: 2.5,
+      buildPerSoldierMonth: 0.01, // palisade built a month, for each soldier
+      cover: 0.3, // blows and arrows at soldiers behind the camp palisade miss this much more often
+      feedTiles: 6, // soldiers this close draw on the camp's stores
+      forageBelowShare: 0.75, // parties go out when the army's rations fall below this share of full
+      forageTiles: 40, // to villages this close to the camp
+      forageEveryMonths: 6,
+      partyShare: 0.2,
+      partyMin: 4,
+      partyMax: 15,
+      takeShare: 0.5, // most of a village's food a party carries off
+      monthsPerForager: 8, // months of food each forager brings back, at most
+      moodHit: 12,
     },
     /** Armies eat: rations, supply from their own towns, foraging and pillage. */
     supply: {
@@ -670,6 +699,8 @@ export const CONFIG = {
   },
   sea: {
     shipyardFishBonus: 0.6, // boats from a shipyard bring in this much more fish (and fish further out)
+    besiegedFishShare: 0.4, // a besieged port's boats still bring in this share of the usual catch...
+    blockadeTiles: 10, // ...unless enemy ships are this close
     sailStepCost: 0.5, // a tile sailed counts this much toward how far settlers will go (a walked tile is 1)
   },
 

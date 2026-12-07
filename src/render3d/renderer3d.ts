@@ -122,7 +122,7 @@ const SHUTTER = rgb('#4f6b3a');
 const SHINGLE = rgb('#8a5236');
 const SHINGLE_DARK = rgb('#6f3f2a');
 const HIT_RED = rgb('#ff2a1a');
-const TROOP_ROLE: Record<TroopClass, Role3D> = { spear: 'soldier', archer: 'archer', sword: 'swordsman', crossbow: 'crossbowman', horse: 'horseman', knight: 'knight' };
+const TROOP_ROLE: Record<TroopClass, Role3D> = { spear: 'soldier', archer: 'archer', sword: 'swordsman', pike: 'pikeman', crossbow: 'crossbowman', horse: 'horseman', knight: 'knight', militia: 'militia' };
 
 /** "King Orra" or "Queen Orra". */
 function ruler(c: { name: string; sex: string }): string {
@@ -960,6 +960,39 @@ export class Renderer3D {
     const ct = Math.cos(yaw);
     const st = Math.sin(yaw);
     return [x + k * (ct * cx + st * cz), g + k * cy, z + k * (-st * cx + ct * cz)];
+  }
+
+  /** Besiegers' camps: rows of tents, a cook fire, a banner, and a ring of stakes going up round them. */
+  private addSiegeCamps(sim: Sim): void {
+    const t = performance.now() / 1000;
+    for (const war of sim.war.wars) {
+      const c = war.camp;
+      if (war.over || !c || !this.onScreen(c.x, c.y)) continue;
+      const color = rgb(sim.civ(war.attackerId)?.color ?? '#888888');
+      const g = this.groundAt(c.x, c.y);
+      for (let k = 0; k < 7; k++) {
+        const a = k * 0.9 + 0.4;
+        const r = 0.7 + (k % 3) * 0.45;
+        const x = c.x + Math.cos(a) * r;
+        const z = c.y + Math.sin(a) * r;
+        const tg = this.groundAt(x, z);
+        this.cubes.box(x, tg + 0.12, z, 0.38, 0.24, 0.3, k % 2 ? TENT : TENT_DARK, a);
+        this.cubes.box(x, tg + 0.27, z, 0.08, 0.06, 0.32, k % 3 === 0 ? color : TENT_DARK, a);
+      }
+      this.addFire(c.x, g + 0.05, c.y, 0.5, t, war.id);
+      this.cubes.box(c.x + 0.4, g + 0.5, c.y - 0.3, 0.03, 1.0, 0.03, LOG_DARK);
+      this.cubes.box(c.x + 0.52, g + 0.88, c.y - 0.3, 0.22, 0.16, 0.015, color);
+      // The palisade goes up stake by stake.
+      const R = CONFIG.war.camp.radius;
+      const stakes = Math.floor(28 * c.built);
+      for (let k = 0; k < stakes; k++) {
+        if (k === 7) continue; // the way out
+        const a = (k / 28) * Math.PI * 2;
+        const x = c.x + Math.cos(a) * R;
+        const z = c.y + Math.sin(a) * R;
+        this.cubes.box(x, this.groundAt(x, z) + 0.25, z, 0.13, 0.5 + (k % 3) * 0.05, 0.13, k % 2 ? LOG : LOG_DARK);
+      }
+    }
   }
 
   /** Troop ships and warships at sea; a ship under attack flashes. */
@@ -2035,6 +2068,7 @@ export class Renderer3D {
     const nowS = performance.now() / 1000;
     this.addArrows(sim, nowS);
     this.addEngines(sim, nowS);
+    this.addSiegeCamps(sim);
     for (const f of ws.fallen) {
       if (sim.tick - f.tick > 36 || !this.onScreen(f.x, f.y)) continue;
       addFigure(this.cubes, f.x, this.groundAt(f.x, f.y), f.y, (f.x * 7 + f.y * 3) % 6, this.figSize('soldier'), sim.civ(f.civId)?.color ?? '#888888', { role: 'soldier', moving: false, phase: 0, fallen: true });

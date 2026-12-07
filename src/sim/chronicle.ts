@@ -170,6 +170,15 @@ export class Chronicle {
             ? `With no forest of their own, the people of ${e.villageName} sent scouts out. They found woods ${e.tiles} days' walk away, and a logging camp went up there.`
             : `Scouts from ${e.villageName} found ${e.what === 'stone' ? 'good stone' : e.what} ${e.tiles} days' walk away, and a mining camp went up there.`);
           break;
+        case 'siegeCamp':
+          this.add(year, e.kind, `The army of ${e.civName} dug in before ${e.villageName}, pitched its tents and drove stakes round its camp for a long siege.`);
+          break;
+        case 'villageCoerced':
+          this.add(year, e.kind, `${e.soldiers} soldiers of ${e.civName} rode into ${e.villageName} and took its grain for the siege camp.`);
+          break;
+        case 'militiaRaised':
+          this.add(year, e.kind, `With too few soldiers to hold it, ${e.count} townsfolk of ${e.villageName} took up pitchforks and axes to defend their homes.`);
+          break;
         case 'townFire': {
           const how = e.cause === 'war' ? 'Soldiers set the roofs alight, and the fire' : e.cause === 'lightning' ? 'Lightning set a roof alight, and the fire' : 'A spark from a hearth caught the thatch, and the fire';
           this.add(year, e.kind, `${how} spread through ${e.villageName}: ${e.houses} houses burned${e.lost ? `, ${e.lost} of them to the ground` : ''}, before the people beat it out${e.months > 1 ? ` after ${e.months} months` : ''}.`);
