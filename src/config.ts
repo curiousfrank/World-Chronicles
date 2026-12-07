@@ -628,6 +628,7 @@ export const CONFIG = {
     musterMaxMonths: 8, // longest an army waits at the capital for the villages' men to come in
     marchPace: 2.5, // armies on the march between towns cover this many times the fighting pace (the world is big)
     sightTiles: 3, // soldiers charge enemies this close
+    formationReachTiles: 20, // soldiers this far behind the head of the column (along the road) keep ranks with it
     reachTiles: 0.45, // and strike when this close
     knockbackTiles: 0.18, // a soldier who is hit is pushed back this far
     stunSubsteps: 1, // and can't act for this many turns
@@ -967,6 +968,29 @@ export const CONFIG = {
     wallHitBonus: 0.1, // ...and a little truer, from above
     fallHurt: 3, // a defender on a stretch of wall that is broken through falls and is hurt
     engineLingerSubsteps: 12, // a finished or stuck engine is left standing this long
+  },
+
+  // A siege of a walled town. The besiegers do not throw themselves at the walls: they camp out of bowshot,
+  // ring the town with their own palisade so nothing gets in, build rams and siege towers (and catapults,
+  // once they know how), and only then storm, through a breach or over the wall.
+  siege: {
+    safeTiles: 7.5, // besiegers keep this far outside the walls until they storm (wall archers reach 6, towers 5)
+    linesWorkPerTile: 0.6, // soldier-months to raise one tile of the siege palisade round the town
+    engineShare: 0.4, // share of the besiegers' work that goes on engines (the rest digs the lines)
+    ramWork: 30, // soldier-months to build a battering ram
+    towerWork: 60, // ...a siege tower
+    catapultWork: 45, // ...a catapult (needs the Catapults tech)
+    maxRams: 1,
+    maxTowers: 2,
+    maxCatapults: 2,
+    catapultRange: 9, // catapults lob stones from this far: beyond the archers on the walls
+    catapultHit: 0.55,
+    catapultDamage: [10, 16] as [number, number],
+    stormOutnumber: 4, // with this many times the defenders, they storm at once with ladders
+    maxInvestMonths: 24, // after this long, they storm with whatever they have...
+    tiredStormRatio: 1.5, // ...if they outnumber the garrison this much
+    breachStormRatio: 0.6, // through a breach they storm even somewhat outnumbered
+    engineStormRatio: 0.9, // with rams and towers ready, nearly even numbers will do
   },
 
   // How towns are laid out on the map (drawing only).

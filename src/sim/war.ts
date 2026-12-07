@@ -10,7 +10,7 @@ import type { Civ, Sim, Village } from './sim';
 import { snap } from './sim';
 import { elevationAt, walkable } from './world';
 import { Tile } from './tiles';
-import type { WallTile } from './forts';
+import type { Fort, WallTile } from './forts';
 import { NavySystem } from './navy';
 
 export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'assault';
@@ -138,6 +138,12 @@ export interface War {
   told: string[];
   /** The attackers gather at their capital until this tick, then march together. */
   marchTick: number;
+  /** A walled town: months spent investing it, how far the siege lines round it are dug (0 to 1),
+   *  work put into engines not yet built, and whether the storm has begun. */
+  investMonths?: number;
+  lines?: number;
+  engineWork?: number;
+  storm?: boolean;
 }
 
 /** An arrow loosed this month, for drawing its flight. */
@@ -152,6 +158,8 @@ export interface Arrow {
   hit: boolean;
   /** The substep it was loosed in. */
   substep: number;
+  /** A catapult stone rather than an arrow. */
+  rock?: boolean;
 }
 
 /** A battering ram or a siege tower, built by besiegers to get past walls. */
@@ -159,7 +167,9 @@ export interface Engine {
   id: number;
   warId: number;
   civId: number;
-  kind: 'ram' | 'tower';
+  kind: 'ram' | 'tower' | 'catapult';
+  /** Built and waiting at the camp for the storm. */
+  parked?: boolean;
   x: number;
   y: number;
   prevX: number;
@@ -935,7 +945,8 @@ export class WarSystem {
       const dx = from.x - target.x;
       const dy = from.y - target.y;
       const d = Math.hypot(dx, dy) || 1;
-      const r = CONFIG.town.maxRadius * 0.6 + c.offsetTiles;
+      const walls = this.standingFort(target);
+      const r = walls ? this.wallRadius(walls, target) + CONFIG.siege.safeTiles + c.radius + 0.5 : CONFIG.town.maxRadius * 0.6 + c.offsetTiles;
       let x = target.x + 0.5 + (dx / d) * r;
       let y = target.y + 0.5 + (dy / d) * r;
       // Nudge onto dry, open land.
@@ -1249,12 +1260,14 @@ export class WarSystem {
           break;
         }
       }
-      if (threat) {
+      // Shut in by siege lines: the people stay in, working only what lies inside the walls.
+      const shut = this.cutOff(v);
+      if (threat || shut) {
         const walled = (this.sim.forts.fortOf(v)?.level ?? 0) > 0;
         // Under siege nobody gets out to the fields at all, walls or not.
-        const share = this.besieged(v) && this.enemyOf(v.civId) !== null ? a.besiegedShare : walled ? a.walledShare : a.openShare;
+        const share = shut ? a.walledShare : this.besieged(v) && this.enemyOf(v.civId) !== null ? a.besiegedShare : walled ? a.walledShare : a.openShare;
         if (v.alarm < 0.1 && v.population >= 20) this.sim.emit({ kind: 'villagersFled', tick: this.sim.tick, villageName: v.name, walled });
-        v.alarm = Math.max(v.alarm, share);
+        v.alarm = shut ? share : Math.max(v.alarm, share);
       } else {
         v.alarm *= 1 - a.returnPerMonth;
         if (v.alarm < 0.02) v.alarm = 0;
@@ -1521,7 +1534,7 @@ export class WarSystem {
       }
     }
     const dGoal = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
-    if (war && s.civId === war.attackerId && this.holdRing(s, goal)) {
+    if (war && s.civId === war.attackerId && this.holdRing(s, war, goal)) {
       // Holding a post in the ring round the town, cutting it off.
     } else if (war && s.civId === war.attackerId) {
       if (dGoal < 2.0) {
@@ -1564,17 +1577,18 @@ export class WarSystem {
    * a walled town, just out of bowshot of the walls, to box it in: no food or
    * traders get through. The rest assault the walls. False for the others.
    */
-  private holdRing(s: Soldier, goal: Village): boolean {
-    if (s.leader || s.id % 3 !== 0) return false;
+  private holdRing(s: Soldier, war: War, goal: Village): boolean {
+    // While the town is being invested, the whole army holds the lines; once they storm, one in three stays.
+    const investing = goal.id === war.targetId && this.investing(war);
+    if (!investing && (s.leader || s.id % 3 !== 0)) return false;
     const fort = this.sim.forts.fortOf(goal);
     if (!fort || fort.civId === s.civId) return false;
     const cx = goal.x + 0.5;
     const cy = goal.y + 0.5;
     // Only once the army has arrived: not while still on the road.
-    if (Math.hypot(cx - s.x, cy - s.y) > CONFIG.town.maxRadius + 12) return false;
-    let r = 0;
-    for (const t of fort.tiles) r = Math.max(r, Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy));
-    r += CONFIG.war.ringTiles;
+    if (Math.hypot(cx - s.x, cy - s.y) > this.wallRadius(fort, goal) + CONFIG.siege.safeTiles + 8) return false;
+    // Out of bowshot of the walls and their towers.
+    const r = this.wallRadius(fort, goal) + CONFIG.siege.safeTiles;
     const a = (s.id * 2.39996) % (Math.PI * 2);
     let px = cx + Math.cos(a) * r;
     let py = cy + Math.sin(a) * r;
@@ -1722,6 +1736,110 @@ export class WarSystem {
     if (foe.hp <= 0 && shooter) this.felled(shooter, foe);
   }
 
+  /** The walls round a town that still stand, if any. */
+  private standingFort(v: Village): Fort | undefined {
+    const fort = this.sim.forts.fortOf(v);
+    return fort && fort.tiles.some((t) => !t.rising && t.hp > 0) ? fort : undefined;
+  }
+
+  /** How far a town's walls reach from its square. */
+  private wallRadius(fort: Fort, v: Village): number {
+    let r = 0;
+    for (const t of fort.tiles) r = Math.max(r, Math.hypot(t.x + 0.5 - (v.x + 0.5), t.y + 0.5 - (v.y + 0.5)));
+    return r;
+  }
+
+  /** A town shut in by closed siege lines: nothing gets in or out. */
+  cutOff(v: Village): boolean {
+    return this.wars.some((w) => !w.over && w.targetId === v.id && (w.lines ?? 0) >= 1);
+  }
+
+  /** Still investing a walled town: not yet storming it. */
+  investing(war: War): boolean {
+    if (war.over || war.storm || war.raid) return false;
+    const v = this.sim.village(war.targetId);
+    return !!v && !!this.standingFort(v);
+  }
+
+  /** The besiegers' lines round a walled town, for drawing: centre, radius and how far they are dug. */
+  siegeLines(war: War): { x: number; y: number; r: number; built: number } | null {
+    if (war.over || !war.lines) return null;
+    const v = this.sim.village(war.targetId);
+    const fort = v ? this.sim.forts.fortOf(v) : undefined;
+    if (!v || !fort) return null;
+    return { x: v.x + 0.5, y: v.y + 0.5, r: this.wallRadius(fort, v) + CONFIG.siege.safeTiles - 0.8, built: war.lines };
+  }
+
+  /**
+   * A month of investing a walled town: the soldiers dig lines round it and build engines.
+   * They storm once a breach is open, the engines are ready, the garrison is too weak to hold,
+   * or they have waited long enough.
+   */
+  private invest(war: War, v: Village, fort: Fort, ringers: number, garrison: number): void {
+    const sim = this.sim;
+    const S = CONFIG.siege;
+    war.investMonths = (war.investMonths ?? 0) + 1;
+    const r = this.wallRadius(fort, v) + S.safeTiles;
+    const linesWork = 2 * Math.PI * r * S.linesWorkPerTile;
+    const share = (war.lines ?? 0) >= 1 ? 1 : S.engineShare;
+    const before = war.lines ?? 0;
+    war.lines = Math.min(1, before + (ringers * (1 - share)) / linesWork);
+    const atk = sim.civ(war.attackerId)?.name ?? '?';
+    if (before < 1 && war.lines >= 1) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `The army of ${atk} closed its siege lines round ${v.name}. Nothing could get in or out.` });
+    war.engineWork = (war.engineWork ?? 0) + ringers * share;
+    // Engines, in order: a ram for the gate, siege towers for the walls, then catapults if they know how.
+    const mine = this.engines.filter((e) => e.warId === war.id);
+    const count = (k: Engine['kind']) => mine.filter((e) => e.kind === k).length;
+    const hasGate = fort.tiles.some((t) => t.gate && t.hp > 0);
+    let next: Engine['kind'] | null = null;
+    if (hasGate && count('ram') < S.maxRams) next = 'ram';
+    else if (count('tower') < S.maxTowers) next = 'tower';
+    else if (sim.tech.knows(war.attackerId, 'siegeEngines') && count('catapult') < S.maxCatapults) next = 'catapult';
+    const cost = next === 'ram' ? S.ramWork : next === 'tower' ? S.towerWork : S.catapultWork;
+    if (next && war.engineWork >= cost && war.camp) {
+      war.engineWork -= cost;
+      const t = this.nearestWallTile(fort, war.camp.x, war.camp.y, next === 'ram' ? (w) => w.gate : (w) => !w.gate && !w.tower && !w.corner);
+      if (t) {
+        const cx = war.camp.x;
+        const cy = war.camp.y;
+        this.engines.push({ id: this.nextId++, warId: war.id, civId: war.attackerId, kind: next, parked: next !== 'catapult', x: cx, y: cy, prevX: cx, prevY: cy, tx: t.x, ty: t.y, docked: false, lastStrike: -99, doneFor: 0 });
+        const told = `${next}${v.id}`;
+        if (!war.told.includes(told)) {
+          war.told.push(told);
+          sim.emit({ kind: 'siegeEngine', tick: sim.tick, villageName: v.name, attacker: atk, engine: next });
+        }
+      }
+    }
+    // Time to storm?
+    const breached = fort.tiles.some((t) => !t.rising && t.hp <= 0);
+    const ready = (!hasGate || count('ram') >= S.maxRams) && count('tower') >= 1;
+    const weak = ringers >= Math.max(6, garrison * S.stormOutnumber);
+    // Only with men enough for it: a breach evens the odds, engines help, but nobody storms a stronger garrison
+    // just because they are tired of waiting (they keep starving it out instead).
+    const why = breached && ringers >= garrison * S.breachStormRatio ? 'through the breach'
+      : ready && ringers >= garrison * S.engineStormRatio ? 'with rams and siege towers'
+      : weak ? 'with ladders against the few defenders left'
+      : war.investMonths >= S.maxInvestMonths && ringers >= garrison * S.tiredStormRatio ? 'tired of waiting' : null;
+    if (!why) return;
+    war.storm = true;
+    for (const e of this.engines) if (e.warId === war.id) e.parked = false;
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `After ${war.investMonths} months of siege, the army of ${atk} stormed the walls of ${v.name}, ${why}.` });
+  }
+
+  private nearestWallTile(fort: Fort, x: number, y: number, pick: (t: WallTile) => boolean): WallTile | null {
+    let best: WallTile | null = null;
+    let bd = Infinity;
+    for (const t of fort.tiles) {
+      if (t.hp <= 0 || !pick(t)) continue;
+      const d = Math.hypot(t.x + 0.5 - x, t.y + 0.5 - y);
+      if (d < bd) {
+        bd = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+
   /** Besiegers who have been stuck at the walls a while build a ram, and for stone walls a siege tower. */
   private buildEngines(): void {
     const sim = this.sim;
@@ -1762,7 +1880,7 @@ export class WarSystem {
         const gate = nearest((t) => t.gate);
         if (gate) add('ram', gate);
       }
-      if (fort.level === 2 && sim.tech.knows(war.attackerId, 'siegeEngines') && war.assaultMonths >= f.siegeTowerAfterMonths && !mine.some((e) => e.kind === 'tower')) {
+      if (fort.level === 2 && war.assaultMonths >= f.siegeTowerAfterMonths && !mine.some((e) => e.kind === 'tower')) {
         const wall = nearest((t) => !t.gate && !t.tower && !t.corner);
         if (wall) add('tower', wall);
       }
@@ -1775,7 +1893,19 @@ export class WarSystem {
     const f = CONFIG.forts;
     for (const e of this.engines) {
       const war = this.wars.find((w) => w.id === e.warId);
-      const wt = sim.forts.at(e.tx, e.ty);
+      if (e.parked && war && !war.over) continue; // waiting at the camp for the storm
+      let wt = sim.forts.at(e.tx, e.ty);
+      // A catapult whose stretch of wall is down turns on the next.
+      if (e.kind === 'catapult' && war && !war.over && (!wt || wt.tile.hp <= 0)) {
+        const v = sim.village(war.targetId);
+        const fort = v ? sim.forts.fortOf(v) : undefined;
+        const t = fort ? this.nearestWallTile(fort, e.x, e.y, (w) => !w.gate) : null;
+        if (t) {
+          e.tx = t.x;
+          e.ty = t.y;
+          wt = sim.forts.at(t.x, t.y);
+        }
+      }
       if (!war || war.over || !wt || wt.tile.hp <= 0) {
         e.doneFor++;
         continue;
@@ -1783,9 +1913,10 @@ export class WarSystem {
       const gx = e.tx + 0.5;
       const gy = e.ty + 0.5;
       const d = Math.hypot(gx - e.x, gy - e.y);
-      if (d > 1.0) {
+      const stop = e.kind === 'catapult' ? CONFIG.siege.catapultRange : 1.0;
+      if (d > stop) {
         e.docked = false;
-        const step = Math.min(f.engineTilesPerSubstep, d - 0.95);
+        const step = Math.min(f.engineTilesPerSubstep, d - stop + 0.05);
         const nx = e.x + ((gx - e.x) / d) * step;
         const ny = e.y + ((gy - e.y) / d) * step;
         if (walkable(sim.world, Math.floor(nx), Math.floor(ny)) && !sim.forts.solid(Math.floor(nx), Math.floor(ny))) {
@@ -1795,7 +1926,16 @@ export class WarSystem {
         continue;
       }
       e.docked = true;
-      if (e.kind === 'ram') {
+      if (e.kind === 'catapult') {
+        // A stone lobbed at the wall from beyond bowshot.
+        const S = CONFIG.siege;
+        e.lastStrike = this.substep;
+        const hit = sim.rng.chance(S.catapultHit);
+        const mx = hit ? 0 : (sim.rng.next() - 0.5) * 2;
+        const my = hit ? 0 : (sim.rng.next() - 0.5) * 2;
+        this.arrows.push({ id: this.nextArrow++, fromX: e.x, fromY: e.y, fromH: 0.8, toX: gx + mx, toY: gy + my, hit, substep: this.substep, rock: true });
+        if (hit && sim.forts.damage(wt.tile, sim.rng.int(S.catapultDamage[0], S.catapultDamage[1]))) this.breach(war, war.targetId, wt.tile.gate, wt.fort.level === 2);
+      } else if (e.kind === 'ram') {
         e.lastStrike = this.substep;
         if (sim.forts.damage(wt.tile, f.ramDamage)) this.breach(war, war.targetId, wt.tile.gate, wt.fort.level === 2);
       } else if (++e.doneFor >= f.siegeTowerDockSubsteps) {
@@ -2027,8 +2167,10 @@ export class WarSystem {
       const fl = Math.hypot(fx, fy) || 1;
       fx /= fl;
       fy /= fl;
-      // Ranks: spears first, leaders in the middle, archers behind.
-      const rest = g.filter((s) => s !== lead);
+      // Ranks: spears first, leaders in the middle, archers behind. Only those close behind the leader
+      // form up with it: stragglers and fresh levies far back on the road catch up on their own, and the
+      // column does not stand waiting for them.
+      const rest = g.filter((s) => s !== lead && at(s) >= 0 && at(s) - at(lead) <= f.formationReachTiles);
       const order = (s: Soldier) => (s.leader ? 1 : troop(s.kind).ranged ? 2 : 0);
       rest.sort((a, b) => order(a) - order(b) || a.id - b.id);
       const width = Math.max(3, Math.min(f.formationMaxWidth, Math.ceil(Math.sqrt(g.length) * 1.4)));
@@ -2233,10 +2375,14 @@ export class WarSystem {
       if (!target) continue;
       // Cut off with empty granaries, a town holds out a few months, then gives in.
       // Only an army big enough to hold the roads against the garrison really cuts a town off.
-      const inReach = (s: Soldier) => s.hp > 0 && Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < CONFIG.town.maxRadius + 6;
+      const fort = this.standingFort(target);
+      const investing = this.investing(war);
+      const reach = fort ? Math.max(CONFIG.town.maxRadius + 6, this.wallRadius(fort, target) + CONFIG.siege.safeTiles + 3) : CONFIG.town.maxRadius + 6;
+      const inReach = (s: Soldier) => s.hp > 0 && s.forageId === undefined && Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < reach;
       const ringers = this.soldiers.filter((s) => s.civId === war.attackerId && inReach(s)).length;
       const garrison = this.soldiers.filter((s) => s.civId === war.defenderId && inReach(s)).length;
-      const ringed = ringers >= Math.max(3, garrison * w.blockadeRatio);
+      // A walled town is only truly cut off once the siege lines round it are closed.
+      const ringed = (war.lines ?? 0) >= 1 ? ringers >= 3 : !investing && ringers >= Math.max(3, garrison * w.blockadeRatio);
       if (ringed && target.food <= 0.5) war.starving = (war.starving ?? 0) + 1;
       else war.starving = Math.max(0, (war.starving ?? 0) - 1);
       this.sallies(war, target);
@@ -2244,6 +2390,19 @@ export class WarSystem {
       if ((war.starving ?? 0) >= w.starveSurrenderMonths) {
         sim.emit({ kind: 'townStarved', tick: sim.tick, villageName: target.name, attacker: sim.civ(war.attackerId)?.name ?? '?' });
         this.capture(war, target);
+        continue;
+      }
+      if (investing && fort) {
+        if (ringers < 3) continue;
+        this.invest(war, target, fort, ringers, garrison);
+        // Outside the walls nothing is safe: houses beyond them are looted and burned, the fields trampled.
+        const outside = sim.forts.outskirts(target);
+        if (outside > 0 && sim.rng.chance(w.outskirtBurnChance)) this.burn(target, Math.min(outside, w.outskirtBurnHouses), war);
+        if (target.farms > 0 && sim.rng.chance(CONFIG.farms.trampleChance)) {
+          target.fieldAt.pop();
+          target.farms = target.fieldAt.length;
+          if (war.camp) war.campFood = (war.campFood ?? 0) + CONFIG.farms.fieldYield * 0.5;
+        }
         continue;
       }
       const near = (s: Soldier) => Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < 2.5;

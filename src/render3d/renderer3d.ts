@@ -63,6 +63,7 @@ const PAVE_DARK = rgb('#5e5247');
 const PAVE_LIGHT = rgb('#a89a86');
 const ASH = rgb('#3a3430');
 const ARROW_SHAFT = rgb('#c9a36a');
+const ROCK_GREY = rgb('#8d8a82');
 const ARROW_TIP = rgb('#3d3b38');
 const ARROW_FLETCH = rgb('#f4efe2');
 const STONE = rgb('#a29c90');
@@ -1053,6 +1054,22 @@ export class Renderer3D {
   private addSiegeCamps(sim: Sim): void {
     const t = performance.now() / 1000;
     for (const war of sim.war.wars) {
+      // The siege lines round a walled town: a palisade of stakes going up all the way round, out of bowshot.
+      const L = sim.war.siegeLines(war);
+      if (L) {
+        const n = Math.max(24, Math.round(L.r * 2 * Math.PI * 1.6));
+        const built = Math.floor(n * L.built);
+        for (let k = 0; k < built; k++) {
+          const a = (k / n) * Math.PI * 2;
+          const x = L.x + Math.cos(a) * L.r;
+          const z = L.y + Math.sin(a) * L.r;
+          if (!this.onScreen(x, z)) continue;
+          const g = this.groundAt(x, z);
+          if (g < 0.02) continue; // not out in the water
+          this.cubes.box(x, g + 0.22, z, 0.12, 0.44 + (k % 3) * 0.05, 0.12, k % 2 ? LOG : LOG_DARK);
+          if (k % 2 === 0) this.cubes.box(x, g + 0.3, z, 0.05, 0.05, 0.7, LOG_DARK, a);
+        }
+      }
       const c = war.camp;
       if (war.over || !c || !this.onScreen(c.x, c.y)) continue;
       const color = rgb(sim.civ(war.attackerId)?.color ?? '#888888');
@@ -2489,14 +2506,14 @@ export class Renderer3D {
         t0 = now + ((a.id * 0.29) % 1) * 0.3;
         this.arrowStarts.set(a.id, t0);
       }
-      const p = (now - t0) / FLIGHT;
-      if (p < 0 || p > 3 || (p >= 1 && a.hit)) continue;
+      const p = (now - t0) / (a.rock ? FLIGHT * 2.4 : FLIGHT);
+      if (p < 0 || p > 3 || (p >= 1 && (a.hit || a.rock))) continue;
       if (!this.onScreen(a.toX, a.toY)) continue;
       const g0 = this.groundAt(a.fromX, a.fromY) + a.fromH;
       const g1 = this.groundAt(a.toX, a.toY) + (a.hit ? 0.25 : 0);
       const dist = Math.hypot(a.toX - a.fromX, a.toY - a.fromY);
       const yaw = Math.atan2(a.toX - a.fromX, a.toY - a.fromY);
-      const arc = dist * 0.2;
+      const arc = dist * (a.rock ? 0.45 : 0.2);
       const q = Math.min(1, p);
       const x = a.fromX + (a.toX - a.fromX) * q;
       const z = a.fromY + (a.toY - a.fromY) * q;
@@ -2505,6 +2522,11 @@ export class Renderer3D {
       const dy = g1 - g0 + arc * 4 * (1 - 2 * q);
       const pitch = -Math.atan2(dy, Math.max(0.01, dist));
       const b = this.cubes;
+      if (a.rock) {
+        // A catapult stone tumbling through the air.
+        b.part(x, y, z, yaw + q * 6, 1, 0, 0, 0, q * 5, 0, 0, 0, 0.22, 0.2, 0.22, ROCK_GREY);
+        continue;
+      }
       b.part(x, y, z, yaw, 1, 0, 0, 0, pitch, 0, 0, 0, 0.03, 0.03, 0.4, ARROW_SHAFT);
       b.part(x, y, z, yaw, 1, 0, 0, 0.2, pitch, 0, 0, 0, 0.05, 0.05, 0.06, ARROW_TIP);
       b.part(x, y, z, yaw, 1, 0, 0, -0.18, pitch, 0, 0, 0, 0.06, 0.06, 0.06, ARROW_FLETCH);
@@ -2526,7 +2548,24 @@ export class Renderer3D {
       const P = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, col: [number, number, number]) => b.part(x, g, z, yaw, 1, cx, cy, cz, 0, 0, 0, 0, sx, sy, sz, col);
       // Wheels.
       for (const [wx, wz] of [[-0.36, -0.3], [0.36, -0.3], [-0.36, 0.3], [0.36, 0.3]]) P(wx, 0.13, wz, 0.08, 0.26, 0.26, LOG_DARK);
-      if (e.kind === 'ram') {
+      if (e.kind === 'catapult') {
+        // A throwing arm on a frame: it whips up when a stone is loosed.
+        P(0, 0.24, 0, 0.7, 0.1, 0.95, LOG_DARK);
+        for (const sx of [-0.28, 0.28]) {
+          P(sx, 0.48, 0.05, 0.08, 0.5, 0.08, LOG);
+          P(sx, 0.48, -0.2, 0.06, 0.06, 0.5, LOG_DARK);
+        }
+        P(0, 0.7, 0.05, 0.62, 0.08, 0.08, LOG_DARK);
+        // The arm rests cocked back, and whips over when it throws.
+        const cycle = (now * 0.8 + e.id * 0.37) % 1;
+        const fling = e.docked && this.walkSpeed > 0 ? (cycle < 0.15 ? cycle / 0.15 : Math.max(0, 1 - (cycle - 0.15) / 0.6)) : 0;
+        const ang = -0.45 + fling * 1.5;
+        b.part(x, g, z, yaw, 1, 0, 0.7, -0.25, ang, 0.7, 0.05, 0, 0.1, 0.1, 1.0, LOG);
+        b.part(x, g, z, yaw, 1, 0, 0.76, -0.72, ang, 0.7, 0.05, 0, 0.24, 0.1, 0.24, LOG_DARK);
+        P(0, 0.35, -0.42, 0.26, 0.26, 0.26, IRON);
+        P(0.3, 0.9, -0.45, 0.04, 0.4, 0.04, POLE);
+        P(0.42, 1.02, -0.45, 0.2, 0.14, 0.02, banner);
+      } else if (e.kind === 'ram') {
         P(0, 0.24, 0, 0.62, 0.08, 0.9, LOG_DARK);
         for (const [px, pz] of [[-0.28, -0.4], [0.28, -0.4], [-0.28, 0.4], [0.28, 0.4]]) P(px, 0.5, pz, 0.07, 0.5, 0.07, LOG);
         P(0, 0.78, 0, 0.74, 0.08, 0.98, THATCH_DARK);

@@ -194,7 +194,7 @@ export type SimEvent =
   | { kind: 'chiefRidesOut'; tick: number; civName: string; chief: CharSnap }
   | { kind: 'armyBroke'; tick: number; civName: string; fled: number }
   | { kind: 'fortBuilt'; tick: number; villageName: string; civName: string; what: 'palisade' | 'towers' | 'stoneWalls' | 'keep' }
-  | { kind: 'siegeEngine'; tick: number; villageName: string; attacker: string; engine: 'ram' | 'tower' }
+  | { kind: 'siegeEngine'; tick: number; villageName: string; attacker: string; engine: 'ram' | 'tower' | 'catapult' }
   | { kind: 'wallBreached'; tick: number; villageName: string; attacker: string; gate: boolean; stone: boolean }
   | { kind: 'villageBurned'; tick: number; villageName: string; attacker: string; defender: string; huts: number }
   | { kind: 'heroRises'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
@@ -776,7 +776,9 @@ export class Sim {
     const fields = this.fieldFood(v) * (1 + W.bakery * B.gain(v, 'bakery')) + W.orchard * B.gain(v, 'orchard');
     // The brewery's vats and the festival's feasts take their share.
     const spent = v.population * e.foodEatenPerPerson * (W.breweryGrain * B.gain(v, 'brewery') + W.festivalFood * B.gain(v, 'festival'));
-    return -spent + Math.min(fields + v.landFood * CONFIG.farms.forageShare, workers * e.foodPerWorker) * factor * farming * out + this.animals.hunt(v).food * out + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) - this.animals.fodder(v);
+    // Shut in behind the besiegers' lines: no foraging or hunting outside the walls.
+    const shut = this.war.cutOff(v) ? 0 : 1;
+    return -spent + Math.min(fields + v.landFood * CONFIG.farms.forageShare * shut, workers * e.foodPerWorker) * factor * farming * out + this.animals.hunt(v).food * out * shut + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) * shut - this.animals.fodder(v);
   }
 
   /** Food a year a village's fields give, before bonuses: a set yield per field, less in drought. */
@@ -784,7 +786,12 @@ export class Sim {
     const F = CONFIG.farms;
     const W = this.world.width;
     let n = 0;
-    for (const t of fieldTiles(this, v)) n += this.inDrought(t % W, Math.floor(t / W)) ? F.droughtShare : 1;
+    // Shut in by siege lines, only the fields inside the walls can be worked.
+    const shut = this.war.cutOff(v) ? this.forts.fortOf(v)?.inside : undefined;
+    for (const t of fieldTiles(this, v)) {
+      if (shut && !shut.has(t)) continue;
+      n += this.inDrought(t % W, Math.floor(t / W)) ? F.droughtShare : 1;
+    }
     return n * F.fieldYield;
   }
 
@@ -796,6 +803,8 @@ export class Sim {
     // Fields stay where they were made. Only one the houses have spread over (or land lost to a
     // neighbour) is pulled up, and that costs wood and work: moving fields is never cheap.
     v.reach = Math.max(v.reach ?? 0, townSpread(this, v));
+    // Nobody clears new fields with an enemy army camped outside.
+    if (this.war.cutOff(v)) return;
     const kept = v.fieldAt.filter((t) => fieldStillGood(this, v, t));
     const lost = v.fieldAt.length - kept.length;
     if (lost > 0) {

@@ -59,7 +59,7 @@ export const TECHS: Tech[] = [
   { id: 'iron', name: 'Iron Working', age: 2, lane: 'metal', needs: ['bronze'], needsLand: 'iron ore', gives: 'iron weapons and armour' },
   { id: 'currency', name: 'Currency', age: 2, lane: 'wealth', needs: ['mining'], needsLand: 'gold or silver', gives: 'more coin from trade' },
   { id: 'medicine', name: 'Medicine', age: 2, lane: 'food', needs: ['pottery', 'faith'], gives: 'apothecaries and hospitals against plague' },
-  { id: 'siegeEngines', name: 'Siege Engines', age: 2, lane: 'war', needs: ['bronze', 'masonry'], gives: 'siege towers' },
+  { id: 'siegeEngines', name: 'Catapults', age: 2, lane: 'war', needs: ['bronze', 'masonry'], gives: 'catapults that batter walls from beyond bowshot' },
   { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
   { id: 'crossbows', name: 'Crossbows', age: 3, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
   { id: 'chivalry', name: 'Chivalry', age: 3, lane: 'war', needs: ['horseback', 'iron'], gives: 'knights' },

@@ -53,6 +53,8 @@ export interface Fort {
   level: WallLevel;
   towers: boolean;
   tiles: WallTile[];
+  /** The tiles inside the walls. */
+  inside?: Set<number>;
 }
 
 /** What a single town has built. */
@@ -142,7 +144,7 @@ export class FortSystem {
         if (!t.rising) {
           add = Math.min(add, store[good] / perHp);
           if (add <= 0) continue;
-          store[good] -= add * perHp;
+          store[good] = Math.max(0, store[good] - add * perHp);
         }
         const was = t.hp;
         t.hp += add;
@@ -432,6 +434,7 @@ export class FortSystem {
           level: Math.max(...towns.map((v) => this.works.get(v.id)!.level)) as WallLevel,
           towers: towns.some((v) => this.works.get(v.id)!.towers),
           tiles: [],
+          inside: new Set(areas[a]),
         };
         const hp = fort.level === 2 ? f.stoneHp : f.palisadeHp;
         const isIn = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && area[y * W + x] === a;

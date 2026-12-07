@@ -135,7 +135,7 @@ export class Chronicle {
           this.add(year, e.kind, this.pick(FORT_BUILT[e.what], e));
           break;
         case 'siegeEngine':
-          this.add(year, e.kind, e.engine === 'ram' ? `Outside ${e.villageName}, the army of ${e.attacker} built a battering ram.` : `The army of ${e.attacker} raised a siege tower and rolled it toward the walls of ${e.villageName}.`);
+          this.add(year, e.kind, e.engine === 'ram' ? `Outside ${e.villageName}, the army of ${e.attacker} built a battering ram.` : e.engine === 'catapult' ? `The army of ${e.attacker} set up a catapult before ${e.villageName} and began to hurl stones at its walls.` : `The army of ${e.attacker} raised a siege tower outside the walls of ${e.villageName}.`);
           break;
         case 'wallBreached':
           this.add(year, e.kind, this.pick(WALL_BREACHED, e));
