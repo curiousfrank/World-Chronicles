@@ -164,7 +164,8 @@ export class FortSystem {
       const canStone = hadStone || (tech.knows(v.civId, 'stoneWalls') && v.store.stone >= f.stoneWallStone);
       const level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears && canStone ? 2 : v.huts >= f.palisadeHuts ? 1 : 0;
       const towers = level > 0 && v.huts >= f.towerHuts;
-      const canKeep = !!old?.keep || (tech.knows(v.civId, 'castles') && v.store.stone >= f.keepStone && v.store.iron >= f.keepIron);
+      // (Paying for stone walls and a keep in the same year needs stone for both.)
+      const canKeep = !!old?.keep || (tech.knows(v.civId, 'castles') && v.store.stone >= f.keepStone + (hadStone ? 0 : f.stoneWallStone) && v.store.iron >= f.keepIron);
       const keep = level === 2 && civ?.capitalId === v.id && v.huts >= f.keepHuts && canKeep;
       const besieged = sim.war.besieged(v);
       if (level === 0) {
