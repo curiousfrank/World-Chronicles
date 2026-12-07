@@ -273,6 +273,9 @@ export const CONFIG = {
     stoneHp: 160, // ...and of stone wall
     gateShare: 0.6, // gates are weaker than walls
     towerShare: 1.5, // towers are stronger
+    gateCallTiles: 1.6, // a gate opens when its own soldiers come this close
+    gateEnemyTiles: 2.5, // ...but stays shut (or slams shut) with enemies this close
+    gateOpenPerSubstep: 0.34, // gates take a few turns to swing open, and to close
     soldierWallDamage: 1, // a soldier's blow against a wall, times their usual damage
     ramAfterMonths: 2, // besiegers stuck at a wall this long build a battering ram
     siegeTowerAfterMonths: 4, // ...and, against stone walls, a siege tower

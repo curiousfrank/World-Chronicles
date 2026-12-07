@@ -28,6 +28,10 @@ export interface WallTile {
   tower: boolean;
   hp: number;
   maxHp: number;
+  /** Gates: 0 shut, 1 wide open. Nobody passes a gate until it is fully open. */
+  open: number;
+  /** How open it was at the start of the month, for smooth drawing. */
+  openPrev: number;
 }
 
 export interface Fort {
@@ -64,13 +68,47 @@ export class FortSystem {
     return !!w && !w.tile.gate && w.tile.hp > 0;
   }
 
-  /** Is this tile shut to soldiers of a people (a standing wall, or an enemy's closed gate)? */
-  blocks(civId: number, tx: number, ty: number): boolean {
+  /** Is this tile shut (a standing wall, or a gate that is not fully open)? */
+  blocks(_civId: number, tx: number, ty: number): boolean {
     const w = this.at(tx, ty);
     if (!w || w.tile.hp <= 0) return false;
-    if (!w.tile.gate) return true;
-    const v = this.sim.village(w.fort.villageId);
-    return !v || v.civId !== civId;
+    return !w.tile.gate || w.tile.open < 1;
+  }
+
+  /** Remember how open each gate is at the start of a month (for drawing). */
+  monthly(): void {
+    for (const f of this.forts.values()) for (const t of f.tiles) if (t.gate) t.openPrev = t.open;
+  }
+
+  /**
+   * Gatekeepers open a gate, slowly, when their own soldiers come up to it,
+   * and swing it shut once nobody needs it, or at once if enemies come near.
+   */
+  gates(soldiers: readonly { x: number; y: number; civId: number; hp: number }[]): void {
+    const g = CONFIG.forts;
+    for (const f of this.forts.values()) {
+      const v = this.sim.village(f.villageId);
+      if (!v) continue;
+      for (const t of f.tiles) {
+        if (!t.gate || t.hp <= 0) continue;
+        const cx = t.x + 0.5;
+        const cy = t.y + 0.5;
+        let friend = false;
+        let foe = false;
+        for (const s of soldiers) {
+          if (s.hp <= 0) continue;
+          const dx = s.x - cx;
+          const dy = s.y - cy;
+          if (Math.abs(dx) > g.gateEnemyTiles || Math.abs(dy) > g.gateEnemyTiles) continue;
+          const d = Math.hypot(dx, dy);
+          if (s.civId === v.civId) {
+            if (d <= g.gateCallTiles) friend = true;
+          } else if (d <= g.gateEnemyTiles) foe = true;
+        }
+        if (friend && !foe) t.open = Math.min(1, t.open + g.gateOpenPerSubstep);
+        else t.open = Math.max(0, t.open - (foe ? 1 : g.gateOpenPerSubstep));
+      }
+    }
   }
 
   /** Batter a wall tile. Returns true if it just gave way. */
@@ -159,7 +197,7 @@ export class FortSystem {
         const gate = gx === 0 || gy === 0;
         const tower = towers && Math.abs(gx) === ring && Math.abs(gy) === ring;
         const max = gate ? hp * f.gateShare : tower ? hp * f.towerShare : hp;
-        const t: WallTile = { x, y, gx, gy, gate, tower, hp: max, maxHp: max };
+        const t: WallTile = { x, y, gx, gy, gate, tower, hp: max, maxHp: max, open: 0, openPrev: 0 };
         fort.tiles.push(t);
         this.byTile.set(y * W + x, { fort, tile: t });
       }

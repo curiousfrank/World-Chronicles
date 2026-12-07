@@ -645,6 +645,7 @@ export class Renderer3D {
         continue;
       }
       if (t.gate) {
+        const open = t.openPrev + (t.open - t.openPrev) * this.tickFraction;
         if (stone) {
           // Gatehouse: two towers and an arch, with a portcullis while it holds.
           for (const u of [-0.36, 0.36]) {
@@ -653,14 +654,27 @@ export class Renderer3D {
             b.box(px, g + 1.28, pz, 0.32, 0.16, 0.57, STONE_DARK, yaw);
           }
           b.box(x, g + 0.95, z, 0.5, 0.3, 0.5, STONE, yaw);
-          b.box(x, g + 0.4, z, 0.44, 0.8, 0.06, hurt ? IRON_HURT : IRON, yaw);
+          // The portcullis winds up into the arch as the gate opens.
+          b.box(x, g + 0.4 + open * 0.42, z, 0.44, 0.8 - open * 0.5, 0.06, hurt ? IRON_HURT : IRON, yaw);
         } else {
           for (const u of [-0.4, 0.4]) {
             const [px, pz] = at(u);
             b.box(px, g + 0.45, pz, 0.14, 0.9, 0.14, LOG_DARK, yaw);
           }
           b.box(x, g + 0.85, z, 0.95, 0.1, 0.12, LOG_DARK, yaw);
-          b.box(x, g + 0.36, z, 0.66, 0.72, 0.08, hurt ? DOOR_HURT : DOOR, yaw);
+          // Two doors on hinges, swinging in toward the town.
+          const ux = alongZ ? 0 : 1;
+          const uz = alongZ ? 1 : 0;
+          const nx = alongZ ? -Math.sign(t.gx) : 0;
+          const nz = alongZ ? 0 : -Math.sign(t.gy);
+          const th = open * 1.45;
+          for (const side of [-1, 1]) {
+            const hx = x + side * 0.33 * ux;
+            const hz = z + side * 0.33 * uz;
+            const lx = -side * ux * Math.cos(th) + nx * Math.sin(th);
+            const lz = -side * uz * Math.cos(th) + nz * Math.sin(th);
+            b.box(hx + lx * 0.165, g + 0.36, hz + lz * 0.165, 0.07, 0.72, 0.33, hurt ? DOOR_HURT : DOOR, Math.atan2(lx, lz));
+          }
         }
         continue;
       }

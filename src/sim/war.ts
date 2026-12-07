@@ -455,6 +455,7 @@ export class WarSystem {
       e.prevY = e.y;
     }
     this.buildEngines();
+    this.sim.forts.monthly();
     for (let i = 0; i < CONFIG.war.substepsPerTick; i++) this.substepAll();
     this.sieges();
     this.checkWarsOver();
@@ -475,6 +476,7 @@ export class WarSystem {
     this.grid = grid;
     this.leadersNow = this.soldiers.filter((s) => s.leader !== null && s.hp > 0);
     this.formUp();
+    this.sim.forts.gates(this.soldiers);
     for (const s of this.soldiers) if (s.hp > 0) this.act(s, grid);
     this.towersShoot(grid);
     this.moveEngines();
@@ -769,6 +771,8 @@ export class WarSystem {
     const sim = this.sim;
     const w = sim.forts.at(tx, ty);
     if (!w) return;
+    // Our own gate: wait for it to open.
+    if (sim.village(w.fort.villageId)?.civId === s.civId) return;
     s.state = 'assault';
     s.wallX = tx + 0.5;
     s.wallY = ty + 0.5;
