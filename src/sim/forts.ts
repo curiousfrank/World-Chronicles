@@ -194,7 +194,8 @@ export class FortSystem {
           }
         }
         if (!mine) continue;
-        const gate = gx === 0 || gy === 0;
+        // Gates are three tiles wide, where the main streets leave town.
+        const gate = (Math.abs(gx) <= 1 || Math.abs(gy) <= 1) && Math.abs(gx) !== Math.abs(gy);
         const tower = towers && Math.abs(gx) === ring && Math.abs(gy) === ring;
         const max = gate ? hp * f.gateShare : tower ? hp * f.towerShare : hp;
         const t: WallTile = { x, y, gx, gy, gate, tower, hp: max, maxHp: max, open: 0, openPrev: 0 };

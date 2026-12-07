@@ -139,15 +139,15 @@ export const CONFIG = {
     substepsPerTick: 2, // soldiers act this many times per month
     moveTilesPerSubstep: 0.28,
     sightTiles: 3, // soldiers charge enemies this close
-    reachTiles: 0.6, // and strike when this close
-    knockbackTiles: 0.25, // a soldier who is hit is pushed back this far
+    reachTiles: 0.45, // and strike when this close
+    knockbackTiles: 0.18, // a soldier who is hit is pushed back this far
     stunSubsteps: 1, // and can't act for this many turns
-    bodyTiles: 0.3, // soldiers can't step closer than this to each other: nobody walks through anyone
+    bodyTiles: 0.2, // soldiers can't step closer than this to each other: nobody walks through anyone
 
     // Marching in ranks.
     formationMin: 6, // armies this big march formed up
     formationMaxWidth: 12, // most soldiers side by side in a rank
-    formationSpacing: 0.45, // tiles between neighbours in the ranks
+    formationSpacing: 0.3, // tiles between neighbours in the ranks
     formationWaitTiles: 2.5,
     formationBreakTiles: 9, // ranks break up this close to the town they are marching on // the leader waits when soldiers are this far from their places, on average
 
@@ -244,7 +244,7 @@ export const CONFIG = {
     workSecondsMax: 7,
     childShare: 0.25, // share of idle figures drawn as children
     minFigurePx: 8, // figurines never get smaller than this many pixels tall
-    facesFromFigurePx: 24, // faces are drawn once a grown-up figure is this many pixels tall
+    facesFromFigurePx: 20, // faces are drawn once a grown-up figure is this many pixels tall
     happyAbove: 65, // village mood (0-100) above which its people smile
     sadBelow: 35, // ...and below which they look glum
   },
@@ -257,7 +257,7 @@ export const CONFIG = {
     minCirclesPerVillage: 2,
     maxCircles: 2000,
     minTilePx: 3,
-    maxTilePx: 90,
+    maxTilePx: 140,
     zoomStep: 1.15,
     keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
   },
@@ -313,9 +313,9 @@ export const CONFIG = {
   },
 
   voxel: {
-    hutScale: 1.15, // how big houses are drawn (1 = about half a tile wide)
+    hutScale: 1.5, // how big houses are drawn (1 = about half a tile wide)
     pixelSize: 1, // 1 = full sharpness; 2 or more draws the 3D view chunkier, like pixel art
-    figureTiles: 0.42, // height of a grown-up figure, in tiles, when zoomed in
+    figureTiles: 0.28, // height of a grown-up figure, in tiles, when zoomed in
     landHeight: 1, // height of ordinary land, in tiles
     mountainExtra: 1.1, // mountains rise up to this much higher
     waterHeight: 0.55,
@@ -326,7 +326,7 @@ export const CONFIG = {
     groupTiles: 8, // fighters closer than this to each other count as one battle
     lingerMonths: 4, // a battle's icon stays this long after the last blow
     badgePx: 17, // radius of the crossed-swords badge on screen
-    watchTilePx: 44, // how close "Watch" zooms in
+    watchTilePx: 70, // how close "Watch" zooms in
     flySeconds: 1.1, // how long the camera takes to fly there
   },
 };
