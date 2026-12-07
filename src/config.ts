@@ -392,12 +392,12 @@ export const CONFIG = {
     columns: {
       minHost: 20, // a host this big may split
       minPerColumn: 8,
-      maxColumns: 2,
       share: 0.25, // each second army takes this share of the host
       reachTiles: 45, // against towns this close to the main target
       royalMaxAge: 50,
       royalChance: { brave: 0.9, cruel: 0.8, foolish: 0.7, kind: 0.35, wise: 0.5 } as Record<string, number>,
       killedPerSoldier: 0.3,
+      renownForStrike: 8, // standing a leader wins at home for a successful strike
       governorChance: 0.5, // a governor leads the defence of their own town against a raid
     },
     /** The besiegers' camp: a palisade, and foraging parties sent out to the villages round about. */
@@ -661,7 +661,47 @@ export const CONFIG = {
     step: 0.3, // heights come in steps this tall
     climbCost: 0.6, // walking uphill: each tile of rise slows a step by this share
   },
-    /** Houses burn, fire spreads, people put it out, builders mend the damage. */
+    /** Outlaws: camps of rogues who rob, raid, take captives and turn pirate. */
+  bandits: {
+    startRogues: 12,
+    robTiles: 6, // travellers passing this close to a camp may be robbed
+    robChance: 0.25, // ...this likely each month, for a camp at full strength
+    robFullAt: 12,
+    fenceShare: 0.5, // stolen goods fetch this share of their worth
+    takeTraderChance: 0.4,
+    joinTiles: 12, // deserters wandering this close join the camp
+    joinChance: 0.3,
+    leaveWhenHungry: 0.1, // share of the rogues who leave each month with no food
+    foodPrice: 2, // coins a unit of food costs the outlaws
+    raidEveryMonths: 16,
+    raidFrom: 8, // a camp this big raids villages
+    raidTiles: 25,
+    villagersPerRogue: 6, // a village with this many people for each rogue may well drive them off
+    raidFoodShare: 0.3,
+    raidCoinShare: 0.3,
+    ransomEveryMonths: 6,
+    ransomCommon: 8, // coins asked for one common captive
+    ransomNotable: 40, // a governor or other notable
+    ransomHero: 60,
+    ransomRoyal: 120, // a prince or princess
+    refusalsBeforeLost: 3,
+    posseGrievance: 12, // a nation this wronged by a camp sends soldiers against it
+    posseFromPeople: 60,
+    posseShare: 0.2,
+    posseOdds: 1.6, // ...this many soldiers for each rogue, if it can spare them
+    posseTiles: 50,
+    posseTilesPerMonth: 3,
+    rogueStrength: 1.1, // a rogue in their own camp fights like this many soldiers
+    pirateFrom: 35, // a camp this big, by the sea, builds ships
+    shipCost: 60,
+    maxShips: 2,
+    coastTiles: 4,
+    pirateTiles: 60,
+    pirateRaidChancePerMonth: 0.15,
+    shipTilesPerMonth: 4,
+    heroTakenChance: 0.35, // a hero, prince or governor struck down in battle may be wounded and taken instead of killed
+  },
+  /** Houses burn, fire spreads, people put it out, builders mend the damage. */
   fire: {
     burnPerMonth: 30, // hit points a house loses each month while fully ablaze (a house has 100)
     growPerMonth: 0.25, // an untended fire grows this much a month

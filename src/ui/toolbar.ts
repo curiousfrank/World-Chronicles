@@ -6,7 +6,7 @@ const SPEEDS: Speed[] = ['pause', 'x1', 'x2', 'x3', 'x4', 'x5', 'x10', 'x20'];
 export function speedFactor(s: Speed): number {
   return s === 'pause' ? 0 : Number(s.slice(1));
 }
-export type Tool = 'none' | 'drop' | 'food' | 'drought' | 'lightning';
+export type Tool = 'none' | 'drop' | 'food' | 'drought' | 'lightning' | 'bandits';
 
 const TOOL_HINTS: Record<Tool, string> = {
   none: '',
@@ -14,6 +14,7 @@ const TOOL_HINTS: Record<Tool, string> = {
   food: 'Click on villages to send them food.',
   drought: 'Click to bring a 3-year drought.',
   lightning: 'Click to strike with lightning.',
+  bandits: 'Click on land to set up a camp of outlaws.',
 };
 
 export interface ToolbarHandlers {
@@ -50,7 +51,8 @@ export class Toolbar {
       <span class="group">
         <button id="btn-food" title="Adds a year of stored food to villages in the circle">Spawn Food</button>
         <button id="btn-drought" title="Land in the circle gives half its food for 3 years">Drought</button>
-        <button id="btn-lightning" title="Burns 1-3 huts; may kill a chief in the circle">Lightning</button>
+        <button id="btn-lightning" title="Sets 1-3 houses alight; may kill a chief in the circle">Lightning</button>
+        <button id="btn-bandits" title="A camp of outlaws who rob travellers, raid villages and take captives for ransom">Bandits</button>
       </span>
       <span class="sep"></span>
       <span class="group">
@@ -87,6 +89,7 @@ export class Toolbar {
       food: root.querySelector('#btn-food')!,
       drought: root.querySelector('#btn-drought')!,
       lightning: root.querySelector('#btn-lightning')!,
+      bandits: root.querySelector('#btn-bandits')!,
     };
     root.querySelector('#btn-regenerate')!.addEventListener('click', handlers.onRegenerate);
     root.querySelector('#btn-turn-left')!.addEventListener('click', () => handlers.onTurn(-1));

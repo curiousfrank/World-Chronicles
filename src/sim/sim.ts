@@ -10,6 +10,7 @@ import { TILE_NAMES, Tile } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { FireSystem } from './fire';
+import { BanditSystem } from './bandits';
 import { WarSystem, pairKey } from './war';
 import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
@@ -51,6 +52,8 @@ export interface Character {
   renown?: number;
   /** Generals: experience of leading armies in battle. */
   xp?: number;
+  /** Held captive (by outlaws, or by an enemy in war) until ransomed. */
+  captive?: boolean;
 }
 
 export interface Band {
@@ -201,6 +204,9 @@ export type SimEvent =
   | { kind: 'columnStruck'; tick: number; civName: string; leader: CharSnap | null; villageName: string; killed: number }
   | { kind: 'royalFell'; tick: number; civName: string; who: CharSnap; placeName: string; governor: boolean }
   | { kind: 'governorLeads'; tick: number; civName: string; governor: CharSnap; villageName: string }
+  | { kind: 'banditNews'; tick: number; text: string }
+  | { kind: 'ransomPaid'; tick: number; payer: string; holder: string; who: CharSnap | null; count: number; coins: number }
+  | { kind: 'heroTaken'; tick: number; civName: string; captor: string; who: CharSnap; placeName: string }
   | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string }
   | { kind: 'fleetSailed'; tick: number; civName: string; port: string; target: string; transports: number; warships: number }
   | { kind: 'warshipsOut'; tick: number; civName: string; port: string; count: number }
@@ -237,6 +243,7 @@ export class Sim {
   readonly chronicle: Chronicle;
   readonly war: WarSystem;
   readonly fire: FireSystem;
+  readonly bandits: BanditSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
   readonly outposts: OutpostSystem;
@@ -335,6 +342,7 @@ export class Sim {
     this.loyalty = new LoyaltySystem(this);
     this.buildings = new BuildingSystem(this);
     this.fire = new FireSystem(this);
+    this.bandits = new BanditSystem(this);
   }
 
   /**
@@ -441,6 +449,7 @@ export class Sim {
     if (this.tick % CONFIG.discovery.everyMonths === 0) this.lookAround();
     this.war.monthly();
     this.trade.monthly();
+    this.bandits.monthly();
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
     this.tick++;
@@ -1423,7 +1432,7 @@ export class Sim {
   }
 
   /** Nearest village name, for describing where something happened. */
-  private placeNear(x: number, y: number): string {
+  placeNear(x: number, y: number): string {
     const v = this.nearestVillage(x, y);
     return v && dist(v, { x, y }) < 15 ? `near ${v.name}` : 'on empty land';
   }

@@ -627,7 +627,7 @@ export class WarSystem {
     }
     for (const id of civ.heroIds) {
       const h = sim.char(id);
-      if (!h.alive || h.age > l.heroMaxAge || inField(id)) continue;
+      if (!h.alive || h.captive || h.age > l.heroMaxAge || inField(id)) continue;
       this.spawn(war, civ.id, capital, capital.x + 0.5, capital.y + 0.5, 'hero', id);
     }
   }
@@ -995,21 +995,26 @@ export class WarSystem {
     if (host.length < c.minHost) return;
     // Leaders: heroes in the field, then grown princes and princesses.
     const leaders: { soldier: Soldier | null; charId: number }[] = [];
-    for (const s of this.soldiers) if (s.warId === war.id && s.civId === civ.id && s.leader === 'hero' && s.charId !== null) leaders.push({ soldier: s, charId: s.charId });
+    // Not every hero wants a command of their own: the ambitious (brave, cruel, foolish) seek the glory
+    // and the standing it brings at court; the kind and the wise mostly stay with the main host.
+    for (const s of this.soldiers) if (s.warId === war.id && s.civId === civ.id && s.leader === 'hero' && s.charId !== null && sim.rng.chance(c.royalChance[sim.char(s.charId).trait] ?? 0.5)) leaders.push({ soldier: s, charId: s.charId });
     for (const id of civ.heirIds) {
       const h = sim.char(id);
-      if (h.alive && h.age >= CONFIG.chiefs.adultAge && h.age <= c.royalMaxAge && sim.rng.chance(c.royalChance[h.trait] ?? 0.5)) leaders.push({ soldier: null, charId: id });
+      if (h.alive && !h.captive && h.age >= CONFIG.chiefs.adultAge && h.age <= c.royalMaxAge && sim.rng.chance(c.royalChance[h.trait] ?? 0.5)) leaders.push({ soldier: null, charId: id });
     }
     // Other towns of the enemy this nation knows of, on the same land, unwalled and smallest first.
     const land = this.navy.landOf(target);
     const goals = sim.villagesOf(war.defenderId)
       .filter((v) => v.id !== target.id && sim.knowsOf(civ.id, v) && this.navy.landOf(v) === land && Math.hypot(v.x - target.x, v.y - target.y) < c.reachTiles)
       .sort((a, b) => Number(!!sim.forts.fortOf(a)) - Number(!!sim.forts.fortOf(b)) || a.population - b.population);
-    const count = Math.min(c.maxColumns, leaders.length, goals.length, Math.floor(host.length / c.minPerColumn) - 1);
+    // No fixed limit: as many as there are willing leaders, towns worth striking, and soldiers to spare
+    // (the main host always keeps at least half).
+    const count = Math.min(leaders.length, goals.length, Math.floor((host.length * 0.5) / c.minPerColumn));
+    const share = Math.min(c.share, 0.5 / Math.max(1, count));
     for (let i = 0; i < count; i++) {
       const col: Column = { id: i + 1, leaderId: leaders[i].charId, goalId: goals[i].id, done: false };
       war.columns.push(col);
-      const n = Math.floor(host.length * c.share);
+      const n = Math.max(c.minPerColumn, Math.floor(host.length * share));
       const picked = host.filter((s) => s.columnId === undefined).slice(0, n);
       if (picked.length === 0) break;
       for (const s of picked) s.columnId = col.id;
@@ -1044,6 +1049,8 @@ export class WarSystem {
     }
     sim.fire.igniteOuter(v, Math.max(1, Math.round(party.length / 6)), 'war');
     const leader = col.leaderId !== null ? sim.char(col.leaderId) : null;
+    // The victory wins its leader standing at home.
+    if (leader) leader.renown = Math.min(100, (leader.renown ?? 0) + CONFIG.war.columns.renownForStrike);
     sim.emit({ kind: 'columnStruck', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', leader: leader ? snap(leader) : null, villageName: v.name, killed });
   }
 
@@ -2132,6 +2139,15 @@ export class WarSystem {
     const civ = sim.civ(s.civId);
     const ch = sim.char(s.charId!);
     const place = sim.nearestVillage(Math.floor(s.x), Math.floor(s.y))?.name ?? 'the borderlands';
+    // Wounded and taken prisoner instead, to be ransomed (never the reigning chief).
+    if (s.leader === 'hero' && civ && sim.rng.chance(CONFIG.bandits.heroTakenChance)) {
+      const enemy = this.enemyOf(civ.id);
+      if (enemy !== null) {
+        sim.bandits.takePrisoner(enemy, ch.id, civ.id, s.homeId);
+        sim.emit({ kind: 'heroTaken', tick: sim.tick, civName: civ.name, captor: sim.civ(enemy)?.name ?? '?', who: snap(ch), placeName: place });
+        return;
+      }
+    }
     if (s.leader === 'hero' && civ && !civ.heroIds.includes(ch.id)) {
       // A prince, princess or governor who rode to war.
       ch.alive = false;

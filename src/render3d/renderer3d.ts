@@ -962,6 +962,64 @@ export class Renderer3D {
     return [x + k * (ct * cx + st * cz), g + k * cy, z + k * (-st * cx + ct * cz)];
   }
 
+  /** Outlaw camps (ragged tents, a fire, rogues lounging and captives tied up), pirate ships, and soldiers sent against them. */
+  private addBandits(sim: Sim): void {
+    const t = performance.now() / 1000;
+    const ROGUE = '#3b3530';
+    for (const c of sim.bandits.camps) {
+      if (!this.onScreen(c.x, c.y)) continue;
+      const g = this.groundAt(c.x, c.y);
+      const tents = Math.min(8, 2 + Math.floor(c.rogues / 6));
+      for (let k = 0; k < tents; k++) {
+        const a = k * 1.3 + c.id;
+        const r = 0.6 + (k % 3) * 0.35;
+        const x = c.x + Math.cos(a) * r;
+        const z = c.y + Math.sin(a) * r;
+        this.cubes.box(x, this.groundAt(x, z) + 0.1, z, 0.34, 0.2, 0.28, TENT_DARK, a);
+        this.cubes.box(x, this.groundAt(x, z) + 0.22, z, 0.06, 0.05, 0.3, CHAR, a);
+      }
+      this.addFire(c.x, g + 0.05, c.y, 0.45, t, c.id);
+      this.cubes.box(c.x - 0.5, g + 0.5, c.y + 0.4, 0.03, 1.0, 0.03, CHAR);
+      this.cubes.box(c.x - 0.38, g + 0.88, c.y + 0.4, 0.22, 0.16, 0.015, rgb('#1a1a1a'));
+      const n = Math.min(10, Math.ceil(c.rogues / 3));
+      for (let k = 0; k < n; k++) {
+        const a = k * 0.7 + t * 0.05 + c.id;
+        const x = c.x + Math.cos(a) * (0.9 + (k % 2) * 0.5);
+        const z = c.y + Math.sin(a) * (0.9 + (k % 2) * 0.5);
+        addFigure(this.cubes, x, this.groundAt(x, z), z, a + Math.PI, this.figSize('soldier'), ROGUE, { role: 'militia', moving: false, phase: k, working: false, carrying: null });
+      }
+      // Captives, sitting tied to a stake.
+      const caps = Math.min(4, c.captives.reduce((m, q) => m + q.count, 0));
+      for (let k = 0; k < caps; k++) {
+        const x = c.x + 0.3 + k * 0.18;
+        const z = c.y - 0.55;
+        this.cubes.box(x, this.groundAt(x, z) + 0.08, z, 0.1, 0.16, 0.1, rgb('#c9b79a'));
+      }
+      if (caps > 0) this.cubes.box(c.x + 0.55, g + 0.25, c.y - 0.55, 0.05, 0.5, 0.05, LOG_DARK);
+    }
+    for (const s of sim.bandits.ships) {
+      const fr = this.tickFraction;
+      const x = s.prevX + (s.x - s.prevX) * fr;
+      const y = s.prevY + (s.y - s.prevY) * fr;
+      if (!this.onScreen(x, y)) continue;
+      const p = s.path[Math.min(s.step, s.path.length - 1)];
+      this.addBoat(x, y, p ? Math.atan2(p.x - s.x, p.y - s.y) : 0, 1.6, '#151515', true, true, s.id);
+    }
+    for (const p of sim.bandits.posses) {
+      const fr = this.tickFraction;
+      const x = p.prevX + (p.x - p.prevX) * fr;
+      const y = p.prevY + (p.y - p.prevY) * fr;
+      if (!this.onScreen(x, y)) continue;
+      const color = sim.civ(p.civId)?.color ?? '#888888';
+      const yaw = Math.atan2(p.x - p.prevX, p.y - p.prevY);
+      for (let k = 0; k < Math.min(8, Math.ceil(p.soldiers / 3)); k++) {
+        const ox = ((k % 3) - 1) * 0.25;
+        const oz = Math.floor(k / 3) * 0.25;
+        addFigure(this.cubes, x + ox, this.groundAt(x + ox, y + oz), y + oz, yaw, this.figSize('soldier'), color, { role: 'soldier', moving: this.walkSpeed > 0, phase: t * 6 + k, working: false, carrying: null });
+      }
+    }
+  }
+
   /** Besiegers' camps: rows of tents, a cook fire, a banner, and a ring of stakes going up round them. */
   private addSiegeCamps(sim: Sim): void {
     const t = performance.now() / 1000;
@@ -2069,6 +2127,7 @@ export class Renderer3D {
     this.addArrows(sim, nowS);
     this.addEngines(sim, nowS);
     this.addSiegeCamps(sim);
+    this.addBandits(sim);
     for (const f of ws.fallen) {
       if (sim.tick - f.tick > 36 || !this.onScreen(f.x, f.y)) continue;
       addFigure(this.cubes, f.x, this.groundAt(f.x, f.y), f.y, (f.x * 7 + f.y * 3) % 6, this.figSize('soldier'), sim.civ(f.civId)?.color ?? '#888888', { role: 'soldier', moving: false, phase: 0, fallen: true });

@@ -164,6 +164,12 @@ function handleClick(sx: number, sy: number): void {
       renderer.effects.drought(p.x, p.y, r);
       return;
     }
+    case 'bandits': {
+      const camp = sim.bandits.spawnCamp(p.x, p.y);
+      toolbar.showHint(camp ? `Outlaws made camp at ${camp.name}.` : 'Outlaws need dry land to camp on.');
+      sim.flushPlayerActions();
+      return;
+    }
     case 'lightning': {
       const hits = sim.lightning(p.x, p.y, r);
       renderer.effects.lightning(p.x, p.y, r, hits.map((h) => ({ x: h.village.x + 0.5, y: h.village.y + 0.5 })));

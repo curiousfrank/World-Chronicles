@@ -190,6 +190,17 @@ export class Chronicle {
         case 'governorLeads':
           this.add(year, e.kind, `${full(e.governor)}, governor of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
           break;
+        case 'banditNews':
+          this.add(year, e.kind, e.text);
+          break;
+        case 'ransomPaid':
+          this.add(year, e.kind, e.who
+            ? `${e.payer} paid ${e.coins} coins to ${e.holder} and ${full(e.who)} came home.`
+            : `${e.payer} paid ${e.coins} coins to the outlaws of ${e.holder} for ${e.count === 1 ? 'a captive' : `${e.count} captives`}, who came home.`);
+          break;
+        case 'heroTaken':
+          this.add(year, e.kind, `${full(e.who)} of ${e.civName} was wounded near ${e.placeName} and dragged off a prisoner by ${e.captor}, to be ransomed.`);
+          break;
         case 'militiaRaised':
           this.add(year, e.kind, `With too few soldiers to hold it, ${e.count} townsfolk of ${e.villageName} took up pitchforks and axes to defend their homes.`);
           break;

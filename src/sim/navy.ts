@@ -235,7 +235,7 @@ export class NavySystem {
   }
 
   /** A sea route between two water tiles, or null. */
-  private sailPath(from: Point, to: Point): Point[] | null {
+  sailPath(from: Point, to: Point): Point[] | null {
     const { width: W } = this.sim.world;
     const start = from.y * W + from.x;
     const goal = to.y * W + to.x;
