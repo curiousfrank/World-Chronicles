@@ -251,8 +251,26 @@ export const CONFIG = {
     ruinMonths: 36, // burned houses leave ruins on the map this long
   },
 
+  // The camera: steep and far when zoomed out, low and close when zoomed in.
+  camera: {
+    fovDeg: 38, // field of view, top to bottom
+    pitchFarDeg: 58, // how steeply it looks down when zoomed right out
+    pitchNearDeg: 24, // ...and when zoomed right in (low, toward the horizon)
+    lowFromTilePx: 12, // the camera starts to swoop low past this zoom
+    minPitchDeg: 12, // dragging can't tilt it flatter than this
+    maxPitchDeg: 80, // ...or steeper than this
+    tiltPerPixel: 0.005, // right-drag up and down tilts the view this much per pixel
+  },
+
+  // Haze and sky (drawing only).
+  atmosphere: {
+    dayHaze: '#c9d6e0', // the sky and distant haze by day
+    nightSky: '#141c30', // ...and by night
+    fogNear: 1.6, // haze starts this many camera-distances away when zoomed in low
+    fogFar: 6, // ...and hides everything by this far
+  },
+
   voxel: {
-    pitchDeg: 38, // how steeply the camera looks down (35 = classic isometric)
     hutScale: 1.15, // how big houses are drawn (1 = about half a tile wide)
     pixelSize: 1, // 1 = full sharpness; 2 or more draws the 3D view chunkier, like pixel art
     figureTiles: 0.42, // height of a grown-up figure, in tiles, when zoomed in

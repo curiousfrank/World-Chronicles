@@ -53,6 +53,7 @@ const THATCH_DARK = rgb('#b8802f');
 const POLE = rgb('#7a5230');
 const ROAD = rgb('#b59a6c');
 const ASH = rgb('#3a3430');
+const DUST = rgb('#cbb68c');
 const CHAR = rgb('#1f1a17');
 const SMOKE = rgb('#6b6a68');
 const FIRE_ORANGE = rgb('#ff7a1a');
@@ -66,8 +67,12 @@ export class Renderer3D {
   private gl: THREE.WebGLRenderer;
   private glCanvas: HTMLCanvasElement;
   private scene = new THREE.Scene();
-  private hemi = new THREE.HemisphereLight('#fff6e0', '#4a5a70', 1.15);
-  private sun = new THREE.DirectionalLight('#fff4e0', 2.5);
+  private hemi = new THREE.HemisphereLight('#fff1d8', '#5a5048', 1.15);
+  private sun = new THREE.DirectionalLight('#ffe4bc', 2.5);
+  /** Open sea beyond the edge of the map, so a low view sees water to the horizon. */
+  private sea = new THREE.Mesh(new THREE.PlaneGeometry(6000, 6000), new THREE.MeshLambertMaterial({ color: '#1f4f8a' }));
+  private fog = new THREE.Fog('#c9d6e0', 100, 400);
+  private skyColor = new THREE.Color();
   private material = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   private glowMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff' });
   private cubes: CubeBatch;
@@ -124,6 +129,10 @@ export class Renderer3D {
     this.cubes.mesh.receiveShadow = true;
     this.glow = new CubeBatch(6000, this.glowMaterial);
     this.scene.add(this.cubes.mesh, this.glow.mesh);
+    this.sea.rotation.x = -Math.PI / 2;
+    this.sea.receiveShadow = true;
+    this.scene.add(this.sea);
+    this.scene.fog = this.fog;
   }
 
   /** Height of the land top at a world point. */
@@ -183,6 +192,7 @@ export class Renderer3D {
     }
 
     const box = new THREE.BoxGeometry(1, 1, 1);
+    this.sea.position.set(W / 2, CONFIG.voxel.waterHeight - 0.25, H / 2);
     const terrain = new THREE.InstancedMesh(box, this.material, W * H);
     terrain.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(W * H * 3), 3);
     this.baseColors = new Float32Array(W * H * 3);
@@ -456,13 +466,22 @@ export class Renderer3D {
     this.hemi.color.set('#fff6e0').lerp(new THREE.Color('#7088c8'), Math.min(1, dark));
     this.sun.intensity = 2.5 * (1 - dark * 0.85);
     camera.apply();
+    // Haze: a low view fades into a pale sky at the horizon; at night the sky goes deep blue.
+    const low = camera.lowness;
+    const atm = CONFIG.atmosphere;
+    this.skyColor.set(atm.dayHaze).lerp(new THREE.Color(atm.nightSky), Math.min(1, dark));
+    this.fog.color.copy(this.skyColor);
+    const d = camera.distance;
+    this.fog.near = d * (atm.fogNear + (1 - low) * 30);
+    this.fog.far = d * (atm.fogFar + (1 - low) * 60);
+    this.gl.setClearColor(this.skyColor);
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.three.quaternion);
     const toCam = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.three.quaternion);
     const center = new THREE.Vector3(camera.cx, camera.groundY, camera.cy);
     this.sun.target.position.copy(center);
     this.sun.position.copy(center).addScaledVector(right, -50).addScaledVector(toCam, -8).add(new THREE.Vector3(0, 60, 0));
     // Shadows only where we are looking, so they stay crisp when zoomed in.
-    const half = Math.min(90, Math.max(camera.w, camera.h) / camera.tilePx * 0.75 + 4);
+    const half = Math.min(110, Math.max(camera.w, camera.h) / camera.tilePx * (0.75 + camera.lowness * 0.8) + 4);
     const sc = this.sun.shadow.camera;
     sc.left = -half;
     sc.right = half;
@@ -486,9 +505,24 @@ export class Renderer3D {
     // Dirt streets between the blocks and a square round the flag, as far as the town reaches.
     if (houses > 1) {
       const reach = townSpread(sim, vil);
+      const p = CONFIG.town.blockLots + 1;
+      const t = performance.now() / 1000;
       for (const [tx, ty] of townStreets(sim, vil, reach)) {
         const g = this.groundAt(tx + 0.5, ty + 0.5);
         b.box(tx + 0.5, g + 0.01, ty + 0.5, 0.97, 0.02, 0.97, ROAD);
+        // A torch post where streets cross; lit at dusk.
+        const gx = tx - vil.x;
+        const gy = ty - vil.y;
+        if (gx % p === 0 && gy % p === 0 && (gx !== 0 || gy !== 0)) {
+          const px = tx + 0.15;
+          const pz = ty + 0.15;
+          b.box(px, g + 0.3, pz, 0.05, 0.6, 0.05, POLE);
+          if (night > 0.15) {
+            const f = 0.75 + 0.25 * Math.sin(t * 11 + tx * 3.1 + ty * 1.7);
+            this.glow.box(px, g + 0.64, pz, 0.1 * f, 0.14 * f, 0.1 * f, FIRE_ORANGE);
+            this.glow.box(px, g + 0.68, pz, 0.05, 0.08 * f, 0.05, FIRE_YELLOW);
+          }
+        }
       }
     }
     for (let i = 0; i < houses; i++) {
@@ -717,6 +751,14 @@ export class Renderer3D {
         const step = Math.max(0, thrust) * 0.1;
         x += ((foe.x - so.x) / fd) * step;
         y += ((foe.y - so.y) / fd) * step;
+        // Dust kicked up by shuffling feet.
+        if (this.walkSpeed > 0) {
+          const s0 = this.figSize('soldier');
+          const p = (now * 0.9 + so.id * 0.37) % 1;
+          const ds = (0.12 + 0.18 * p) * s0 * (1 - p * 0.6);
+          const back = -0.15 - p * 0.15;
+          this.cubes.box(x + ((foe.x - so.x) / fd) * back * s0 + Math.sin(so.id) * 0.1 * s0, this.groundAt(x, y) + 0.03 + p * 0.3 * s0, y + ((foe.y - so.y) / fd) * back * s0, ds, ds, ds, DUST);
+        }
       }
       const striking = ws.substep - so.lastStrike <= 2;
       const g = this.groundAt(x, y);
@@ -770,9 +812,10 @@ export class Renderer3D {
       const prog = sim.war.siegeProgress(v);
       if (prog <= 0) continue;
       const c = camera.worldToScreen(v.x + 0.5, v.y + 0.5, this.groundAt(v.x, v.y));
-      const r = Math.max(14, camera.tilePx * 1.6);
+      const k = camera.scaleAt(v.x + 0.5, v.y + 0.5, this.groundAt(v.x, v.y));
+      const r = Math.max(14, k * 1.6);
       const ry = r * Math.sin(camera.pitch);
-      ctx.lineWidth = Math.max(3, camera.tilePx * 0.18);
+      ctx.lineWidth = Math.max(3, k * 0.18);
       ctx.strokeStyle = 'rgba(0,0,0,0.5)';
       ctx.beginPath();
       ctx.ellipse(c.x, c.y, r, ry, 0, 0, Math.PI * 2);
@@ -827,7 +870,8 @@ export class Renderer3D {
       ctx.lineWidth = 2;
       ctx.strokeStyle = b.color;
       ctx.beginPath();
-      ctx.ellipse(c.x, c.y, b.r * camera.tilePx, b.r * camera.tilePx * Math.sin(camera.pitch), 0, 0, Math.PI * 2);
+      const k = camera.scaleAt(b.x, b.y, this.groundAt(b.x, b.y));
+      ctx.ellipse(c.x, c.y, b.r * k, b.r * k * Math.sin(camera.pitch), 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
     }

@@ -338,7 +338,10 @@ canvas.addEventListener('pointermove', (e) => {
     renderer.brush = { x: p.x, y: p.y, r: CONFIG.powers.brushRadius, color };
   }
   if (!dragging) return;
-  if (turning) camera.turnBy((e.clientX - lastX) * 0.008);
+  if (turning) {
+    camera.turnBy((e.clientX - lastX) * 0.008);
+    camera.tiltBy((e.clientY - lastY) * CONFIG.camera.tiltPerPixel);
+  }
   else camera.panByPixels(e.clientX - lastX, e.clientY - lastY);
   lastX = e.clientX;
   lastY = e.clientY;
