@@ -19,6 +19,58 @@ export interface World {
   felled?: Uint8Array;
   /** Goes up whenever a tile changes (a forest felled or grown back), so drawing can rebuild the land. */
   version?: number;
+  /** Height of the land above the plain, in tiles: hills, mounds and valleys (0 on water). */
+  elev?: Float32Array;
+}
+
+/** Height of the land at a point, in tiles above the plain. */
+export function elevationAt(world: World, x: number, y: number): number {
+  if (!world.elev) return 0;
+  const tx = Math.floor(x);
+  const ty = Math.floor(y);
+  if (tx < 0 || ty < 0 || tx >= world.width || ty >= world.height) return 0;
+  return world.elev[ty * world.width + tx];
+}
+
+/**
+ * The lie of the land: rolling hills, small mounds and knolls, and valleys
+ * cut through them. Land rises a little toward the mountains and lies low by
+ * the sea. Mountains stand well above the highest hills.
+ */
+function makeElevation(seed: number, width: number, height: number, tiles: Uint8Array, base: Float32Array): Float32Array {
+  const c = CONFIG.world;
+  const e = CONFIG.terrain;
+  const rng = new Rng(seed ^ 0x5bd1e995);
+  const hills = createNoise2D(() => rng.next());
+  const mounds = createNoise2D(() => rng.next());
+  const vales = createNoise2D(() => rng.next());
+  // How far each land tile is from the sea, up to a few tiles: the shore lies low.
+  const coast = new Int8Array(width * height).fill(9);
+  for (let i = 0; i < tiles.length; i++) if (tiles[i] === Tile.Water) coast[i] = 0;
+  for (let pass = 1; pass <= 4; pass++) {
+    for (let y = 1; y < height - 1; y++) for (let x = 1; x < width - 1; x++) {
+      const i = y * width + x;
+      if (coast[i] !== 9) continue;
+      if (coast[i - 1] === pass - 1 || coast[i + 1] === pass - 1 || coast[i - width] === pass - 1 || coast[i + width] === pass - 1) coast[i] = pass;
+    }
+  }
+  const elev = new Float32Array(width * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = y * width + x;
+    const t = tiles[i] as Tile;
+    if (t === Tile.Water) continue;
+    const rise = Math.max(0, Math.min(1, (base[i] - c.waterLevel) / Math.max(0.01, c.mountainLevel - c.waterLevel)));
+    let h = rise * e.inlandRise;
+    h += Math.max(0, fbm(hills, x, y, e.hillScale, 3) - e.hillFrom) * e.hillHeight;
+    h += Math.max(0, fbm(mounds, x, y, e.moundScale, 2) - e.moundFrom) * e.moundHeight;
+    // Valleys follow the lines where a ridged noise is near zero.
+    const r = 1 - Math.abs(vales(x / e.valleyScale, y / e.valleyScale));
+    if (r > e.valleyFrom) h -= ((r - e.valleyFrom) / (1 - e.valleyFrom)) * e.valleyDepth;
+    h = Math.max(0, Math.min(e.maxLand, h)) * Math.min(1, coast[i] / 3);
+    if (t === Tile.Mountains) h = e.maxLand + 0.5;
+    elev[i] = h;
+  }
+  return elev;
 }
 
 type Noise2D = (x: number, y: number) => number;
@@ -85,6 +137,7 @@ export function generateWorld(seed: number, type: MapType = worldOptions.type): 
 
   const { width, height } = c;
   const tiles = new Uint8Array(width * height);
+  const base = new Float32Array(width * height);
 
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -151,12 +204,14 @@ export function generateWorld(seed: number, type: MapType = worldOptions.type): 
       if (x === 0 || y === 0 || x === width - 1 || y === height - 1) t = Tile.Water;
 
       tiles[y * width + x] = t;
+      base[y * width + x] = h;
     }
   }
 
   const wood = new Float32Array(width * height);
   for (let i = 0; i < tiles.length; i++) if (tiles[i] === Tile.Forest) wood[i] = CONFIG.forests.woodPerTile;
-  return { seed, width, height, tiles, type, wood, felled: new Uint8Array(width * height), version: 0 };
+  const elev = makeElevation(seed, width, height, tiles, base);
+  return { seed, width, height, tiles, type, wood, felled: new Uint8Array(width * height), version: 0, elev };
 }
 
 export function tileAt(world: World, x: number, y: number): Tile {

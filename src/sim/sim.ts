@@ -48,6 +48,8 @@ export interface Character {
   lifespan?: number;
   /** Heirs: standing won with the villages and in war (0 to 100). */
   renown?: number;
+  /** Generals: experience of leading armies in battle. */
+  xp?: number;
 }
 
 export interface Band {
@@ -191,6 +193,14 @@ export type SimEvent =
   | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
   | { kind: 'outpostSpent'; tick: number; villageName: string }
+  | { kind: 'fleetSailed'; tick: number; civName: string; port: string; target: string; transports: number; warships: number }
+  | { kind: 'warshipsOut'; tick: number; civName: string; port: string; count: number }
+  | { kind: 'armyLanded'; tick: number; civName: string; target: string; soldiers: number }
+  | { kind: 'shipSunk'; tick: number; civName: string; kind2: 'transport' | 'warship'; drowned: number }
+  | { kind: 'seaBattle'; tick: number; attacker: string; defender: string; placeName: string }
+  | { kind: 'pillaged'; tick: number; civName: string; villageName: string }
+  | { kind: 'armyHungry'; tick: number; civName: string }
+  | { kind: 'generalSeasoned'; tick: number; civName: string; general: CharSnap; rank: number }
   | { kind: 'villageRaided'; tick: number; villageName: string; raider: string; victim: string; killed: number; loot: number }
   | { kind: 'discovered'; tick: number; civA: string; civB: string; placeName: string; how: string }
   | { kind: 'peopleLeft'; tick: number; villageName: string; count: number; toOwn: number; abroad: number; wilds: number }
@@ -273,6 +283,7 @@ export class Sim {
     for (const c of this.trade.caravans) eyes.push({ civId: c.civId, x: c.x, y: c.y, r: s.travellerSight, how: 'traders' });
     for (const b of this.bands) if (b.civId !== null) eyes.push({ civId: b.civId, x: b.x, y: b.y, r: s.travellerSight, how: 'settlers' });
     for (const so of this.war.soldiers) eyes.push({ civId: so.civId, x: so.x, y: so.y, r: s.soldierSight, how: 'soldiers' });
+    for (const sh of this.war.navy.ships) eyes.push({ civId: sh.civId, x: sh.x, y: sh.y, r: s.scoutSight, how: 'sailors' });
     for (const v of this.villages) {
       for (const e of eyes) {
         if (e.civId === v.civId || this.knowsOf(e.civId, v)) continue;
@@ -313,6 +324,30 @@ export class Sim {
     this.governors = new GovernorSystem(this);
     this.loyalty = new LoyaltySystem(this);
     this.buildings = new BuildingSystem(this);
+  }
+
+  /**
+   * Settlers level the ground where they build: the land inside the town
+   * evens out to the height of its centre, blending into the hills round it.
+   */
+  levelSite(v: Village): void {
+    const w = this.world;
+    if (!w.elev) return;
+    const W = w.width;
+    const c = w.elev[v.y * W + v.x];
+    const r = CONFIG.town.maxRadius + 2;
+    for (let dy = -r - 2; dy <= r + 2; dy++) for (let dx = -r - 2; dx <= r + 2; dx++) {
+      const x = v.x + dx;
+      const y = v.y + dy;
+      if (x < 0 || y < 0 || x >= W || y >= w.height) continue;
+      const t = w.tiles[y * W + x];
+      if (t === 0 || t === 4) continue;
+      const d = Math.hypot(dx, dy);
+      const k = d <= r ? 1 : Math.max(0, 1 - (d - r) / 2);
+      const i = y * W + x;
+      w.elev[i] = w.elev[i] * (1 - k) + c * k;
+    }
+    w.version = (w.version ?? 0) + 1;
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -1000,6 +1035,7 @@ export class Sim {
     this.civs.push(civ);
     this.marry(civ);
     this.villages.push(village);
+    this.levelSite(village);
     this.claimLand(village);
     this.emit({
       kind: 'villageFounded',
@@ -1258,6 +1294,7 @@ export class Sim {
     const from = band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined;
     const village = this.makeVillage(civ, makePlaceName(this.rng, this.takenPlaceNames()), tx, ty, band.population);
     this.villages.push(village);
+    this.levelSite(village);
     civ.villagesFounded++;
     this.claimLand(village);
     this.emit({

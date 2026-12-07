@@ -170,6 +170,32 @@ export class Chronicle {
             ? `With no forest of their own, the people of ${e.villageName} sent scouts out. They found woods ${e.tiles} days' walk away, and a logging camp went up there.`
             : `Scouts from ${e.villageName} found ${e.what === 'stone' ? 'good stone' : e.what} ${e.tiles} days' walk away, and a mining camp went up there.`);
           break;
+        case 'fleetSailed':
+          this.add(year, e.kind, `${e.civName} built ${e.transports === 1 ? 'a troop ship' : `${e.transports} troop ships`}${e.warships ? ` and ${e.warships === 1 ? 'a warship' : `${e.warships} warships`}` : ''} at ${e.port}, and the army went aboard to sail against ${e.target}.`);
+          break;
+        case 'warshipsOut':
+          this.add(year, e.kind, `Seeing sails on the horizon, ${e.civName} put ${e.count === 1 ? 'a warship' : `${e.count} warships`} out from ${e.port} to meet them.`);
+          break;
+        case 'armyLanded':
+          this.add(year, e.kind, `The ships of ${e.civName} ran up on the beach and ${e.soldiers} soldiers waded ashore to march on ${e.target}.`);
+          break;
+        case 'shipSunk':
+          this.add(year, e.kind, e.kind2 === 'transport'
+            ? `A troop ship of ${e.civName} was rammed and boarded, and went down${e.drowned ? ` with ${e.drowned} soldiers aboard` : ''}.`
+            : `A warship of ${e.civName} was sunk in the fighting at sea.`);
+          break;
+        case 'seaBattle':
+          this.add(year, e.kind, `The ships of ${e.attacker} and ${e.defender} met off ${e.placeName}, and fought at sea with arrows and boarding hooks.`);
+          break;
+        case 'pillaged':
+          this.add(year, e.kind, `Hungry soldiers of ${e.civName} stripped the farms and stores of ${e.villageName}.`);
+          break;
+        case 'armyHungry':
+          this.add(year, e.kind, `The army of ${e.civName} had eaten its last rations. Starving, its soldiers weakened and began to slip away.`);
+          break;
+        case 'generalSeasoned':
+          this.add(year, e.kind, `${full(e.general)} of ${e.civName} had led men through so many battles that soldiers fought harder with them near.`);
+          break;
         case 'villageRaided':
           this.add(year, e.kind, `Raiders of ${e.raider} broke into ${e.villageName}, killed ${e.killed}, carried off ${e.loot} loads of goods and coin, set the roofs alight, and marched home.`);
           break;

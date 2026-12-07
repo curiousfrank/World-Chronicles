@@ -165,6 +165,9 @@ function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.fill();
 }
 
+/** Mountains stand this much higher, so they rise above the highest hills. */
+const MOUNT_LIFT = 0.8;
+
 export class Renderer3D {
   private overlay: CanvasRenderingContext2D;
   private gl: THREE.WebGLRenderer;
@@ -290,13 +293,16 @@ export class Renderer3D {
       let h = v.landHeight;
       if (t === Tile.Water) h = v.waterHeight - Math.min(4, depth[i]) * 0.06;
       else if (t === Tile.Desert) h = v.landHeight - 0.1;
-      else if (t === Tile.Mountains) {
+      if (t !== Tile.Water && t !== Tile.Mountains) {
+        // Hills, mounds and valleys, in low steps like terraces.
+        h += Math.round((world.elev?.[i] ?? 0) / 0.15) * 0.15;
+      } else if (t === Tile.Mountains) {
         let n = 0;
         for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
           const nx = x + dx, ny = y + dy;
           if (nx >= 0 && ny >= 0 && nx < W && ny < H && tiles[ny * W + nx] === Tile.Mountains) n++;
         }
-        h = v.landHeight + 0.35 + Math.round(((n / 25) * v.mountainExtra + hash(x, y) * 0.5) * 4) / 4;
+        h = v.landHeight + MOUNT_LIFT + 0.35 + Math.round(((n / 25) * v.mountainExtra + hash(x, y) * 0.5) * 4) / 4;
       }
       this.tops[i] = h;
     }
@@ -319,7 +325,7 @@ export class Renderer3D {
       let c = rgb(list[Math.floor(hash(x, y) * list.length)]);
       if (t === Tile.Water) c = mix(c, rgb('#1f4f8a'), Math.min(1, depth[i] / 5));
       if (t === Tile.Water && depth[i] === 1) c = mix(c, rgb('#7cc6e8'), 0.35);
-      if (t === Tile.Mountains && top > v.landHeight + 2.6) c = mix(c, rgb('#f2f4f6'), 0.5);
+      if (t === Tile.Mountains && top > v.landHeight + MOUNT_LIFT + 2.6) c = mix(c, rgb('#f2f4f6'), 0.5);
       this.baseColors.set(c, i * 3);
     }
     terrain.instanceColor.array.set(this.baseColors);
@@ -428,20 +434,20 @@ export class Renderer3D {
         const px = x + 0.18 + sx * 0.32;
         const pz = y + 0.18 + sy * 0.32;
         const centre = sx === 1 && sy === 1 ? 0.25 : 0;
-        const h = 0.08 + hash(x * 3 + sx, y * 5 + sy) * 0.45 + centre + (top - v.landHeight) * 0.25;
+        const h = 0.08 + hash(x * 3 + sx, y * 5 + sy) * 0.45 + centre + (top - v.landHeight - MOUNT_LIFT) * 0.25;
         const abs = top + h;
         const c = mix(rock, rgb(hash(sx + x, sy + y) > 0.5 ? '#625c54' : '#a8a092'), 0.4);
         const w = 0.3 + hash(x + sx * 7, y + sy * 3) * 0.06;
-        put(px, top + h / 2, pz, w, h, w, abs > v.landHeight + 2.8 ? mix(c, SNOW, 0.75) : c);
+        put(px, top + h / 2, pz, w, h, w, abs > v.landHeight + MOUNT_LIFT + 2.8 ? mix(c, SNOW, 0.75) : c);
         // Snow caps on the high peaks, loose rocks lower down.
-        if (abs > v.landHeight + 2.55) put(px, abs + 0.035, pz, w * 0.8, 0.07, w * 0.8, SNOW);
+        if (abs > v.landHeight + MOUNT_LIFT + 2.55) put(px, abs + 0.035, pz, w * 0.8, 0.07, w * 0.8, SNOW);
         else if (hash(x + sx, y * 7 + sy) > 0.7) put(px + 0.06, abs + 0.04, pz - 0.05, 0.1, 0.08, 0.1, c);
       }
       // A rocky spire now and then.
       if (hash(x * 31, y * 17) > 0.6) {
         const h = 0.3 + hash(x, y + 9) * 0.35;
-        const base = top + 0.08 + (top - v.landHeight) * 0.25 + 0.5;
-        put(x + 0.5, base + h / 2, y + 0.5, 0.18, h, 0.18, base + h > v.landHeight + 3.2 ? SNOW : rock);
+        const base = top + 0.08 + (top - v.landHeight - MOUNT_LIFT) * 0.25 + 0.5;
+        put(x + 0.5, base + h / 2, y + 0.5, 0.18, h, 0.18, base + h > v.landHeight + MOUNT_LIFT + 3.2 ? SNOW : rock);
       }
     }
     // Grassland and desert: stones, bushes, flowers, tufts of grass; cacti and dunes in the desert.
@@ -951,6 +957,30 @@ export class Renderer3D {
     const ct = Math.cos(yaw);
     const st = Math.sin(yaw);
     return [x + k * (ct * cx + st * cz), g + k * cy, z + k * (-st * cx + ct * cz)];
+  }
+
+  /** Troop ships and warships at sea; a ship under attack flashes. */
+  private addWarships(sim: Sim, fr: number): void {
+    for (const ship of sim.war.navy.ships) {
+      const x = ship.prevX + (ship.x - ship.prevX) * fr;
+      const y = ship.prevY + (ship.y - ship.prevY) * fr;
+      if (!this.onScreen(x, y)) continue;
+      const p = ship.path[Math.min(ship.step, ship.path.length - 1)];
+      const dx = p ? p.x - ship.x : ship.x - ship.prevX;
+      const dy = p ? p.y - ship.y : ship.y - ship.prevY;
+      const yaw = Math.abs(dx) + Math.abs(dy) > 0.01 ? Math.atan2(dx, dy) : (ship.id * 1.3) % 6.28;
+      const color = sim.civ(ship.civId)?.color ?? '#888888';
+      this.addBoat(x, y, yaw, ship.kind === 'warship' ? 1.9 : 1.6, color, true, true, ship.id);
+      // Soldiers crowded on deck, and a red flash when the ship is hit.
+      const g = this.groundAt(x, y);
+      if (ship.aboard.length > 0) {
+        for (let i = 0; i < Math.min(6, Math.ceil(ship.aboard.length / 4)); i++) {
+          const u = (i / 6 - 0.4) * 1.1;
+          this.cubes.box(x + Math.sin(yaw) * u, g + 0.22, y + Math.cos(yaw) * u, 0.09, 0.16, 0.09, rgb(color));
+        }
+      }
+      if (sim.war.substep - ship.lastHit <= 1) this.glow.box(x, g + 0.3, y, 0.5, 0.25, 0.5, rgb('#ff5533'));
+    }
   }
 
   /** Is this map point on water? */
@@ -2004,7 +2034,9 @@ export class Renderer3D {
       if (p < 0.55) return -1 + 2 * ((p - 0.35) / 0.2);
       return 1 - (p - 0.55) / 0.45;
     };
+    this.addWarships(sim, fr);
     for (const so of ws.soldiers) {
+      if (so.aboard !== undefined) continue;
       let x = so.prevX + (so.x - so.prevX) * fr;
       let y = so.prevY + (so.y - so.prevY) * fr;
       // A fresh blow: start a short bounce away from the attacker, with a red flash.

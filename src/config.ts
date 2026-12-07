@@ -85,6 +85,16 @@ export const CONFIG = {
   // putting it away to work in peace and taking it up again in war. A village arms the best
   // troops it knows how to make and can pay for, so rich towns field better armies.
   troops: {
+    /** Soldiers learn from battle and rise in rank, up to five ranks. */
+    xp: {
+      perKill: 3,
+      perBattleMonth: 1, // each month a soldier strikes or is struck
+      levels: [3, 8, 15, 25, 40], // experience needed for each rank
+      hitPerLevel: 0.03, // each rank: this much likelier to land a blow
+      damagePerLevel: 0.35, // a little more damage
+      hpPerLevel: 1.5, // and a little tougher
+      vetsKept: 40, // veterans a village remembers between wars
+    },
     // tech: needed to train them; hp; damage per blow; pace: marching speed, times a spearman's;
     // ranged: shoots (range in tiles); kit: what one soldier's gear costs, once.
     classes: {
@@ -360,6 +370,27 @@ export const CONFIG = {
     wisePenalty: 0.015,
     hungryBonus: 0.04, // when its villages are short of food or land
     maxStrengthRatio: 3, // won't fight anyone 3x stronger (or weaker) than itself
+    /** Fighting from higher ground: blows land harder and more often downhill. */
+    hills: {
+      damagePerTile: 0.35, // per tile of height above the foe
+      maxDamage: 0.35,
+      hitPerTile: 0.12,
+      maxHit: 0.12,
+    },
+    /** Armies eat: rations, supply from their own towns, foraging and pillage. */
+    supply: {
+      startMonths: 12, // rations a soldier sets out with
+      maxMonths: 18, // most a soldier can carry
+      campEat: 0.5, // camped (besieging, holding ground) a soldier eats this much of a month's ration
+      homeTiles: 20, // a town of their own this close feeds them
+      depotTiles: 10, // the beach camp of a war over the sea feeds those this close
+      pillageTiles: 7, // enemy towns this close are stripped of food
+      forage: 0.9, // months of food a soldier finds in a month on good land...
+      forageFeeds: 40, // ...while no more than this many forage the same stretch of country
+      forageCellTiles: 10,
+      hungryHp: 1, // a starving soldier weakens this much each month
+      hungryDesert: 0.08, // and may slip away home
+    },
     raids: {
       farTiles: 45, // a town this far from all of a people's own towns is raided, not taken
       smallPeople: 60, // a village smaller than this (not a capital)...
@@ -445,6 +476,14 @@ export const CONFIG = {
     chiefHp: 45, // a chief has bodyguards: much harder to kill
     chiefAuraTiles: 4, // soldiers this close to their chief fight better
     chiefAuraHit: 0.15, // ...this much more likely to land a blow
+    // Generals learn: each month leading a battle, and more for a war won. Rank = sqrt(xp / xpPerRank), up to maxRank.
+    xpPerBattleMonth: 1,
+    xpPerWin: 8,
+    xpPerRank: 4,
+    maxRank: 5,
+    hitPerRank: 0.02, // a general's own blows
+    auraHitPerRank: 0.02, // and the men around them
+    auraTilesPerRank: 0.5, // over a wider field
     moraleMonths: 18, // after the chief falls, the army fights worse this long
     moraleHitPenalty: 0.15,
     routChance: 0.15, // and each soldier may flee for home
@@ -564,6 +603,50 @@ export const CONFIG = {
   },
 
   // The sea: shipyards, boats and ships.
+  /** Hills, mounds and valleys: the height of the land, in tiles above the plain. */
+  terrain: {
+    inlandRise: 0.35, // land rises this much from the shore toward the mountains
+    hillScale: 26,
+    hillFrom: 0.5,
+    hillHeight: 2.4,
+    moundScale: 5,
+    moundFrom: 0.64,
+    moundHeight: 2.2,
+    valleyScale: 40,
+    valleyFrom: 0.88,
+    valleyDepth: 0.5,
+    maxLand: 1.1,
+    climbCost: 0.6, // walking uphill: each tile of rise slows a step by this share
+  },
+    /** Fleets for wars over the sea. */
+  navy: {
+    buildMonths: 6, // the army waits at the port this long while the fleet is built
+    buildWaitMonths: 24, // no timber for ships in this long: the war is called off
+    transportWood: 30,
+    transportHolds: 20, // soldiers to a troop ship
+    maxTransports: 5,
+    warshipWood: 50,
+    warshipCoins: 10,
+    escorts: 2, // warships sent with the troop ships
+    defenders: 3, // warships a people put out against an attack from the sea
+    transportHp: 30,
+    warshipHp: 50,
+    warshipDamage: [3, 6] as [number, number],
+    transportDamage: [0, 2] as [number, number],
+    hitChance: 0.55,
+    deckLossChance: 0.15, // a soldier aboard a ship under attack falls each blow
+    sightTiles: 8, // warships go after enemy ships this close
+    reachTiles: 1.2, // and fight them this close
+    tilesPerSubstep: 2.5,
+    boardTiles: 4, // soldiers this close to the port (or the beach) go aboard
+    portWaitMonths: 3, // a half-full ship sails after this long
+    foodPerTrip: 20, // food a ship carries to the beach camp each trip
+    portFoodShare: 0.15, // most of the port's food stores a ship takes on
+    beachMinTiles: 6, // land at least this far from the town's walls
+    voyageChancePerYear: 0.2, // a people with ships sends some out to explore, this often
+    voyageTiles: 140, // and they sail this far
+    strandedMonths: 18, // an army left ashore with no ships home settles there, or is lost
+  },
   sea: {
     shipyardFishBonus: 0.6, // boats from a shipyard bring in this much more fish (and fish further out)
     sailStepCost: 0.5, // a tile sailed counts this much toward how far settlers will go (a walked tile is 1)

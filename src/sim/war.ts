@@ -8,8 +8,10 @@
 import { CONFIG } from '../config';
 import type { Civ, Sim, Village } from './sim';
 import { snap } from './sim';
-import { walkable } from './world';
+import { elevationAt, walkable } from './world';
+import { Tile } from './tiles';
 import type { WallTile } from './forts';
+import { NavySystem } from './navy';
 
 export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'assault';
 
@@ -69,6 +71,15 @@ export interface Soldier {
   /** The wall tile being battered, while assaulting (for drawing). */
   wallX?: number;
   wallY?: number;
+  /** On board this ship, crossing the sea. */
+  aboard?: number;
+  /** Months of rations carried. */
+  food?: number;
+  /** Battle experience, and the rank it has brought (0 a raw recruit, up to troops.maxLevel). */
+  xp?: number;
+  level?: number;
+  /** Fought this month (for experience). */
+  fought?: boolean;
 }
 
 export interface War {
@@ -178,7 +189,27 @@ export class WarSystem {
   /** Wall layout the march maps were made for. */
   private fieldsForts = -1;
 
-  constructor(private sim: Sim) {}
+  /** Troop ships and warships, for wars across the sea. */
+  readonly navy: NavySystem;
+
+  constructor(private sim: Sim) {
+    this.navy = new NavySystem(sim);
+  }
+
+  /** Can this people's army get at that town: on foot, by sea, or not at all? */
+  reach(civId: number, target: Village): 'land' | 'sea' | null {
+    const nv = this.navy;
+    const land = nv.landOf(target);
+    const mine = this.sim.villagesOf(civId);
+    if (mine.some((v) => v.population >= CONFIG.war.minVillageToRaise && nv.landOf(v) === land)) return 'land';
+    if (mine.some((v) => nv.sails(v))) return 'sea';
+    return null;
+  }
+
+  /** End a war from outside (the fleet could not sail, its port fell). */
+  callOff(war: War, result: string): void {
+    if (!war.over) this.endWar(war, result);
+  }
 
   warOf(civId: number): War | undefined {
     return this.wars.find((w) => !w.over && (w.attackerId === civId || w.defenderId === civId));
@@ -200,6 +231,7 @@ export class WarSystem {
     const sim = this.sim;
     const w = CONFIG.war;
     this.yearlyHeroes();
+    this.navy.yearly();
     // Old wars end in a truce if they drag on.
     for (const war of this.wars) {
       if (!war.over && sim.tick - war.startTick >= w.maxWarYears * CONFIG.time.ticksPerYear) this.endWar(war, 'truce');
@@ -235,7 +267,8 @@ export class WarSystem {
     for (const other of this.sim.livingCivs()) {
       // Only peoples it has met, and of whom it knows at least one town to march on.
       if (other.id === civ.id || !this.sim.metPairs.has(pairKey(civ.id, other.id))) continue;
-      if (this.sim.villagesOf(other.id).some((v) => this.sim.knowsOf(civ.id, v))) out.push(other);
+      // And an army has to be able to get there: on foot, or by ship once it has a fleet.
+      if (this.sim.villagesOf(other.id).some((v) => this.sim.knowsOf(civ.id, v) && this.reach(civ.id, v) !== null)) out.push(other);
     }
     return out;
   }
@@ -283,6 +316,10 @@ export class WarSystem {
     const sim = this.sim;
     const target = aim ?? this.pickTarget(attacker, defender);
     if (!target) return;
+    // Across the sea: plan the crossing from a port, or there is no war to be had.
+    const how = this.reach(attacker.id, target);
+    const crossing = how === 'sea' ? this.navy.planCrossing(attacker.id, target) : null;
+    if (how === 'sea' && !crossing) return;
     const war: War = {
       id: this.nextId++,
       attackerId: attacker.id,
@@ -298,10 +335,11 @@ export class WarSystem {
       breached: [],
       assaultMonths: 0,
       told: [],
-      marchTick: sim.tick + this.musterMonths(attacker),
+      marchTick: sim.tick + this.musterMonths(attacker, crossing ? sim.village(crossing.portId) : undefined),
       raid: cause !== 'rebellion' && cause !== 'civil war' && this.isRaid(attacker, target),
     };
     this.wars.push(war);
+    if (crossing) this.navy.begin(war, crossing);
     sim.emit({
       kind: 'warDeclared',
       tick: sim.tick,
@@ -336,14 +374,16 @@ export class WarSystem {
    * Months the attackers spend gathering at the capital: long enough for the farthest
    * village's men to walk there, though a brave or cruel chief sets out sooner.
    */
-  private musterMonths(civ: Civ): number {
+  private musterMonths(civ: Civ, port?: Village): number {
     const w = CONFIG.war;
-    const capital = this.sim.village(civ.capitalId);
+    const capital = port ?? this.sim.village(civ.capitalId);
     if (!capital) return 0;
     let far = 0;
-    for (const v of this.sim.villagesOf(civ.id)) if (v.population >= w.minVillageToRaise) far = Math.max(far, Math.hypot(v.x - capital.x, v.y - capital.y));
+    for (const v of this.sim.villagesOf(civ.id)) if (v.population >= w.minVillageToRaise && this.navy.landOf(v) === this.navy.landOf(capital)) far = Math.max(far, Math.hypot(v.x - capital.x, v.y - capital.y));
     const perMonth = w.moveTilesPerSubstep * w.marchPace * w.substepsPerTick;
     let months = Math.ceil((far * 1.3) / perMonth);
+    // A fleet takes time to build as well.
+    if (port) months = Math.max(months, CONFIG.navy.buildMonths);
     const chief = this.sim.characters.get(civ.chiefId);
     if (chief && (chief.trait === 'brave' || chief.trait === 'cruel')) months = Math.ceil(months / 2);
     return Math.min(w.musterMaxMonths, months);
@@ -353,11 +393,17 @@ export class WarSystem {
   private pickTarget(attacker: Civ, defender: Civ): Village | null {
     let best: Village | null = null;
     let bestD = Infinity;
+    const nv = this.navy;
     for (const ev of this.sim.villagesOf(defender.id)) {
-      // An army can only march on a town its people know is there.
+      // An army can only march on a town its people know is there, and can get to.
       if (!this.sim.knowsOf(attacker.id, ev)) continue;
+      const how = this.reach(attacker.id, ev);
+      if (!how) continue;
       for (const mv of this.sim.villagesOf(attacker.id)) {
-        const d = Math.hypot(ev.x - mv.x, ev.y - mv.y);
+        // By land from its own towns on that land; by sea from its ports, and a sea crossing counts as farther.
+        if (how === 'land' && nv.landOf(mv) !== nv.landOf(ev)) continue;
+        if (how === 'sea' && !nv.sails(mv)) continue;
+        const d = Math.hypot(ev.x - mv.x, ev.y - mv.y) * (how === 'sea' ? 1.5 : 1);
         if (d < bestD) {
           bestD = d;
           best = ev;
@@ -373,8 +419,14 @@ export class WarSystem {
     const w = CONFIG.war;
     const target = sim.village(war.targetId);
     if (!target) return;
+    // Only towns that can get their men to the fight: on the target's land, or for a war
+    // across the sea, on the land of the port the fleet sails from.
+    const plan = civId === war.attackerId ? this.navy.planOf(war.id) : undefined;
+    const port = plan ? sim.village(plan.portId) : undefined;
+    const land = this.navy.landOf(port ?? target);
     for (const v of sim.villagesOf(civId)) {
       if (v.population < w.minVillageToRaise) continue;
+      if (this.navy.landOf(v) !== land) continue;
       const already = this.soldiers.filter((s) => s.homeId === v.id).length;
       // A disloyal village sends fewer men, or none; and every man taken costs the crown some loyalty.
       let want = Math.floor(v.population * w.soldierShare * sim.loyalty.compliance(v)) - already;
@@ -397,6 +449,8 @@ export class WarSystem {
         const sy = walkable(sim.world, Math.floor(x), Math.floor(y)) ? y : v.y + 0.5;
         const s = this.spawn(war, civId, v, sx, sy, null, null);
         this.arm(s, v, civId, levy, levied);
+        this.provision(s, v);
+        this.enlistVeteran(s, v);
         levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
         levied++;
       }
@@ -550,20 +604,39 @@ export class WarSystem {
     }
   }
 
+  /** How much higher one soldier stands than another, in tiles of height. */
+  private rise(s: Soldier, foe: Soldier): number {
+    return elevationAt(this.sim.world, s.x, s.y) - elevationAt(this.sim.world, foe.x, foe.y);
+  }
+
+  /** Blows struck downhill land harder, uphill weaker: the steeper, the more so. */
+  private slope(s: Soldier, foe: Soldier): number {
+    const h = CONFIG.war.hills;
+    return 1 + Math.max(-h.maxDamage, Math.min(h.maxDamage, this.rise(s, foe) * h.damagePerTile));
+  }
+
+  /** And are easier to land from above. */
+  private slopeHit(s: Soldier, foe: Soldier): number {
+    const h = CONFIG.war.hills;
+    return Math.max(-h.maxHit, Math.min(h.maxHit, this.rise(s, foe) * h.hitPerTile));
+  }
+
   /** How likely this soldier is to land a blow right now. */
   private hitChance(s: Soldier, foe: Soldier): number {
     const sim = this.sim;
     const l = CONFIG.leaders;
-    let p = CONFIG.war.hitChance + sim.heroEffects(s.civId).soldierHit;
-    if (s.charId !== null) p += l.battle[sim.char(s.charId).trait].hit;
+    let p = CONFIG.war.hitChance + sim.heroEffects(s.civId).soldierHit + this.rankHit(s) + this.slopeHit(s, foe);
+    if (s.charId !== null) p += l.battle[sim.char(s.charId).trait].hit + this.generalRank(s.charId) * l.hitPerRank;
     // The best leader nearby lifts the soldiers around them.
     let aura = 0;
     for (const ld of this.leadersNow) {
       if (ld.civId !== s.civId || ld === s || ld.hp <= 0) continue;
-      const range = ld.leader === 'chief' ? l.chiefAuraTiles : l.heroAuraTiles;
+      // A seasoned general's word carries further, and steadies men more.
+      const rank = this.generalRank(ld.charId);
+      const range = (ld.leader === 'chief' ? l.chiefAuraTiles : l.heroAuraTiles) + rank * l.auraTilesPerRank;
       if (Math.abs(ld.x - s.x) > range || Math.abs(ld.y - s.y) > range || Math.hypot(ld.x - s.x, ld.y - s.y) > range) continue;
       const base = ld.leader === 'chief' ? l.chiefAuraHit : l.heroAuraHit;
-      aura = Math.max(aura, base + l.battle[sim.char(ld.charId!).trait].aura);
+      aura = Math.max(aura, base + l.battle[sim.char(ld.charId!).trait].aura + rank * l.auraHitPerRank);
     }
     p += aura;
     if ((this.moraleUntil.get(s.civId) ?? -1) > sim.tick) p -= l.moraleHitPenalty;
@@ -661,9 +734,184 @@ export class WarSystem {
 
   private unpaidTold = new Map<number, number>();
 
+  // ---------------------------------------------------------------- food on campaign
+
+  /** A new soldier takes some months of rations from the village stores. */
+  private provision(s: Soldier, v: Village): void {
+    const sup = CONFIG.war.supply;
+    const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    const months = Math.max(0, Math.min(sup.startMonths, v.food / per));
+    v.food -= months * per;
+    s.food = months;
+  }
+
+  private hungryTold = new Map<number, number>();
+  private pillageTold = new Set<string>();
+
+  /**
+   * Armies eat. A soldier carries a few months of rations. Near a town of
+   * their own (or the beach camp of a war across the sea) they draw more; in
+   * the field they forage from the land, which feeds only so many, or pillage
+   * the enemy's stores. Camped (besieging or holding ground), they eat less.
+   * With nothing left they weaken, and some slip away home.
+   */
+  private feedArmies(): void {
+    const sim = this.sim;
+    const sup = CONFIG.war.supply;
+    const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    const W = sim.world.width;
+    // How crowded each stretch of country is with hungry mouths, for foraging.
+    const crowd = new Map<number, number>();
+    const cell = (x: number, y: number) => Math.floor(y / sup.forageCellTiles) * 1000 + Math.floor(x / sup.forageCellTiles);
+    for (const s of this.soldiers) if (s.hp > 0 && s.aboard === undefined) crowd.set(cell(s.x, s.y), (crowd.get(cell(s.x, s.y)) ?? 0) + 1);
+    const ownByCiv = new Map<number, Village[]>();
+    const owns = (civId: number) => {
+      let l = ownByCiv.get(civId);
+      if (!l) ownByCiv.set(civId, (l = sim.villagesOf(civId)));
+      return l;
+    };
+    const hungryCivs = new Set<number>();
+    for (const s of this.soldiers) {
+      if (s.hp <= 0 || s.aboard !== undefined || s.leader) continue;
+      if (s.food === undefined) s.food = sup.startMonths;
+      const camped = s.state === 'siege' || s.state === 'guard';
+      s.food -= camped ? sup.campEat : 1;
+      if (s.food >= sup.maxMonths * 0.75) continue;
+      const need = sup.maxMonths - s.food;
+      // A town of their own close by feeds them.
+      let fed = false;
+      for (const v of owns(s.civId)) {
+        if (Math.abs(v.x - s.x) > sup.homeTiles || Math.abs(v.y - s.y) > sup.homeTiles) continue;
+        if (Math.hypot(v.x - s.x, v.y - s.y) > sup.homeTiles || v.food < need * per + v.population * per * 2) continue;
+        v.food -= need * per;
+        s.food = sup.maxMonths;
+        fed = true;
+        break;
+      }
+      if (fed) continue;
+      // The camp on the beach, for an army over the sea.
+      const plan = this.navy.planOf(s.warId);
+      if (plan && plan.depot > 0 && Math.hypot(plan.landX - s.x, plan.landY - s.y) <= sup.depotTiles) {
+        const take = Math.min(plan.depot, need * per);
+        plan.depot -= take;
+        s.food += take / per;
+        continue;
+      }
+      // Pillage an enemy town's stores nearby.
+      const foe = this.enemyOf(s.civId);
+      if (foe !== null && s.state !== 'return') {
+        let robbed = false;
+        for (const v of owns(foe)) {
+          if (Math.abs(v.x - s.x) > sup.pillageTiles || Math.abs(v.y - s.y) > sup.pillageTiles || v.food <= 0) continue;
+          // Not through the walls: only the farms outside a walled town.
+          const take = Math.min(v.food, need * per * (sim.forts.fortOf(v) ? 0.3 : 1));
+          v.food -= take;
+          s.food += take / per;
+          robbed = true;
+          const key = `${s.warId}:${v.id}`;
+          if (!this.pillageTold.has(key)) {
+            this.pillageTold.add(key);
+            sim.emit({ kind: 'pillaged', tick: sim.tick, civName: sim.civ(s.civId)?.name ?? '?', villageName: v.name });
+          }
+          break;
+        }
+        if (robbed) continue;
+      }
+      // Forage from the land: fields and woods feed a few, a crowd strips it bare.
+      const t = sim.world.tiles[Math.floor(s.y) * W + Math.floor(s.x)];
+      const rich = t === Tile.Grassland ? 1 : t === Tile.Forest ? 0.7 : 0.25;
+      const many = crowd.get(cell(s.x, s.y)) ?? 1;
+      s.food += Math.min(1, sup.forage * rich * Math.min(1, sup.forageFeeds / many));
+      if (s.food > 0) continue;
+      // Starving.
+      s.food = 0;
+      s.hp -= sup.hungryHp;
+      if (s.hp <= 0) s.hp = 0;
+      if (!s.routed && sim.rng.chance(sup.hungryDesert)) s.routed = true;
+      hungryCivs.add(s.civId);
+    }
+    for (const civId of hungryCivs) {
+      if ((this.hungryTold.get(civId) ?? -99) > sim.tick - 24) continue;
+      this.hungryTold.set(civId, sim.tick);
+      sim.emit({ kind: 'armyHungry', tick: sim.tick, civName: sim.civ(civId)?.name ?? '?' });
+    }
+  }
+
+  // ---------------------------------------------------------------- experience
+
+  /** Veterans home from the wars, by village: their experience, for the next levy. */
+  private vets = new Map<number, number[]>();
+
+  /** The most seasoned veteran at home answers the call first. */
+  private enlistVeteran(s: Soldier, v: Village): void {
+    const vets = this.vets.get(v.id);
+    if (!vets || vets.length === 0) return;
+    vets.sort((a, b) => b - a);
+    s.xp = vets.shift()!;
+    s.level = this.levelFor(s.xp);
+    s.hp += s.level * CONFIG.troops.xp.hpPerLevel;
+  }
+
+  levelFor(xp: number): number {
+    const steps = CONFIG.troops.xp.levels;
+    let l = 0;
+    while (l < steps.length && xp >= steps[l]) l++;
+    return l;
+  }
+
+  /** A general's rank, from the battles they have led. */
+  generalRank(charId: number | null): number {
+    if (charId === null) return 0;
+    const xp = this.sim.char(charId).xp ?? 0;
+    return Math.min(CONFIG.leaders.maxRank, Math.floor(Math.sqrt(xp / CONFIG.leaders.xpPerRank)));
+  }
+
+  private rankHit(s: Soldier): number {
+    return (s.level ?? 0) * CONFIG.troops.xp.hitPerLevel;
+  }
+
+  private rankDamage(s: Soldier): number {
+    return (s.level ?? 0) * CONFIG.troops.xp.damagePerLevel;
+  }
+
+  /** Once a month: those who fought learn from it, and rise in rank; generals too. */
+  private learn(): void {
+    const sim = this.sim;
+    const x = CONFIG.troops.xp;
+    const l = CONFIG.leaders;
+    const fightAt: Soldier[] = [];
+    for (const s of this.soldiers) {
+      if (s.hp <= 0 || !s.fought) continue;
+      s.fought = false;
+      fightAt.push(s);
+      s.xp = (s.xp ?? 0) + x.perBattleMonth;
+    }
+    for (const s of this.soldiers) {
+      if (s.hp <= 0) continue;
+      const lv = this.levelFor(s.xp ?? 0);
+      if (lv > (s.level ?? 0)) {
+        s.hp += (lv - (s.level ?? 0)) * x.hpPerLevel;
+        s.level = lv;
+      }
+      // A general learns from every month their army fights near them.
+      if (s.leader && s.charId !== null) {
+        const range = l.chiefAuraTiles * 2;
+        if (!fightAt.some((o) => o.civId === s.civId && Math.abs(o.x - s.x) < range && Math.abs(o.y - s.y) < range)) continue;
+        const ch = sim.char(s.charId);
+        const before = this.generalRank(ch.id);
+        ch.xp = (ch.xp ?? 0) + l.xpPerBattleMonth;
+        const after = this.generalRank(ch.id);
+        if (after > before && after >= 2) sim.emit({ kind: 'generalSeasoned', tick: sim.tick, civName: sim.civ(s.civId)?.name ?? '?', general: snap(ch), rank: after });
+      }
+    }
+  }
+
   monthly(): void {
     this.planIntercepts();
     this.payArmies();
+    this.feedArmies();
+    this.learn();
+    this.navy.monthly();
     for (const s of this.soldiers) {
       s.prevX = s.x;
       s.prevY = s.y;
@@ -745,6 +993,7 @@ export class WarSystem {
 
   private substepAll(): void {
     this.substep++;
+    this.navy.substep(this.sim.tick);
     this.arrows = this.arrows.filter((a) => this.substep - a.substep < 3);
     const grid = this.buildGrid();
     this.grid = grid;
@@ -767,7 +1016,7 @@ export class WarSystem {
     const grid = new Map<number, Soldier[]>();
     const w = this.sim.world.width;
     for (const s of this.soldiers) {
-      if (s.hp <= 0) continue;
+      if (s.hp <= 0 || s.aboard !== undefined) continue;
       const k = Math.floor(s.y) * w + Math.floor(s.x);
       const list = grid.get(k);
       if (list) list.push(s);
@@ -807,6 +1056,9 @@ export class WarSystem {
     const w = CONFIG.war;
     const war = this.wars.find((x) => x.id === s.warId);
 
+    // At sea: the ship carries them.
+    if (s.aboard !== undefined) return;
+
     // War over (or our people gone, or they fled): walk home.
     if (!war || war.over || s.routed) {
       s.state = 'return';
@@ -843,18 +1095,20 @@ export class WarSystem {
         if (range && d <= range && d >= w.archerMinRange) {
           s.state = 'fight';
           s.lastStrike = this.substep;
-          this.shoot(s.x, s.y, 0.6, foe, w.archerHit - (d / range) * w.archerFalloff + sim.heroEffects(s.civId).soldierHit, s);
+          this.shoot(s.x, s.y, 0.6, foe, w.archerHit - (d / range) * w.archerFalloff + sim.heroEffects(s.civId).soldierHit + this.rankHit(s) + this.slopeHit(s, foe), s);
           return;
         }
         if (d <= w.reachTiles) {
           s.state = 'fight';
           s.lastStrike = this.substep;
+          s.fought = true;
           if (sim.rng.chance(this.hitChance(s, foe))) {
-            const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId);
+            const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId) + this.rankDamage(s);
             const dmg = s.leader ? w.damage : troop(s.kind).damage;
             const counter = CONFIG.troops.counters[s.kind]?.[foe.kind] ?? 1;
-            foe.hp -= Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1)));
+            foe.hp -= Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1) * this.slope(s, foe)));
             foe.lastHit = this.substep;
+            foe.fought = true;
             this.knockBack(foe, s);
             if (foe.hp <= 0) this.felled(s, foe);
             if (war && !war.clashed) {
@@ -888,9 +1142,35 @@ export class WarSystem {
       }
       s.homeId = home.id;
       s.state = 'return';
+      // Across the sea from home: make for the beach and wait for a ship.
+      if (this.navy.landId(s.x, s.y) !== this.navy.landOf(home)) {
+        const plan = this.navy.planOf(s.warId);
+        if (plan) {
+          const b = this.navy.beach(plan);
+          if (Math.hypot(b.x - s.x, b.y - s.y) > 1.5) this.marchTo(s, this.spot(plan.warId, plan.landX, plan.landY));
+          return;
+        }
+        // No ships: join a town of their own people on this land, or go off into the wilds.
+        const land = this.navy.landId(s.x, s.y);
+        const own = sim.villagesOf(s.civId).find((v) => this.navy.landOf(v) === land);
+        if (!own) {
+          s.hp = -999;
+          return;
+        }
+        s.homeId = own.id;
+        this.marchTo(s, own);
+        return;
+      }
       if (Math.hypot(home.x + 0.5 - s.x, home.y + 0.5 - s.y) < 1) {
         home.population++;
         this.stowKit(s, home);
+        // A veteran keeps what they learned, for the next war.
+        if ((s.xp ?? 0) > 0 && !s.leader) {
+          let vets = this.vets.get(home.id);
+          if (!vets) this.vets.set(home.id, (vets = []));
+          vets.push(s.xp!);
+          if (vets.length > CONFIG.troops.xp.vetsKept) vets.sort((a, b) => b - a).length = CONFIG.troops.xp.vetsKept;
+        }
         s.hp = -999; // removed quietly: they are home, not dead
         return;
       }
@@ -899,8 +1179,10 @@ export class WarSystem {
     }
 
     // Mustering: the attackers gather at their capital before setting out together.
-    if (war && s.civId === war.attackerId && sim.tick < war.marchTick) {
-      const seat = sim.village(sim.civ(s.civId)?.capitalId ?? -1);
+    const plan = war && s.civId === war.attackerId ? this.navy.planOf(war.id) : undefined;
+    if (war && s.civId === war.attackerId && (sim.tick < war.marchTick || (plan && !this.navy.ashore(s, plan)))) {
+      // Over the sea the army gathers at the port, and waits there for the ships.
+      const seat = plan ? sim.village(plan.portId) : sim.village(sim.civ(s.civId)?.capitalId ?? -1);
       if (seat) {
         const d = Math.hypot(seat.x + 0.5 - s.x, seat.y + 0.5 - s.y);
         if (d < 2.5) {
@@ -1101,8 +1383,10 @@ export class WarSystem {
     if (!hit) return;
     if (shooter) {
       const dmg = troop(shooter.kind).damage;
-      foe.hp -= Math.max(1, Math.round(sim.rng.int(dmg[0], dmg[1]) * (CONFIG.troops.counters[shooter.kind]?.[foe.kind] ?? 1)));
+      foe.hp -= Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + this.rankDamage(shooter)) * (CONFIG.troops.counters[shooter.kind]?.[foe.kind] ?? 1) * this.slope(shooter, foe)));
+      shooter.fought = true;
     } else foe.hp -= sim.rng.int(w.arrowDamage[0], w.arrowDamage[1]);
+    foe.fought = true;
     foe.lastHit = this.substep;
     // An arrow staggers its target backward, away from the shot.
     const dx = foe.x - x;
@@ -1287,9 +1571,11 @@ export class WarSystem {
     const dy = ty - s.y;
     const d = Math.hypot(dx, dy);
     if (d < 0.05) return true;
-    const len = Math.min(step, d);
     const ux = dx / d;
     const uy = dy / d;
+    // Climbing is slow going; downhill is no faster than the flat.
+    const climb = elevationAt(this.sim.world, s.x + ux * 0.6, s.y + uy * 0.6) - elevationAt(this.sim.world, s.x, s.y);
+    const len = Math.min(step * (climb > 0 ? Math.max(0.4, 1 - climb * CONFIG.terrain.climbCost) : 1), d);
     if (this.tryMove(s, s.x + ux * len, s.y + uy * len)) return true;
     // Someone is in the way, or the land is blocked: try to slip round it, left or right.
     const side = s.id % 2 === 0 ? 1 : -1;
@@ -1372,7 +1658,7 @@ export class WarSystem {
     for (const s of this.soldiers) {
       s.slotX = s.slotY = undefined;
       s.anchor = s.wait = false;
-      if (s.hp <= 0 || s.state !== 'march' || s.routed) continue;
+      if (s.hp <= 0 || s.state !== 'march' || s.routed || s.aboard !== undefined) continue;
       const k = `${s.warId}:${s.civId}:${s.goalId}`;
       const g = groups.get(k);
       if (g) g.push(s);
@@ -1476,6 +1762,11 @@ export class WarSystem {
     return this.moveToward(s, bx === cx && by === cy ? v.x + 0.5 : bx + jx, bx === cx && by === cy ? v.y + 0.5 : by + jy);
   }
 
+  /** A place to march to that is not a town (a beach), as far as the march maps care. */
+  private spot(key: number, x: number, y: number): Village {
+    return { id: -1000 - key, x, y } as Village;
+  }
+
   private fieldFor(v: Village): Int16Array {
     if (this.fieldsForts !== this.sim.forts.version) {
       this.fields.clear();
@@ -1525,6 +1816,7 @@ export class WarSystem {
     const sim = this.sim;
     const l = CONFIG.leaders;
     s.kills++;
+    s.xp = (s.xp ?? 0) + CONFIG.troops.xp.perKill;
     if (s.charId !== null) {
       const ch = sim.char(s.charId);
       ch.kills = (ch.kills ?? 0) + 1;
@@ -1840,6 +2132,13 @@ export class WarSystem {
       war.sally = null;
     }
     this.peaceUntil.set(pairKey(war.attackerId, war.defenderId), sim.tick + CONFIG.war.peaceYears * CONFIG.time.ticksPerYear);
+    // The winning side's generals learn the most from a war.
+    const winner = result === 'conquest' || result === 'raided' ? war.attackerId : result === 'repelled' || result === 'attackerFell' ? war.defenderId : null;
+    for (const s of this.soldiers) {
+      if (s.warId !== war.id || !s.leader || s.charId === null) continue;
+      const ch = sim.char(s.charId);
+      ch.xp = (ch.xp ?? 0) + (s.civId === winner ? CONFIG.leaders.xpPerWin : CONFIG.leaders.xpPerBattleMonth * 2);
+    }
     for (const s of this.soldiers) if (s.warId === war.id) {
       s.state = 'return';
       s.foeId = null;
@@ -1860,6 +2159,7 @@ export class WarSystem {
   /** A village has gone: forget its march map and siege. */
   /** A people is gone: its soldiers leave the field at once. */
   disband(civId: number): void {
+    this.navy.disband(civId);
     this.soldiers = this.soldiers.filter((s) => s.civId !== civId);
   }
 
