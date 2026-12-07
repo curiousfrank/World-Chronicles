@@ -86,7 +86,7 @@ export class FortSystem {
 
   /** Does this town have a stone keep? */
   hasKeep(v: Village): boolean {
-    return this.works.get(v.id)?.keep ?? false;
+    return v.keepLevel >= 2;
   }
 
   /** The wall tile at a map tile, if any. */
@@ -248,8 +248,8 @@ export class FortSystem {
         houses = walled;
       }
       // (Paying for stone walls and a keep in the same year needs stone for both.)
-      const canKeep = !!old?.keep || (tech.knows(v.civId, 'castles') && v.store.stone >= f.keepStone + (hadStone ? 0 : f.stoneWallStone) && v.store.iron >= f.keepIron);
-      const keep = level === 2 && civ?.capitalId === v.id && v.huts >= f.keepHuts && canKeep;
+      // The keep is the crown's own work now (Sim.buildKeep); walls no longer build one.
+      const keep = !!old?.keep;
       const besieged = sim.war.besieged(v);
       if (level === 0) {
         if (old) {

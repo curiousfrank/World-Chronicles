@@ -153,16 +153,44 @@ export function fieldTiles(sim: Sim, v: Village, want: number = v.farms): number
   return tiles;
 }
 
+const pastureCache = new Map<number, { key: string; tile: number }>();
+
 function pastureTile(sim: Sim, v: Village): number {
-  // A little way past the houses; closer in, or on dry ground, if the land runs out.
   const spread = townSpread(sim, v);
+  const key = `${sim.claimVersion}|${spread.toFixed(1)}|${sim.villages.length}`;
+  const c = pastureCache.get(v.id);
+  if (c && c.key === key) return c.tile;
+  const tile = findPasture(sim, v, spread);
+  pastureCache.set(v.id, { key, tile });
+  return tile;
+}
+
+function findPasture(sim: Sim, v: Village, spread: number): number {
+  // A little way past the houses; closer in, or on dry ground, if the land runs out.
   for (const beyond of [Math.max(spread + 2.5, 4), spread + 1.2]) {
     const g = nearGrass(sim, v, beyond, new Set());
     if (g >= 0) return g;
     const d = nearGrass(sim, v, beyond, new Set(), true);
     if (d >= 0) return d;
   }
-  return -1;
+  // The village's own land is all houses: open grass just past it, nearer this village than any other.
+  const W = sim.world.width;
+  const H = sim.world.height;
+  const R = Math.ceil(spread) + 5;
+  let best = -1;
+  let bestD = Infinity;
+  for (let y = Math.max(0, v.y - R); y <= Math.min(H - 1, v.y + R); y++) {
+    for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
+      const i = y * W + x;
+      if (sim.world.tiles[i] !== Tile.Grassland || (sim.owner[i] !== 0 && sim.owner[i] !== v.id)) continue;
+      const d = Math.hypot(x - v.x, y - v.y);
+      if (d < spread + 1.2 || d >= bestD) continue;
+      if (sim.villages.some((o) => o !== v && Math.hypot(o.x - x, o.y - y) < d)) continue;
+      best = i;
+      bestD = d;
+    }
+  }
+  return best;
 }
 
 /** Where a village pens its tamed herd. */
@@ -205,6 +233,7 @@ export function shipyardSpot(sim: Sim, v: Village): { x: number; y: number; dx: 
 export function resetSites(): void {
   fieldCache.clear();
   campCache.clear();
+  pastureCache.clear();
 }
 
 /** Spots by the square for the granary, the market and the storehouse: the street tiles next to it that the store yard doesn't use. */

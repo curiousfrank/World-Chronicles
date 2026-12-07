@@ -175,7 +175,9 @@ export class AnimalSystem {
     }
     const months = CONFIG.time.ticksPerYear;
     for (const v of this.sim.villages) {
-      const near = this.herdsNear(v).filter((h) => h.count >= 1);
+      // People who know how to keep herds leave wild horses be: they are worth more broken in than eaten.
+      const keepers = this.sim.tech.knows(v.civId, 'husbandry');
+      const near = this.herdsNear(v).filter((h) => h.count >= 1 && !(keepers && h.kind === 'horse'));
       const hunters = near.length > 0 ? Math.max(1, Math.floor(v.population * a.huntShare)) : 0;
       const hunt: Hunt = { hunters, herds: near.map((h) => h.id), food: 0 };
       this.hunts.set(v.id, hunt);
@@ -225,6 +227,7 @@ export class AnimalSystem {
       if (this.rng.next() < a.tameMoreChancePerYear) this.tame(v);
     }
     const born: Herd[] = [];
+    this.wander(born);
     for (const h of this.herds) {
       if (h.tamedBy) {
         const owner = this.sim.village(h.tamedBy);
@@ -255,6 +258,32 @@ export class AnimalSystem {
     this.herds.push(...born);
   }
 
+  /**
+   * Now and then a new wild herd wanders in from beyond the known lands, so animals
+   * hunted out near the towns are not gone for good: rarer kinds more likely.
+   */
+  private wander(born: Herd[]): void {
+    const a = CONFIG.animals;
+    if (this.herds.length >= a.maxHerds || !this.rng.chance(a.wanderInChancePerYear)) return;
+    const wild = (k: string) => this.herds.filter((h) => !h.tamedBy && h.kind === k).length;
+    // The scarcest kind, measured against how common it is meant to be.
+    const kinds = ['deer', 'boar', 'cattle', 'horse', 'sheep'] as const;
+    const kind = [...kinds].sort((p, q) => wild(p) / a.herdsPerThousandLand[p] - wild(q) / a.herdsPerThousandLand[q])[0];
+    const W = this.sim.world.width;
+    const H = this.sim.world.height;
+    for (let tries = 0; tries < 40; tries++) {
+      const x = Math.floor(this.rng.next() * W);
+      const y = Math.floor(this.rng.next() * H);
+      if (!this.likes(kind, x, y) || this.crowded(x, y)) continue;
+      const v = this.sim.nearestVillage(x, y);
+      if (v && Math.hypot(v.x - x, v.y - y) < a.wildTilesFromVillage) continue;
+      const [lo, hi] = a.herdSize[kind];
+      const count = Math.round(lo + this.rng.next() * (hi - lo) * 0.6);
+      born.push({ id: this.nextId++, kind, x: x + 0.5, y: y + 0.5, prevX: x + 0.5, prevY: y + 0.5, homeX: x + 0.5, homeY: y + 0.5, count, tamedBy: 0 });
+      return;
+    }
+  }
+
   forgetVillage(id: number): void {
     this.hunts.delete(id);
     // Its tamed herds go wild again.
@@ -265,7 +294,9 @@ export class AnimalSystem {
   tameable(v: Village): Herd | null {
     let best: Herd | null = null;
     const kept = new Set(this.tamedOf(v).map((h) => h.kind));
-    for (const h of this.herdsNear(v)) {
+    // Herders range further than hunters: a wild herd within a few days' walk can be rounded up and driven home.
+    const r = v.claimRadius + CONFIG.animals.tameReachTiles;
+    for (const h of this.herds.filter((q) => !q.tamedBy && Math.hypot(q.x - v.x - 0.5, q.y - v.y - 0.5) <= r)) {
       if (h.kind === 'deer' || h.kind === 'boar' || kept.has(h.kind) || h.count < CONFIG.animals.minTameHerd) continue;
       // Cattle give the most; horses are kept for riding once a nation can.
       const score = CONFIG.animals.foodPerAnimal[h.kind] * h.count;

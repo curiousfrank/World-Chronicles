@@ -54,11 +54,13 @@ export const CONFIG = {
 
   // Wild animals and hunting.
   animals: {
-    herdsPerThousandLand: { deer: 2.2, boar: 1.3, cattle: 1.1, horse: 0.7, sheep: 1.1 } as Record<string, number>,
-    herdSize: { deer: [8, 16], boar: [5, 10], cattle: [8, 18], horse: [6, 14], sheep: [10, 20] } as Record<string, [number, number]>,
+    herdsPerThousandLand: { deer: 2.2, boar: 1.3, cattle: 1.1, horse: 1.8, sheep: 1.1 } as Record<string, number>,
+    herdSize: { deer: [8, 16], boar: [5, 10], cattle: [8, 18], horse: [8, 18], sheep: [10, 20] } as Record<string, [number, number]>,
     growthPerYear: { deer: 0.2, boar: 0.25, cattle: 0.12, horse: 0.1, sheep: 0.18 } as Record<string, number>,
     maxOverStart: 1.25, // a herd grows to at most this times its biggest starting size, then splits
     maxHerds: 260,
+    tameReachTiles: 12, // herders round up wild herds this far past the village's land
+    wanderInChancePerYear: 0.12, // each year, a new wild herd may wander in to empty land (the scarcest kind)
     foodPerAnimal: { deer: 5, boar: 4, cattle: 9, horse: 7, sheep: 3 } as Record<string, number>,
     huntShare: 0.04, // share of a village's people who hunt, when there is game nearby
     killsPerHunterPerYear: 0.8,
@@ -74,7 +76,7 @@ export const CONFIG = {
     // What penned herds give each year, per animal (cattle and sheep also give food).
     woolPerSheep: 1.2,
     leatherPerCow: 0.25,
-    horsesPerHorse: 0.08, // foals broken in to ride or carry packs
+    horsesPerHorse: 0.12, // foals broken in to ride or carry packs
     woolWornPerPerson: 0.02, // wool a year that one person turns into clothes
     clothedMood: 4, // mood when everyone has wool for clothes (less when some go without)
     drawnPerHerd: 5, // most animals drawn for one herd (drawing only)
@@ -281,6 +283,21 @@ export const CONFIG = {
     maxFields: 90,
     reachTiles: 7, // fields lie at most this far past the houses
     trampleChance: 0.35, // each month of siege, besiegers trample or burn a field outside the walls
+  },
+
+  // The royal keep: the capital's seat, where the royal family lives. A timber keep first, rebuilt in stone later.
+  keep: {
+    woodHuts: 24, // a capital this big raises a timber keep...
+    wood: 160, // ...for this much wood
+    woodWork: 80, // ...and this many worker-months
+    stoneHuts: 56, // a capital this big rebuilds it in stone (needs Castles)
+    stone: 200,
+    iron: 20,
+    stoneWork: 180,
+    builderShare: 0.02, // share of the capital's people at work on it
+    mood: [0, 3, 6], // mood in the capital with no keep, a timber keep, a stone keep
+    hold: [1, 1.25, 1.6], // how much longer a siege must go on to take the capital
+    burnChance: 0.6, // a timber keep may burn when its town is taken
   },
 
   // Paved roads: a village's road crew lays stone on its busiest tracks, a tile at a time.
@@ -596,6 +613,11 @@ export const CONFIG = {
     heroKills: 5, // a soldier who fells this many enemies becomes a hero
     heroesPerWar: 1, // at most this many new heroes per side in one war
     heroHp: 14,
+    // Heroes, royals and chiefs always fight in armour, on top of what they are: leather or mail,
+    // then bronze, then iron plate as their people learn to work metal.
+    armourHp: [5, 8, 12] as number[], // extra hit points: no metal, bronze, iron
+    armourBlock: [1, 1, 2] as number[], // taken off every blow or arrow that lands on them
+    armourKnockback: 0.5, // they are knocked back and stunned this much less often
     heroAuraTiles: 2.5,
     heroAuraHit: 0.07,
     maxHeroesPerCiv: 3,

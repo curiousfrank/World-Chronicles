@@ -827,6 +827,34 @@ export class Renderer3D {
     }
     // A flag pole in the middle of the village (on top of the keep, if it has one).
     let g = this.groundAt(cx, cy);
+    if (vil.keepLevel === 1) {
+      // A timber keep: a square tower of stacked logs on a stone footing, a gallery and a shingled roof.
+      b.box(cx, g + 0.06, cy, 0.84, 0.12, 0.84, STONE_DARK);
+      for (let r = 0; r < 11; r++) {
+        const y = g + 0.16 + r * 0.1;
+        const c = r % 2 ? LOG : LOG_DARK;
+        b.box(cx, y, cy - 0.34, 0.72, 0.1, 0.07, c);
+        b.box(cx, y, cy + 0.34, 0.72, 0.1, 0.07, c);
+        b.box(cx - 0.34, y, cy, 0.07, 0.1, 0.72, c);
+        b.box(cx + 0.34, y, cy, 0.07, 0.1, 0.72, c);
+      }
+      // The gallery juts out round the top, for archers.
+      b.box(cx, g + 1.27, cy, 0.92, 0.06, 0.92, PLANK_DARK);
+      for (const [mx, mz] of [[-0.43, -0.43], [0.43, -0.43], [-0.43, 0.43], [0.43, 0.43], [0, -0.43], [0, 0.43], [-0.43, 0], [0.43, 0]]) b.box(cx + mx, g + 1.36, cy + mz, 0.06, 0.14, 0.06, POLE);
+      b.box(cx, g + 1.5, cy, 0.8, 0.12, 0.8, PLANK);
+      b.box(cx, g + 1.6, cy, 0.56, 0.1, 0.56, PLANK_DARK);
+      b.box(cx, g + 1.68, cy, 0.3, 0.08, 0.3, PLANK);
+      // A door and lit windows.
+      b.box(cx, g + 0.3, cy + 0.38, 0.16, 0.26, 0.02, DOOR);
+      for (const [wx, wz] of [[0, 0.38], [0, -0.38], [0.38, 0], [-0.38, 0]]) b.box(cx + wx, g + 0.85, cy + wz, wx ? 0.02 : 0.1, 0.14, wz ? 0.02 : 0.1, WINDOW);
+      g += 1.7;
+    } else if (vil.keepWork > 0 && vil.keepLevel === 0) {
+      // Going up: a footing and a frame of scaffold poles.
+      const f = Math.min(1, vil.keepWork / CONFIG.keep.woodWork);
+      b.box(cx, g + 0.06, cy, 0.84, 0.12, 0.84, STONE_DARK);
+      b.box(cx, g + 0.12 + f * 0.5, cy, 0.68, f, 0.68, LOG);
+      for (const [mx, mz] of [[-0.42, -0.42], [0.42, -0.42], [-0.42, 0.42], [0.42, 0.42]]) b.box(cx + mx, g + 0.65, cy + mz, 0.04, 1.3, 0.04, POLE);
+    }
     if (sim.forts.hasKeep(vil)) {
       b.box(cx, g + 0.9, cy, 0.86, 1.8, 0.86, STONE);
       b.box(cx, g + 1.82, cy, 0.96, 0.06, 0.96, STONE_DARK);
@@ -2312,6 +2340,8 @@ export class Renderer3D {
       const striking = ws.substep - so.lastStrike <= 2;
       const g = this.groundAt(x, y);
       const role: Role3D = so.leader === 'chief' ? 'warchief' : so.leader === 'hero' ? 'hero' : TROOP_ROLE[so.kind];
+      // Royal heroes (heirs of the crown) wear a crown into battle.
+      const crowned = so.leader === 'hero' && so.charId !== null && !!sim.civ(so.civId)?.heirIds.includes(so.charId);
       const s = this.figSize(role);
       if (so.leader && so.charId !== null) {
         // Gold square at the feet, and a name tag when close enough to read.
@@ -2345,6 +2375,7 @@ export class Renderer3D {
         working: striking && this.walkSpeed > 0,
         combat,
         face: !this.facesShown ? undefined : flash > 0 ? 'wince' : combat || so.state === 'fight' ? 'angry' : so.routed ? 'sad' : 'calm',
+        crown: crowned,
       });
       this.cubes.tint = null;
     }

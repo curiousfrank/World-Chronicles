@@ -140,6 +140,9 @@ export interface Village {
   alarm: number;
   /** Coins in the village purse. */
   coins: number;
+  /** The royal keep: 0 none, 1 timber, 2 stone; and work done on the next stage. */
+  keepLevel: number;
+  keepWork: number;
   /** Fields it has made (each one tile of fertile land), and work done on the next. */
   farms: number;
   farmWork: number;
@@ -700,6 +703,35 @@ export class Sim {
     v.farms++;
   }
 
+  /** The capital raises a keep for the royal family: in timber first, and in stone once it can. */
+  private buildKeep(v: Village): void {
+    const K = CONFIG.keep;
+    const civ = this.civ(v.civId);
+    if (!civ || civ.capitalId !== v.id || v.keepLevel >= 2 || v.alarm > 0.3) return;
+    const stone = v.keepLevel === 1;
+    if (stone ? v.huts < K.stoneHuts || !this.tech.knows(v.civId, 'castles') : v.huts < K.woodHuts) return;
+    // The materials are gathered before work starts.
+    if (v.keepWork === 0 && (stone ? v.store.stone < K.stone || v.store.iron < K.iron : v.store.wood < K.wood)) return;
+    if (v.keepWork === 0) {
+      if (stone) {
+        v.store.stone -= K.stone;
+        v.store.iron -= K.iron;
+      } else v.store.wood -= K.wood;
+    }
+    v.keepWork += Math.max(1, v.population * K.builderShare);
+    if (v.keepWork < (stone ? K.stoneWork : K.woodWork)) return;
+    v.keepWork = 0;
+    v.keepLevel++;
+    const chief = this.char(civ.chiefId);
+    this.emit({
+      kind: 'roadNews',
+      tick: this.tick,
+      text: stone
+        ? `The timber keep of ${v.name} was pulled down and rebuilt in stone: a true castle for the house of ${chief.family}.`
+        : `${v.name} raised a timber keep on its square, and ${chief.name} ${chief.family} and the royal family moved in.`,
+    });
+  }
+
   /** One month of life in a village: eat, store, grow or starve, build, feel. */
   private updateVillage(v: Village): void {
     const e = CONFIG.economy;
@@ -708,6 +740,7 @@ export class Sim {
     this.resources.monthly(v);
     this.buildings.monthly(v);
     this.makeFields(v);
+    this.buildKeep(v);
 
     // Food.
     const produced = this.foodProduced(v);
@@ -795,6 +828,8 @@ export class Sim {
     target -= (v.deathsThisYear / Math.max(1, v.population)) * m.deathPenaltyPerShare;
     const chief = this.chiefOf(v);
     if (chief) target += CONFIG.traits[chief.trait].moodBonus;
+    // The royal keep in the capital is a point of pride.
+    target += CONFIG.keep.mood[v.keepLevel] ?? 0;
     target += this.heroEffects(v.civId).mood;
     target += this.governors.effect(v).mood;
     // Money in hand makes for good times: coins per person (the capital also has the treasury).
@@ -1143,6 +1178,8 @@ export class Sim {
       deathsThisYear: 0,
       surplus: 0,
       landFood: 0,
+      keepLevel: 0,
+      keepWork: 0,
       farms: CONFIG.farms.startFarms,
       farmWork: 0,
       peakPopulation: population,

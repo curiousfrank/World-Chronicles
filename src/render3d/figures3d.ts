@@ -18,6 +18,8 @@ export interface Figure3DOpts {
   combat?: Combat3D;
   /** The look on their face; left out when too far away to see one. */
   face?: Mood3D;
+  /** A royal hero wears a crown. */
+  crown?: boolean;
 }
 
 export type Mood3D = 'happy' | 'calm' | 'sad' | 'angry' | 'wince';
@@ -95,6 +97,7 @@ const HOOD = rgb('#3f7a3a');
 const CAP = rgb('#7a4f2c');
 const CAPE = rgb('#b8322a');
 const HELM = rgb('#9aa4ad');
+const MAIL = rgb('#6f747c');
 const FOOD = rgb('#f0cf50');
 const STAFF = rgb('#9c7a4e');
 const HAIR = rgb('#5a3b22');
@@ -263,8 +266,11 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   const legL = c ? -0.45 : swing;
   const legR = c ? 0.35 : -swing;
   // Legs swing around the hip.
-  b.part(x, y, z, yaw, s, -0.1, 0.18, 0, legL, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
-  b.part(x, y, z, yaw, s, 0.1, 0.18, 0, legR, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
+  // Heroes and chiefs at war wear mail leggings and steel on their arms.
+  const armoured = o.role === 'hero' || o.role === 'warchief';
+  const legC = armoured ? MAIL : LEGS;
+  b.part(x, y, z, yaw, s, -0.1, 0.18, 0, legL, 0.36, 0, 0, 0.14, 0.36, 0.16, legC);
+  b.part(x, y, z, yaw, s, 0.1, 0.18, 0, legR, 0.36, 0, 0, 0.14, 0.36, 0.16, legC);
   if (c) {
     z += Math.cos(yaw) * lean * s;
     x += Math.sin(yaw) * lean * s;
@@ -272,18 +278,26 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   }
   // Cape behind a chief.
   if (crowned) b.part(x, y, z, yaw, s, 0, 0.48, -0.16, 0.12, 0.72, -0.14, 0, 0.46, 0.5, 0.06, CAPE);
-  if (o.role === 'hero') b.part(x, y, z, yaw, s, 0, 0.5, -0.16, 0.1, 0.72, -0.14, 0, 0.42, 0.44, 0.06, GOLD);
+  if (o.role === 'hero') b.part(x, y, z, yaw, s, 0, 0.48, -0.16, 0.12, 0.72, -0.14, 0, 0.46, 0.5, 0.06, CAPE);
   // Body and head.
   b.part(x, y, z, yaw, s, 0, 0.54, 0, 0, 0, 0, 0, 0.42, 0.36, 0.26, tunic);
   if (crowned || o.role === 'hero') b.part(x, y, z, yaw, s, 0, 0.47, 0, 0, 0, 0, 0, 0.44, 0.06, 0.28, GOLD);
+  // Heroes and chiefs at war always fight in armour: a breastplate, shoulder plates and a mail skirt.
+  if (armoured) {
+    b.part(x, y, z, yaw, s, 0, 0.58, 0.01, 0, 0, 0, 0, 0.44, 0.26, 0.28, HELM);
+    b.part(x, y, z, yaw, s, 0, 0.58, 0.14, 0, 0, 0, 0, 0.12, 0.2, 0.02, GOLD);
+    b.part(x, y, z, yaw, s, -0.25, 0.7, 0, 0, 0, 0, 0, 0.14, 0.08, 0.2, HELM);
+    b.part(x, y, z, yaw, s, 0.25, 0.7, 0, 0, 0, 0, 0, 0.14, 0.08, 0.2, HELM);
+    b.part(x, y, z, yaw, s, 0, 0.4, 0, 0, 0, 0, 0, 0.44, 0.1, 0.28, MAIL);
+  }
   b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.28, 0.28, 0.28, SKIN);
   if (o.face) addFace(b, x, y, z, yaw, s, o.face);
   // Arms swing opposite to the legs.
   const archer = o.role === 'archer' || o.role === 'crossbowman';
   const armSwing = c ? (archer ? -1.45 : -1.25 - c.thrust * 0.5) : o.working ? Math.sin(o.phase * 2) * 1.1 - 0.6 : -swing * 0.8;
   const shieldArm = c ? (archer ? -1.5 : -0.9 - c.guard * 0.6) : -swing * 0.8;
-  b.part(x, y, z, yaw, s, -0.26, 0.56, 0, shieldArm, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
-  b.part(x, y, z, yaw, s, 0.26, 0.56, 0, armSwing, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
+  b.part(x, y, z, yaw, s, -0.26, 0.56, 0, shieldArm, 0.7, 0, 0, 0.1, 0.3, 0.12, armoured ? HELM : tunic);
+  b.part(x, y, z, yaw, s, 0.26, 0.56, 0, armSwing, 0.7, 0, 0, 0.1, 0.3, 0.12, armoured ? HELM : tunic);
 
   // Hats.
   switch (o.role) {
@@ -328,8 +342,12 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
       b.part(x, y, z, yaw, s, 0, 1.14, 0, 0, 0, 0, 0, 0.08, 0.08, 0.08, CAPE);
       break;
     case 'hero':
-      b.part(x, y, z, yaw, s, 0, 1.03, 0, 0, 0, 0, 0, 0.32, 0.12, 0.32, GOLD);
-      b.part(x, y, z, yaw, s, 0, 1.14, -0.02, 0, 0, 0, 0, 0.08, 0.12, 0.3, rgb('#ffffff'));
+      // Bare-headed so the face shows; a royal wears a crown, others their own hair and a mail coif at the neck.
+      b.part(x, y, z, yaw, s, 0, 0.74, 0, 0, 0, 0, 0, 0.32, 0.06, 0.3, MAIL);
+      if (o.crown) {
+        b.part(x, y, z, yaw, s, 0, 1.06, 0, 0, 0, 0, 0, 0.3, 0.1, 0.3, GOLD);
+        b.part(x, y, z, yaw, s, 0, 1.14, 0, 0, 0, 0, 0, 0.08, 0.08, 0.08, CAPE);
+      } else b.part(x, y, z, yaw, s, 0, 1.01, -0.02, 0, 0, 0, 0, 0.3, 0.06, 0.3, HAIR);
       break;
     case 'archer':
       // A leather cap with a feather.

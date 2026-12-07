@@ -596,7 +596,7 @@ export class WarSystem {
       y,
       prevX: x,
       prevY: y,
-      hp: (leader === 'chief' ? l.chiefHp : leader === 'hero' ? l.heroHp : CONFIG.war.soldierHp) + this.armourBonus(civId),
+      hp: (leader === 'chief' ? l.chiefHp : leader === 'hero' ? l.heroHp : CONFIG.war.soldierHp) + this.armourBonus(civId) + (leader ? l.armourHp[this.metalAge(civId)] : 0),
       state: civId === war.attackerId ? 'march' : 'guard',
       foeId: null,
       goalId: war.targetId,
@@ -1252,6 +1252,18 @@ export class WarSystem {
     return t.knows(civId, 'iron') ? CONFIG.tech.ironDamage : t.knows(civId, 'bronze') ? CONFIG.tech.bronzeDamage : 0;
   }
 
+  /** 0 before metalworking, 1 with bronze, 2 with iron. */
+  metalAge(civId: number): number {
+    const t = this.sim.tech;
+    return t.knows(civId, 'iron') ? 2 : t.knows(civId, 'bronze') ? 1 : 0;
+  }
+
+  /** A blow or arrow landing on someone: a hero's armour takes some of it. */
+  private wound(foe: Soldier, dmg: number): void {
+    if (foe.leader) dmg = Math.max(1, dmg - CONFIG.leaders.armourBlock[this.metalAge(foe.civId)]);
+    foe.hp -= dmg;
+  }
+
   /** Extra hit points from bronze, then iron, armour. */
   armourBonus(civId: number): number {
     const t = this.sim.tech;
@@ -1377,7 +1389,7 @@ export class WarSystem {
             const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId) + this.rankDamage(s);
             const dmg = s.leader ? w.damage : troop(s.kind).damage;
             const counter = CONFIG.troops.counters[s.kind]?.[foe.kind] ?? 1;
-            foe.hp -= Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1) * this.slope(s, foe)));
+            this.wound(foe, Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1) * this.slope(s, foe))));
             foe.lastHit = this.substep;
             foe.fought = true;
             this.shaken(foe);
@@ -1678,9 +1690,9 @@ export class WarSystem {
     if (!hit) return;
     if (shooter) {
       const dmg = troop(shooter.kind).damage;
-      foe.hp -= Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + this.rankDamage(shooter)) * (CONFIG.troops.counters[shooter.kind]?.[foe.kind] ?? 1) * this.slope(shooter, foe)));
+      this.wound(foe, Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + this.rankDamage(shooter)) * (CONFIG.troops.counters[shooter.kind]?.[foe.kind] ?? 1) * this.slope(shooter, foe))));
       shooter.fought = true;
-    } else foe.hp -= sim.rng.int(w.arrowDamage[0], w.arrowDamage[1]);
+    } else this.wound(foe, sim.rng.int(w.arrowDamage[0], w.arrowDamage[1]));
     foe.fought = true;
     foe.lastHit = this.substep;
     this.shaken(foe);
@@ -1851,6 +1863,8 @@ export class WarSystem {
       s.stunUntil = this.substep + w.stunSubsteps;
       return;
     }
+    // A hero in armour often stands the blow.
+    if (s.leader && this.sim.rng.chance(CONFIG.leaders.armourKnockback)) return;
     const dx = s.x - from.x;
     const dy = s.y - from.y;
     const d = Math.hypot(dx, dy) || 1;
@@ -2242,7 +2256,7 @@ export class WarSystem {
       }
       const work = (this.siege.get(target.id) ?? 0) + attackers;
       this.siege.set(target.id, work);
-      if (work >= target.population * w.captureShareOfPopulation || target.population <= 2) {
+      if (work >= target.population * w.captureShareOfPopulation * (CONFIG.keep.hold[target.keepLevel] ?? 1) || target.population <= 2) {
         this.capture(war, target);
       }
     }
@@ -2339,7 +2353,7 @@ export class WarSystem {
   /** How far along a siege is (0-1), for drawing. */
   siegeProgress(v: Village): number {
     const work = this.siege.get(v.id) ?? 0;
-    return Math.min(1, work / Math.max(1, v.population * CONFIG.war.captureShareOfPopulation));
+    return Math.min(1, work / Math.max(1, v.population * CONFIG.war.captureShareOfPopulation * (CONFIG.keep.hold[v.keepLevel] ?? 1)));
   }
 
   private capture(war: War, v: Village): void {
@@ -2353,6 +2367,9 @@ export class WarSystem {
     }
     const sacked = Math.floor(v.population * CONFIG.war.sackedShare);
     this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
+    // A timber keep often goes up in flames with the town; the work on a new one is lost.
+    v.keepWork = 0;
+    if (v.keepLevel === 1 && sim.rng.chance(CONFIG.keep.burnChance)) v.keepLevel = 0;
     v.population = Math.max(1, v.population - sacked);
     v.deathsThisYear += sacked;
     this.siege.delete(v.id);
