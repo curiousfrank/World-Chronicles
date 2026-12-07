@@ -407,15 +407,11 @@ export class BuildingSystem {
       if (knows(kind) && this.affordable(v, kind)) return { id: kind, depositId: d.id, level: 1 };
     }
     wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
-    // The newer buildings: only so many for a town of its size, and the ones its situation calls for first.
-    const have = CIVIC.filter((id) => w.built.has(id)).length;
-    if (have < CONFIG.buildings.civicSlotsBase + v.population / CONFIG.buildings.civicPeoplePerSlot) {
-      const scored = CIVIC.filter((id) => !w.built.has(id) && this.suits(v, id))
-        .map((id) => ({ id, score: this.need(v, CATEGORY[id]) * this.taste(v, id) }))
-        .filter((s) => s.score >= CONFIG.buildings.minNeed)
-        .sort((a, b) => b.score - a.score);
-      for (const s of scored) wants.push(s.id);
-    }
+    // The newer buildings: no limit on how many, but the ones the town's situation calls for come first.
+    const scored = CIVIC.filter((id) => !w.built.has(id) && this.suits(v, id))
+      .map((id) => ({ id, score: this.need(v, CATEGORY[id]) * this.taste(v, id) }))
+      .sort((a, b) => b.score - a.score);
+    for (const s of scored) wants.push(s.id);
     for (const id of wants) {
       if (id === 'lodge' && sim.animals.hunt(v).hunters === 0) continue;
       if (id === 'pasture' && (!sim.animals.tameable(v) || !pastureSpot(sim, v))) continue;

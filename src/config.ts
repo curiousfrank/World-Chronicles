@@ -194,9 +194,6 @@ export const CONFIG = {
     minPeople: 25, // villages smaller than this build nothing but huts
     busyFrom: 50, // towns this big start their next building as soon as the last is done
     minPeopleFactor: 0.65,
-    civicSlotsBase: 2, // a town has room and hands for this many of the newer buildings...
-    civicPeoplePerSlot: 90, // ...and one more for each this many people
-    minNeed: 0.55, // and only builds one it needs at least this much // the newer buildings' town-size needs are scaled by this
     edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
     builderShareOnWorks: 0.8, // while a building goes up, this share of the builders work on it (as well as on huts)
     campBonus: 0.5, // woodcutters' camp: this much more wood
