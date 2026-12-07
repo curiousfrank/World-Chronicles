@@ -135,8 +135,20 @@ export const CONFIG = {
     fastTicksPerSecond: 12,
   },
 
+  // How everyday people are acted out on screen (drawing only).
+  people: {
+    dayLengthSeconds: 30, // one on-screen day at normal speed
+    nightFrom: 0.78, // share of the day before night falls
+    walkTilesPerSecond: 1.1,
+    workSecondsMin: 3,
+    workSecondsMax: 7,
+    childShare: 0.25, // share of idle figures drawn as children
+    figuresFromTilePx: 12, // at this zoom or closer, people are drawn as figures, not dots
+  },
+
   view: {
     zoomedInTilePx: 16, // at this zoom or closer, 1 circle = 1 person
+    nightDarkness: 0.35, // how dark the map gets at night (0-1)
     allLabelsTilePx: 11, // closer than this, every village shows its name (else only capitals)
     peoplePerCircleZoomedOut: 10,
     minCirclesPerVillage: 2,

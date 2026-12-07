@@ -1,0 +1,307 @@
+// Everyday people as individual figures going about their work.
+//
+// Drawing only: the simulation decides how many people a village has and
+// what share farm, gather or build. This layer acts that out with one figure
+// per person (or per few people when a lot are on screen): farmers walk to
+// the fields and back with food, gatherers go to the forest, builders work on
+// the next hut, children and elders potter about, and everyone goes home at
+// night. It uses Math.random, never the sim's random generator.
+
+import type { Sim, Village } from '../sim/sim';
+import { Tile } from '../sim/tiles';
+import { CONFIG } from '../config';
+
+export type Job = 'farmer' | 'gatherer' | 'builder' | 'idle';
+type State = 'toWork' | 'working' | 'toHome' | 'atHome' | 'wander';
+
+export interface Actor {
+  x: number;
+  y: number;
+  job: Job;
+  state: State;
+  tx: number;
+  ty: number;
+  timer: number;
+  /** Which hut this person lives in. */
+  home: number;
+  carrying: 'food' | 'wood' | null;
+  /** Walk cycle phase, for swinging legs. */
+  phase: number;
+  speed: number;
+  /** Children are drawn smaller. */
+  child: boolean;
+  moving: boolean;
+  /** Facing: -1 left, 1 right. */
+  face: number;
+}
+
+/** Hut positions around a village centre (a fixed spiral, so huts don't jump). */
+export function hutOffset(i: number): [number, number] {
+  const golden = 2.39996;
+  const d = 0.9 + Math.sqrt(i + 1) * 0.32;
+  return [Math.cos(i * golden) * d, Math.sin(i * golden) * d];
+}
+
+interface WorkTiles {
+  version: number;
+  fields: number[];
+  woods: number[];
+  any: number[];
+}
+
+export class ActorLayer {
+  private byVillage = new Map<number, Actor[]>();
+  private tiles = new Map<number, WorkTiles>();
+  /** Seconds until each village's job counts are checked again. */
+  private syncTimers = new Map<number, number>();
+  /** 0..1 through the day. 0.0-0.72 is daytime work, then evening and night. */
+  dayClock = 0.15;
+
+  clear(): void {
+    this.byVillage.clear();
+    this.tiles.clear();
+    this.dayClock = 0.15;
+  }
+
+  get isNight(): boolean {
+    return this.dayClock > CONFIG.people.nightFrom;
+  }
+
+  /** How dark the night overlay should be (0-1). */
+  get darkness(): number {
+    const n = CONFIG.people.nightFrom;
+    const d = this.dayClock;
+    if (d < n - 0.06) return 0;
+    if (d < n) return ((d - (n - 0.06)) / 0.06) * 0.5;
+    if (d > 0.97) return ((1 - d) / 0.03) * 1;
+    return 1;
+  }
+
+  actors(villageId: number): Actor[] {
+    return this.byVillage.get(villageId) ?? [];
+  }
+
+  private workTiles(sim: Sim, v: Village): WorkTiles {
+    let wt = this.tiles.get(v.id);
+    if (wt && wt.version === sim.claimVersion) return wt;
+    const w = sim.world.width;
+    const fields: number[] = [];
+    const woods: number[] = [];
+    const any: number[] = [];
+    for (const i of sim.claims.get(v.id) ?? []) {
+      const t = sim.world.tiles[i] as Tile;
+      // Keep the village's own centre clear: work happens out in the land.
+      const dx = (i % w) - v.x;
+      const dy = Math.floor(i / w) - v.y;
+      if (dx * dx + dy * dy < 2) continue;
+      any.push(i);
+      if (t === Tile.Grassland) fields.push(i);
+      else if (t === Tile.Forest || t === Tile.Desert) woods.push(i);
+    }
+    wt = { version: sim.claimVersion, fields, woods, any };
+    this.tiles.set(v.id, wt);
+    return wt;
+  }
+
+  /** Pick a spot to work, inside one of the village's tiles. */
+  private workSpot(sim: Sim, v: Village, job: Job): [number, number] {
+    const wt = this.workTiles(sim, v);
+    const w = sim.world.width;
+    let list = job === 'farmer' ? wt.fields : wt.woods;
+    if (list.length === 0) list = wt.any;
+    if (list.length === 0) return [v.x + 0.5 + (Math.random() - 0.5) * 3, v.y + 0.5 + (Math.random() - 0.5) * 3];
+    const i = list[Math.floor(Math.random() * list.length)];
+    return [(i % w) + 0.2 + Math.random() * 0.6, Math.floor(i / w) + 0.2 + Math.random() * 0.6];
+  }
+
+  private homeSpot(v: Village, a: Actor): [number, number] {
+    if (v.huts === 0) return [v.x + 0.5, v.y + 0.5];
+    const [ox, oy] = hutOffset(a.home % v.huts);
+    return [v.x + 0.5 + ox, v.y + 0.5 + oy + 0.15];
+  }
+
+  /** The hut being built: the next spot in the spiral. */
+  siteSpot(v: Village): [number, number] {
+    const [ox, oy] = hutOffset(v.huts);
+    return [v.x + 0.5 + ox, v.y + 0.5 + oy];
+  }
+
+  /** Keep each village's figures in step with the sim, then move them. */
+  update(sim: Sim, dt: number, perFigure: number, visible: (v: Village) => boolean): void {
+    const p = CONFIG.people;
+    const wasNight = this.isNight;
+    this.dayClock = (this.dayClock + dt / p.dayLengthSeconds) % 1;
+    const dawn = wasNight && !this.isNight;
+
+    const alive = new Set<number>();
+    for (const v of sim.villages) {
+      alive.add(v.id);
+      // Villages off screen keep their figures but don't spend time on them.
+      if (!visible(v)) continue;
+      const list = this.byVillage.get(v.id) ?? [];
+      this.byVillage.set(v.id, list);
+      // Checking job counts every frame is wasteful; a few times a second is plenty.
+      const t = (this.syncTimers.get(v.id) ?? 0) - Math.max(dt, 0.016);
+      if (t <= 0 || list.length === 0) {
+        this.syncJobs(sim, v, list, perFigure);
+        this.syncTimers.set(v.id, 0.4 + Math.random() * 0.2);
+      } else {
+        this.syncTimers.set(v.id, t);
+      }
+      for (const a of list) this.step(sim, v, a, dt, dawn);
+    }
+    for (const id of this.byVillage.keys()) if (!alive.has(id)) this.byVillage.delete(id);
+    for (const id of this.tiles.keys()) if (!alive.has(id)) this.tiles.delete(id);
+  }
+
+  /** Match the number of figures, and the jobs they do, to the village. */
+  private syncJobs(sim: Sim, v: Village, list: Actor[], perFigure: number): void {
+    const p = CONFIG.people;
+    const count = v.population <= 0 ? 0 : Math.max(CONFIG.view.minCirclesPerVillage, Math.ceil(v.population / perFigure));
+    while (list.length > count) list.splice(Math.floor(Math.random() * list.length), 1);
+
+    // How many of each job the village needs right now.
+    const building = v.buildProgress > 0;
+    const builders = building ? Math.max(1, Math.round(count * CONFIG.huts.builderShare)) : 0;
+    const workers = Math.round(count * CONFIG.economy.workingShare);
+    const wt = this.workTiles(sim, v);
+    const fieldShare = wt.fields.length + wt.woods.length > 0 ? wt.fields.length / (wt.fields.length + wt.woods.length) : 1;
+    const farmers = Math.round(workers * fieldShare);
+    const gatherers = workers - farmers;
+    const want: Record<Job, number> = { builder: builders, farmer: farmers, gatherer: gatherers, idle: Math.max(0, count - builders - workers) };
+
+    while (list.length < count) {
+      const [hx, hy] = v.huts > 0 ? hutOffset(Math.floor(Math.random() * v.huts)) : [0, 0];
+      list.push({
+        x: v.x + 0.5 + hx,
+        y: v.y + 0.5 + hy,
+        job: 'idle',
+        state: 'wander',
+        tx: v.x + 0.5,
+        ty: v.y + 0.5,
+        timer: Math.random() * 2,
+        home: Math.floor(Math.random() * 1000),
+        carrying: null,
+        phase: Math.random() * Math.PI * 2,
+        speed: p.walkTilesPerSecond * (0.8 + Math.random() * 0.4),
+        child: Math.random() < p.childShare,
+        moving: false,
+        face: 1,
+      });
+    }
+
+    // Reassign as few people as possible to meet the needed numbers.
+    const have: Record<Job, number> = { builder: 0, farmer: 0, gatherer: 0, idle: 0 };
+    for (const a of list) have[a.job]++;
+    for (const a of list) {
+      if (have[a.job] <= want[a.job]) continue;
+      const short = (['builder', 'farmer', 'gatherer', 'idle'] as Job[]).find((j) => have[j] < want[j]);
+      if (!short) break;
+      have[a.job]--;
+      have[short]++;
+      a.job = short;
+      if (a.child && short !== 'idle') a.child = false;
+      if (!this.isNight) a.state = short === 'idle' ? 'wander' : 'toWork';
+      a.timer = 0;
+      this.pickTarget(sim, v, a);
+    }
+  }
+
+  private pickTarget(sim: Sim, v: Village, a: Actor): void {
+    let t: [number, number];
+    switch (a.state) {
+      case 'toWork':
+        t = a.job === 'builder' ? this.siteSpot(v) : this.workSpot(sim, v, a.job);
+        if (a.job === 'builder') t = [t[0] + (Math.random() - 0.5) * 0.7, t[1] + 0.35 + Math.random() * 0.2];
+        break;
+      case 'toHome':
+        t = this.homeSpot(v, a);
+        break;
+      case 'wander': {
+        const r = 0.6 + Math.sqrt(Math.max(1, v.huts)) * 0.35;
+        const ang = Math.random() * Math.PI * 2;
+        const d = Math.sqrt(Math.random()) * r;
+        t = [v.x + 0.5 + Math.cos(ang) * d, v.y + 0.5 + Math.sin(ang) * d];
+        break;
+      }
+      default:
+        t = [a.x, a.y];
+    }
+    a.tx = t[0];
+    a.ty = t[1];
+  }
+
+  private step(sim: Sim, v: Village, a: Actor, dt: number, dawn: boolean): void {
+    if (dt <= 0) {
+      a.moving = false;
+      return;
+    }
+    const p = CONFIG.people;
+
+    // Night: everyone heads home and goes inside.
+    if (this.isNight && a.state !== 'atHome' && a.state !== 'toHome') {
+      a.state = 'toHome';
+      this.pickTarget(sim, v, a);
+    }
+    if (dawn && a.state === 'atHome') {
+      a.state = a.job === 'idle' ? 'wander' : 'toWork';
+      a.timer = Math.random() * 3; // people leave home at different times
+      a.carrying = null;
+      this.pickTarget(sim, v, a);
+    }
+
+    if (a.timer > 0) {
+      a.timer -= dt;
+      a.moving = false;
+      if (a.state === 'working') a.phase += dt * 6; // working swing
+      return;
+    }
+
+    const dx = a.tx - a.x;
+    const dy = a.ty - a.y;
+    const d = Math.hypot(dx, dy);
+    const stepLen = a.speed * dt * (a.child ? 0.8 : 1);
+    if (d > stepLen) {
+      a.x += (dx / d) * stepLen;
+      a.y += (dy / d) * stepLen;
+      a.moving = true;
+      a.phase += stepLen * 9;
+      if (Math.abs(dx) > 0.01) a.face = dx > 0 ? 1 : -1;
+      return;
+    }
+
+    // Arrived.
+    a.x = a.tx;
+    a.y = a.ty;
+    a.moving = false;
+    switch (a.state) {
+      case 'toWork':
+        a.state = 'working';
+        a.timer = p.workSecondsMin + Math.random() * (p.workSecondsMax - p.workSecondsMin);
+        break;
+      case 'working':
+        a.state = 'toHome';
+        a.carrying = a.job === 'farmer' ? 'food' : a.job === 'gatherer' ? 'wood' : null;
+        if (a.job === 'gatherer' && Math.random() < 0.5) a.carrying = 'food'; // berries and game
+        this.pickTarget(sim, v, a);
+        break;
+      case 'toHome':
+        if (this.isNight) {
+          a.state = 'atHome';
+          a.carrying = null;
+        } else {
+          a.carrying = null;
+          a.state = a.job === 'idle' ? 'wander' : 'toWork';
+          a.timer = 0.5 + Math.random();
+          this.pickTarget(sim, v, a);
+        }
+        break;
+      case 'wander':
+        a.timer = 1 + Math.random() * 3;
+        this.pickTarget(sim, v, a);
+        break;
+      case 'atHome':
+        break;
+    }
+  }
+}

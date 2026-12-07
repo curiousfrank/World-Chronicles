@@ -7,6 +7,7 @@ import { Tile } from '../sim/tiles';
 import { Camera } from './camera';
 import { PeopleLayer } from './people';
 import { Effects } from './effects';
+import { ActorLayer, hutOffset, type Actor } from './actors';
 
 // Placeholder colours: simple flat squares, no art yet.
 const TILE_COLORS: Record<Tile, [number, number, number]> = {
@@ -25,17 +26,20 @@ export function villageSpread(huts: number): number {
   return 1.2 + Math.sqrt(huts) * 0.32;
 }
 
-/** Hut positions around a village centre (a fixed spiral, so huts don't jump). */
-function hutOffset(i: number): [number, number] {
-  const golden = 2.39996;
-  const d = 0.9 + Math.sqrt(i + 1) * 0.32;
-  return [Math.cos(i * golden) * d, Math.sin(i * golden) * d];
-}
-
 function shade(hex: string, amt: number): string {
   const n = parseInt(hex.slice(1), 16);
   const c = (v: number) => Math.max(0, Math.min(255, v + amt));
   return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
+
+interface FigureOpts {
+  moving: boolean;
+  phase: number;
+  face: number;
+  child?: boolean;
+  chief?: boolean;
+  working?: string;
+  carrying?: 'food' | 'wood' | null;
 }
 
 export class Renderer {
@@ -44,6 +48,7 @@ export class Renderer {
   private mapImage: HTMLCanvasElement | null = null;
   private mapWorld: World | null = null;
   readonly people = new PeopleLayer();
+  readonly actors = new ActorLayer();
   readonly effects = new Effects();
   /** Circle showing where a god power will land, if one is selected. */
   brush: { x: number; y: number; r: number; color: string } | null = null;
@@ -81,6 +86,7 @@ export class Renderer {
       this.mapImage = this.buildMapImage(world);
       this.mapWorld = world;
       this.people.clear();
+      this.actors.clear();
       this.effects.clear();
       this.borderVersion = -1; // a new world: rebuild its borders
     }
@@ -117,17 +123,25 @@ export class Renderer {
     // The zoom rule: how many people one circle stands for.
     const v = CONFIG.view;
     let perCircle = camera.tilePx >= v.zoomedInTilePx ? 1 : v.peoplePerCircleZoomedOut;
+    // Only people near the screen count toward the 2,000 limit, so zooming in
+    // on one area shows every person there individually.
+    const tl0 = camera.screenToWorld(0, 0);
+    const br0 = camera.screenToWorld(canvas.width, canvas.height);
+    const onScreen = (x: number, y: number) => x > tl0.x - 8 && x < br0.x + 8 && y > tl0.y - 8 && y < br0.y + 8;
     const circlesAt = (per: number) => {
       let n = 0;
-      for (const vil of sim.villages) n += Math.max(v.minCirclesPerVillage, Math.ceil(vil.population / per));
-      for (const b of sim.bands) n += Math.max(v.minCirclesPerVillage, Math.ceil(b.population / per));
+      for (const vil of sim.villages) if (onScreen(vil.x, vil.y)) n += Math.max(v.minCirclesPerVillage, Math.ceil(vil.population / per));
+      for (const b of sim.bands) if (onScreen(b.x, b.y)) n += Math.max(v.minCirclesPerVillage, Math.ceil(b.population / per));
       return n;
     };
     while (circlesAt(perCircle) > v.maxCircles) perCircle *= 1.5;
     this.peoplePerCircle = perCircle;
     this.circlesDrawn = 0;
 
-    for (const vil of sim.villages) this.drawHuts(vil.x + 0.5, vil.y + 0.5, vil.huts, vil.color);
+    this.actors.update(sim, dtSeconds * this.walkSpeed, perCircle, (vil) => onScreen(vil.x, vil.y));
+    this.figures = camera.tilePx >= CONFIG.people.figuresFromTilePx;
+
+    for (const vil of sim.villages) this.drawHuts(vil);
     for (const vil of sim.villages) this.drawVillage(vil, r);
     for (const b of sim.bands) {
       const color = b.civId !== null ? sim.civ(b.civId)?.color ?? BAND_COLOR : BAND_COLOR;
@@ -141,6 +155,12 @@ export class Renderer {
       this.drawChief('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, villageSpread(cap.huts) * 0.5, civ.chiefId);
     }
     for (const b of sim.bands) if (b.civId === null) this.drawChief('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
+    // Night falls over the land (people are inside their huts).
+    const dark = this.actors.darkness;
+    if (dark > 0) {
+      ctx.fillStyle = `rgba(10, 16, 48, ${dark * CONFIG.view.nightDarkness})`;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    }
     for (const vil of sim.villages) this.drawLabel(vil, sim.civ(vil.civId)?.capitalId === vil.id);
 
     this.effects.draw(ctx, camera, dtSeconds);
@@ -196,7 +216,7 @@ export class Renderer {
         data.data[i] = r;
         data.data[i + 1] = g;
         data.data[i + 2] = b;
-        data.data[i + 3] = 95;
+        data.data[i + 3] = 70;
         // Border edges: where the next tile belongs to a different people (or nobody).
         const civ = civAt(x, y);
         const edges = this.borderEdges.get(color) ?? [];
@@ -261,6 +281,10 @@ export class Renderer {
     const wy = cy + w.oy;
     this.chiefSpots.set(chiefId, { x: wx, y: wy });
     const p = camera.worldToScreen(wx, wy);
+    if (this.figures) {
+      this.drawFigure(p.x, p.y, color, { moving: true, phase: performance.now() / 160, face: 1, chief: true });
+      return;
+    }
     const r = Math.max(4.5, camera.tilePx * 0.32);
     ctx.fillStyle = color;
     ctx.beginPath();
@@ -281,9 +305,33 @@ export class Renderer {
   peoplePerCircle = 10;
   circlesDrawn = 0;
 
-  private drawHuts(cx: number, cy: number, huts: number, color: string): void {
+  private drawHuts(vil: Village): void {
     const { ctx, camera } = this;
-    const size = Math.max(2.5, camera.tilePx * 0.32);
+    const cx = vil.x + 0.5;
+    const cy = vil.y + 0.5;
+    const huts = vil.huts;
+    const color = vil.color;
+    const size = Math.max(2.5, camera.tilePx * 0.24);
+    // The hut being built: a frame of poles that fills in as work goes on.
+    if (vil.buildProgress > 0) {
+      const [sx, sy] = this.actors.siteSpot(vil);
+      const p = camera.worldToScreen(sx, sy);
+      const done = Math.min(1, vil.buildProgress / CONFIG.huts.workMonthsPerHut);
+      ctx.strokeStyle = '#6b4a2b';
+      ctx.lineWidth = Math.max(1, size * 0.2);
+      ctx.beginPath();
+      ctx.moveTo(p.x - size, p.y + size * 0.7);
+      ctx.lineTo(p.x, p.y - size);
+      ctx.lineTo(p.x + size, p.y + size * 0.7);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(138, 100, 64, 0.85)';
+      ctx.beginPath();
+      ctx.moveTo(p.x - size, p.y + size * 0.7);
+      ctx.lineTo(p.x - size + size * done, p.y + size * 0.7 - size * 1.7 * done);
+      ctx.lineTo(p.x + size * done, p.y + size * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    }
     // Brown huts with a roof edge in the village colour.
     ctx.fillStyle = '#8a6440';
     ctx.strokeStyle = shade(color, -30);
@@ -307,6 +355,15 @@ export class Renderer {
     const count = population <= 0 ? 0 : Math.max(CONFIG.view.minCirclesPerVillage, Math.ceil(population / this.peoplePerCircle));
     this.circlesDrawn += count;
     const walkers = this.people.walkers(key, count, spread);
+    if (this.figures) {
+      const sorted = [...walkers].sort((a, b) => a.oy - b.oy);
+      const t = performance.now() / 150;
+      sorted.forEach((w, i) => {
+        const p = camera.worldToScreen(cx + w.ox, cy + w.oy);
+        this.drawFigure(p.x, p.y, color, { moving: this.walkSpeed > 0, phase: t + i, face: 1 });
+      });
+      return;
+    }
     ctx.fillStyle = color;
     ctx.strokeStyle = 'rgba(0,0,0,0.55)';
     ctx.lineWidth = 1;
@@ -337,7 +394,194 @@ export class Renderer {
     ctx.arc(c.x, c.y, ring, 0, Math.PI * 2);
     ctx.stroke();
 
-    this.drawGroup('v' + vil.id, cx, cy, vil.population, color, villageSpread(vil.huts), r);
+    const actors = this.actors.actors(vil.id);
+    this.circlesDrawn += actors.length;
+    if (this.figures) {
+      // Draw back to front so figures lower on screen overlap the ones behind.
+      const visible = actors.filter((a) => a.state !== 'atHome').sort((a, b) => a.y - b.y);
+      for (const a of visible) {
+        const p = camera.worldToScreen(a.x, a.y);
+        if (p.x < -20 || p.y < -20 || p.x > this.canvas.width + 20 || p.y > this.canvas.height + 20) continue;
+        this.drawActor(a, p.x, p.y, color);
+      }
+    } else {
+      ctx.fillStyle = color;
+      ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ctx.lineWidth = 1;
+      for (const a of actors) {
+        if (a.state === 'atHome') continue;
+        const p = camera.worldToScreen(a.x, a.y);
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+  }
+
+  /** Whether people are drawn as figures (zoomed in) or dots (zoomed out). */
+  figures = false;
+
+  private drawActor(a: Actor, x: number, y: number, color: string): void {
+    this.drawFigure(x, y, color, {
+      moving: a.moving,
+      phase: a.phase,
+      face: a.face,
+      child: a.child,
+      working: a.state === 'working' && a.timer > 0 ? a.job : undefined,
+      carrying: a.carrying,
+    });
+  }
+
+  /**
+   * A little person: head, tunic in their people's colour, swinging legs and
+   * arms. Feet are at (x, y). Placeholder art: simple shapes only.
+   */
+  private drawFigure(x: number, y: number, color: string, o: FigureOpts): void {
+    const h = Math.max(4, Math.round(this.camera.tilePx * (o.child ? 0.38 : o.chief ? 0.68 : 0.55)));
+    // Drawing a figure from shapes is slow when there are thousands, so each
+    // pose is drawn once into a small picture and then stamped.
+    const frames = 4;
+    const frame = o.moving || o.working ? ((Math.floor((o.phase / (Math.PI * 2)) * frames) % frames) + frames) % frames : 0;
+    const key = `${color}|${h}|${o.child ? 1 : 0}|${o.chief ? 1 : 0}|${o.moving ? 1 : 0}|${o.working ?? ''}|${o.carrying ?? ''}|${o.face}|${frame}`;
+    let sprite = this.sprites.get(key);
+    if (!sprite) {
+      if (this.sprites.size > 4000) this.sprites.clear(); // zoom changes make old sizes useless
+      const w = Math.ceil(h * 1.4);
+      const ht = Math.ceil(h * 1.6);
+      sprite = document.createElement('canvas');
+      sprite.width = w;
+      sprite.height = ht;
+      const sctx = sprite.getContext('2d')!;
+      this.paintFigure(sctx, w / 2, h * 1.45, h, color, { ...o, phase: ((frame + 0.5) / frames) * Math.PI * 2 });
+      this.sprites.set(key, sprite);
+    }
+    this.ctx.drawImage(sprite, Math.round(x - sprite.width / 2), Math.round(y - h * 1.45));
+  }
+
+  private sprites = new Map<string, HTMLCanvasElement>();
+
+  private paintFigure(ctx: CanvasRenderingContext2D, x: number, y: number, h: number, color: string, o: FigureOpts): void {
+    const lw = Math.max(1, h * 0.09);
+    const swing = o.moving ? Math.sin(o.phase) * h * 0.16 : 0;
+    const hipY = y - h * 0.38;
+    const neckY = y - h * 0.74;
+    const headR = h * 0.13;
+    const skin = '#e9c39b';
+
+    // Shadow.
+    ctx.fillStyle = 'rgba(0,0,0,0.22)';
+    ctx.beginPath();
+    ctx.ellipse(x, y, h * 0.2, h * 0.06, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Legs.
+    ctx.strokeStyle = '#3a2a1c';
+    ctx.lineWidth = lw;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, hipY);
+    ctx.lineTo(x - h * 0.08 + swing, y);
+    ctx.moveTo(x, hipY);
+    ctx.lineTo(x + h * 0.08 - swing, y);
+    ctx.stroke();
+
+    // Tunic (body).
+    ctx.fillStyle = color;
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = Math.max(0.75, lw * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x - h * 0.11, neckY);
+    ctx.lineTo(x + h * 0.11, neckY);
+    ctx.lineTo(x + h * 0.15, hipY + h * 0.06);
+    ctx.lineTo(x - h * 0.15, hipY + h * 0.06);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Arms: swing when walking, chop or hoe when working, raised when carrying.
+    ctx.strokeStyle = skin;
+    ctx.lineWidth = lw * 0.9;
+    ctx.beginPath();
+    const shoulderY = neckY + h * 0.05;
+    if (o.carrying) {
+      ctx.moveTo(x - h * 0.1, shoulderY);
+      ctx.lineTo(x - h * 0.08, neckY - h * 0.2);
+      ctx.moveTo(x + h * 0.1, shoulderY);
+      ctx.lineTo(x + h * 0.08, neckY - h * 0.2);
+    } else if (o.working) {
+      const chop = Math.sin(o.phase) * h * 0.18;
+      ctx.moveTo(x, shoulderY);
+      ctx.lineTo(x + o.face * h * 0.22, shoulderY + chop);
+      ctx.moveTo(x, shoulderY);
+      ctx.lineTo(x - o.face * h * 0.12, hipY);
+    } else {
+      ctx.moveTo(x - h * 0.1, shoulderY);
+      ctx.lineTo(x - h * 0.13 - swing * 0.7, hipY);
+      ctx.moveTo(x + h * 0.1, shoulderY);
+      ctx.lineTo(x + h * 0.13 + swing * 0.7, hipY);
+    }
+    ctx.stroke();
+
+    // Tool while working: a hoe for farmers, an axe for gatherers, a mallet for builders.
+    if (o.working) {
+      const chop = Math.sin(o.phase) * h * 0.18;
+      const hx = x + o.face * h * 0.22;
+      const hy = shoulderY + chop;
+      ctx.strokeStyle = '#7a5530';
+      ctx.lineWidth = Math.max(1, lw * 0.7);
+      ctx.beginPath();
+      ctx.moveTo(hx, hy);
+      ctx.lineTo(hx + o.face * h * 0.12, hy + h * 0.22);
+      ctx.stroke();
+      ctx.fillStyle = o.working === 'farmer' ? '#9aa0a6' : o.working === 'builder' ? '#6b4a2b' : '#c0c6cc';
+      ctx.fillRect(hx + o.face * h * 0.12 - h * 0.05, hy + h * 0.2, h * 0.1, h * 0.06);
+    }
+
+    // What they carry home.
+    if (o.carrying) {
+      ctx.fillStyle = o.carrying === 'food' ? '#f2c94c' : '#8b5a2b';
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 1;
+      const s = h * 0.22;
+      ctx.beginPath();
+      if (o.carrying === 'food') ctx.ellipse(x, neckY - h * 0.27, s * 0.7, s * 0.5, 0, 0, Math.PI * 2);
+      else ctx.rect(x - s * 0.8, neckY - h * 0.3, s * 1.6, s * 0.45);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Head.
+    ctx.fillStyle = skin;
+    ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+    ctx.lineWidth = Math.max(0.75, lw * 0.5);
+    ctx.beginPath();
+    ctx.arc(x, neckY - headR * 0.9, headR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Chiefs wear a gold crown and a gold outline so they stand out.
+    if (o.chief) {
+      const cy = neckY - headR * 1.9;
+      ctx.fillStyle = '#ffd34d';
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.beginPath();
+      ctx.moveTo(x - headR, cy);
+      ctx.lineTo(x - headR, cy - headR * 0.9);
+      ctx.lineTo(x - headR * 0.4, cy - headR * 0.4);
+      ctx.lineTo(x, cy - headR * 1.1);
+      ctx.lineTo(x + headR * 0.4, cy - headR * 0.4);
+      ctx.lineTo(x + headR, cy - headR * 0.9);
+      ctx.lineTo(x + headR, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.strokeStyle = '#ffd34d';
+      ctx.lineWidth = Math.max(1.5, lw * 0.6);
+      ctx.beginPath();
+      ctx.ellipse(x, y - h * 0.45, h * 0.32, h * 0.62, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
   }
 
   private drawLabel(vil: Village, isCapital: boolean): void {
