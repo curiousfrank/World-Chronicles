@@ -2544,7 +2544,9 @@ export class Renderer3D {
 
   private addActor(a: Actor, color: string, face: Mood3D | undefined): void {
     const role: Role3D = a.child ? 'child' : a.job;
-    const yaw = this.yawFor(a, a.moving ? a.tx - a.x : 0, a.moving ? a.ty - a.y : 0);
+    // Walking: the way they go (to the next waypoint). Standing: toward whoever they're talking to.
+    const [wx, wy] = a.path && a.path.length > 0 ? a.path[0] : [a.tx, a.ty];
+    const yaw = this.yawFor(a, a.moving ? wx - a.x : a.lookX !== undefined ? a.lookX - a.x : 0, a.moving ? wy - a.y : a.lookY !== undefined ? a.lookY - a.y : 0);
     addFigure(this.cubes, a.x, this.groundAt(a.x, a.y), a.y, yaw, this.figSize(role), color, {
       role,
       moving: a.moving,

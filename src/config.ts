@@ -765,6 +765,7 @@ export const CONFIG = {
 
   // How everyday people are acted out on screen (drawing only).
   people: {
+    personalSpace: 0.26, // townsfolk keep this far apart (tiles), stepping round each other
     dayLengthSeconds: 30, // one on-screen day at normal speed
     nightFrom: 0.78, // share of the day before night falls
     walkTilesPerSecond: 1.1,

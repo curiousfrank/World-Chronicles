@@ -9,10 +9,12 @@
 
 import type { Sim, Village } from '../sim/sim';
 import { Tile } from '../sim/tiles';
-import { housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
+import { houseTiles, housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
 import { CONFIG } from '../config';
 import type { Ore } from '../sim/resources';
 import { fieldTiles, storeSpot, workSites, type WorkSite } from '../sim/sites';
+
+const NEIGHBOURS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
 export type Job = 'farmer' | 'gatherer' | 'builder' | 'idle';
 type State = 'toWork' | 'working' | 'toHome' | 'atHome' | 'wander';
@@ -36,6 +38,30 @@ export interface Actor {
   moving: boolean;
   /** Facing: -1 left, 1 right. */
   face: number;
+  /** Waypoints along the streets to the target, round the houses. */
+  path?: [number, number][];
+  /** Standing still: who or what they are looking at (a neighbour they are talking with). */
+  lookX?: number;
+  lookY?: number;
+}
+
+/** The town's tiles that nobody walks through: houses and walls (gates excepted), water and rock. */
+interface TownGrid {
+  key: string;
+  x0: number;
+  y0: number;
+  w: number;
+  h: number;
+  blocked: Uint8Array;
+}
+
+/** Where a house's door is, and the street tile just outside it. Doors face away from the square. */
+export function doorOf(sim: Sim, v: Village, i: number): { x: number; y: number; outX: number; outY: number } {
+  const [hx, hy] = houseSpot(sim, v, i);
+  const ox = hx - (v.x + 0.5);
+  const oy = hy - (v.y + 0.5);
+  const [dx, dy] = Math.abs(ox) > Math.abs(oy) ? [Math.sign(ox), 0] : [0, oy >= 0 ? 1 : -1];
+  return { x: hx + dx * 0.32, y: hy + dy * 0.32, outX: Math.floor(hx) + dx, outY: Math.floor(hy) + dy };
 }
 
 /** A woodcutter, quarry worker or miner, going between a work site and the village store with a load. */
@@ -382,8 +408,119 @@ export class ActorLayer {
   private homeSpot(sim: Sim, v: Village, a: Actor): [number, number] {
     const n = housesDrawn(sim, v);
     if (n === 0) return [v.x + 0.5, v.y + 0.5];
-    const [x, y] = houseSpot(sim, v, a.home % n);
-    return [x, y + 0.35];
+    const d = doorOf(sim, v, a.home % n);
+    return [d.x, d.y];
+  }
+
+  private grids = new Map<number, TownGrid>();
+
+  /** The town's walkable grid, rebuilt when houses go up or walls change. */
+  private gridOf(sim: Sim, v: Village): TownGrid {
+    const key = `${housesDrawn(sim, v)}:${sim.forts.version}:${sim.claimVersion}`;
+    const old = this.grids.get(v.id);
+    if (old && old.key === key) return old;
+    const R = CONFIG.town.maxRadius + 4;
+    const W = sim.world.width;
+    const H = sim.world.height;
+    const x0 = Math.max(0, v.x - R);
+    const y0 = Math.max(0, v.y - R);
+    const w = Math.min(W, v.x + R + 1) - x0;
+    const h = Math.min(H, v.y + R + 1) - y0;
+    const blocked = new Uint8Array(w * h);
+    const houses = houseTiles(sim, v);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const tx = x0 + x;
+        const ty = y0 + y;
+        const t = sim.world.tiles[ty * W + tx] as Tile;
+        if (t === Tile.Water || t === Tile.Mountains || houses.has(ty * W + tx) || sim.forts.solid(tx, ty)) blocked[y * w + x] = 1;
+      }
+    }
+    const g = { key, x0, y0, w, h, blocked };
+    this.grids.set(v.id, g);
+    return g;
+  }
+
+  /**
+   * A way along the streets from here to there, round houses and walls and through the gates:
+   * waypoints at tile centres, straightened where the way is clear. A door is reached from the
+   * street tile in front of it. Beyond the town's grid they walk straight.
+   */
+  private route(sim: Sim, v: Village, fx: number, fy: number, tx: number, ty: number, via?: [number, number]): [number, number][] {
+    const g = this.gridOf(sim, v);
+    const cell = (x: number, y: number) => {
+      const cx = Math.floor(x) - g.x0;
+      const cy = Math.floor(y) - g.y0;
+      return cx < 0 || cy < 0 || cx >= g.w || cy >= g.h ? -1 : cy * g.w + cx;
+    };
+    const start = cell(fx, fy);
+    const goalXY: [number, number] = via ? [via[0] + 0.5, via[1] + 0.5] : [tx, ty];
+    const goal = cell(goalXY[0], goalXY[1]);
+    if (start < 0) return via ? [goalXY, [tx, ty]] : [[tx, ty]];
+    // Breadth-first over the grid; if the goal is off the grid or walled in, get as near as can be.
+    const prev = new Int32Array(g.w * g.h).fill(-2);
+    prev[start] = -1;
+    const q = [start];
+    let found = -1;
+    let best = start;
+    let bestD = Infinity;
+    for (let k = 0; k < q.length; k++) {
+      const c = q[k];
+      if (c === goal) {
+        found = c;
+        break;
+      }
+      const cx = c % g.w;
+      const cy = (c - cx) / g.w;
+      const dd = Math.hypot(g.x0 + cx + 0.5 - goalXY[0], g.y0 + cy + 0.5 - goalXY[1]);
+      if (dd < bestD) {
+        bestD = dd;
+        best = c;
+      }
+      for (const [dx, dy] of NEIGHBOURS) {
+        const nx = cx + dx;
+        const ny = cy + dy;
+        if (nx < 0 || ny < 0 || nx >= g.w || ny >= g.h) continue;
+        const n = ny * g.w + nx;
+        if (prev[n] !== -2) continue;
+        if (g.blocked[n] && n !== goal) continue;
+        // No cutting a corner between two houses.
+        if (dx !== 0 && dy !== 0 && (g.blocked[cy * g.w + nx] || g.blocked[ny * g.w + cx])) continue;
+        prev[n] = c;
+        q.push(n);
+      }
+    }
+    const end = found >= 0 ? found : best;
+    const cells: number[] = [];
+    for (let c = end; c >= 0; c = prev[c]) cells.push(c);
+    cells.reverse();
+    const pts: [number, number][] = cells.slice(1).map((c) => {
+      const cx = c % g.w;
+      return [g.x0 + cx + 0.5, g.y0 + (c - cx) / g.w + 0.5];
+    });
+    // Straighten: skip waypoints while the straight line to a later one crosses nothing blocked.
+    const clear = (ax: number, ay: number, bx: number, by: number) => {
+      const n = Math.ceil(Math.hypot(bx - ax, by - ay) * 4);
+      for (let i = 1; i < n; i++) {
+        const c = cell(ax + ((bx - ax) * i) / n, ay + ((by - ay) * i) / n);
+        if (c >= 0 && g.blocked[c] && c !== start) return false;
+      }
+      return true;
+    };
+    const out: [number, number][] = [];
+    let ax = fx;
+    let ay = fy;
+    let i = 0;
+    while (i < pts.length) {
+      let j = pts.length - 1;
+      while (j > i && !clear(ax, ay, pts[j][0], pts[j][1])) j--;
+      out.push(pts[j]);
+      [ax, ay] = pts[j];
+      i = j + 1;
+    }
+    if (via) out.push([tx, ty]);
+    else if (found >= 0 || bestD > 1.5) out.push([tx, ty]);
+    return out;
   }
 
   /** The house being built: the next free lot in town (or the newest house, when it is being enlarged). */
@@ -417,7 +554,13 @@ export class ActorLayer {
       } else {
         this.syncTimers.set(v.id, t);
       }
-      for (const a of list) this.step(sim, v, a, dt, dawn);
+      // In small steps, so nobody walks clean through someone else between two frames.
+      const n = Math.min(8, Math.ceil(dt / 0.05));
+      for (let k = 0; k < n; k++) {
+        this.hash(list);
+        for (const a of list) this.step(sim, v, a, dt / n, dawn && k === 0);
+        this.keepApart(sim, v, list);
+      }
       const cs = this.carriers(v.id);
       if (cs.length > 0) {
         const home = storeSpot(sim, v);
@@ -435,6 +578,116 @@ export class ActorLayer {
     for (const id of this.carriersBy.keys()) if (!alive.has(id)) this.carriersBy.delete(id);
     for (const id of this.cartsBy.keys()) if (!alive.has(id)) this.cartsBy.delete(id);
     for (const id of this.tiles.keys()) if (!alive.has(id)) this.tiles.delete(id);
+  }
+
+  /** Who stands where, for looking ahead while walking. */
+  private cells = new Map<number, Actor[]>();
+  private hash(list: Actor[]): void {
+    const R = CONFIG.people.personalSpace * 2;
+    this.cells.clear();
+    for (const a of list) {
+      if (a.state === 'atHome') continue;
+      const k = Math.floor(a.y / R) * 4096 + Math.floor(a.x / R);
+      const c = this.cells.get(k);
+      if (c) c.push(a);
+      else this.cells.set(k, [a]);
+    }
+  }
+
+  /** Someone in the way just ahead: veer to the right of them (and they, coming the other way, to theirs). */
+  private veer(a: Actor, dx: number, dy: number): [number, number] {
+    const R = CONFIG.people.personalSpace;
+    const C = R * 2;
+    const kx = Math.floor(a.x / C);
+    const ky = Math.floor(a.y / C);
+    let sx = 0;
+    let sy = 0;
+    for (let oy = -1; oy <= 1; oy++) {
+      for (let ox = -1; ox <= 1; ox++) {
+        for (const b of this.cells.get((ky + oy) * 4096 + kx + ox) ?? []) {
+          if (b === a) continue;
+          const rx = b.x - a.x;
+          const ry = b.y - a.y;
+          const ahead = rx * dx + ry * dy;
+          if (ahead <= 0 || ahead > C * 1.2) continue;
+          const side = rx * -dy + ry * dx; // > 0: they are on our left
+          if (Math.abs(side) > R * 1.1) continue;
+          // Step to whichever side they are not on (to the right if dead ahead).
+          const w = (1 - ahead / (C * 1.2)) * 1.4;
+          // Away from their side (the left of the way is (-dy, dx)); dead ahead, keep right.
+          const s = side < -0.02 ? 1 : -1;
+          sx += -dy * s * w;
+          sy += dx * s * w;
+        }
+      }
+    }
+    if (sx === 0 && sy === 0) return [dx, dy];
+    const nx = dx + sx;
+    const ny = dy + sy;
+    const l = Math.hypot(nx, ny) || 1;
+    return [nx / l, ny / l];
+  }
+
+  /** Another stroller close by, free to stop for a word. */
+  private idleNear(v: Village, a: Actor): Actor | null {
+    for (const o of this.byVillage.get(v.id) ?? []) {
+      if (o === a || o.state !== 'wander' || o.timer > 0 || o.child !== a.child) continue;
+      const d = Math.hypot(o.x - a.x, o.y - a.y);
+      if (d > 0.3 && d < 1.3) return o;
+    }
+    return null;
+  }
+
+  /**
+   * Everyone keeps a little room round them: people who come too close step aside (the one walking
+   * gives way to the one standing), and nobody is pushed into a house or a wall.
+   */
+  private keepApart(sim: Sim, v: Village, list: Actor[]): void {
+    const R = CONFIG.people.personalSpace;
+    const g = this.gridOf(sim, v);
+    const free = (x: number, y: number) => {
+      const cx = Math.floor(x) - g.x0;
+      const cy = Math.floor(y) - g.y0;
+      return cx < 0 || cy < 0 || cx >= g.w || cy >= g.h || !g.blocked[cy * g.w + cx];
+    };
+    const cells = new Map<number, Actor[]>();
+    const key = (x: number, y: number) => Math.floor(y / R) * 4096 + Math.floor(x / R);
+    for (const a of list) {
+      if (a.state === 'atHome') continue;
+      const k = key(a.x, a.y);
+      const c = cells.get(k);
+      if (c) c.push(a);
+      else cells.set(k, [a]);
+    }
+    for (const a of list) {
+      if (a.state === 'atHome') continue;
+      const kx = Math.floor(a.x / R);
+      const ky = Math.floor(a.y / R);
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          for (const b of cells.get((ky + oy) * 4096 + kx + ox) ?? []) {
+            if (b === a) continue;
+            const dx = a.x - b.x;
+            const dy = a.y - b.y;
+            const d = Math.hypot(dx, dy);
+            if (d >= R) continue;
+            // Who gives way: a walker before someone standing; between two walkers, both.
+            const share = a.moving && !b.moving ? 1 : !a.moving && b.moving ? 0 : 0.5;
+            if (share === 0) continue;
+            const push = (R - d) * share;
+            // Right on top of each other: step aside to the right of the way they face.
+            const nx = d > 0.001 ? dx / d : Math.cos(a.phase);
+            const ny = d > 0.001 ? dy / d : Math.sin(a.phase);
+            const x = a.x + nx * push;
+            const y = a.y + ny * push;
+            if (free(x, y)) {
+              a.x = x;
+              a.y = y;
+            }
+          }
+        }
+      }
+    }
   }
 
   /** Match the number of figures, and the jobs they do, to the village. */
@@ -520,6 +773,12 @@ export class ActorLayer {
     }
     a.tx = t[0];
     a.ty = t[1];
+    a.lookX = undefined;
+    a.lookY = undefined;
+    // Home: in at the door, from the street in front of it.
+    const n = housesDrawn(sim, v);
+    const door = a.state === 'toHome' && n > 0 && Math.hypot(t[0] - this.homeSpot(sim, v, a)[0], t[1] - this.homeSpot(sim, v, a)[1]) < 0.01 ? doorOf(sim, v, a.home % n) : null;
+    a.path = this.route(sim, v, a.x, a.y, a.tx, a.ty, door ? [door.outX, door.outY] : undefined);
   }
 
   private step(sim: Sim, v: Village, a: Actor, dt: number, dawn: boolean): void {
@@ -551,15 +810,28 @@ export class ActorLayer {
       return;
     }
 
-    const dx = a.tx - a.x;
-    const dy = a.ty - a.y;
-    const d = Math.hypot(dx, dy);
+    // Along the streets: on to the next waypoint once at this one.
     const stepLen = a.speed * dt * (a.child ? 0.8 : 1) * (hiding ? 2.2 : 1);
+    while (a.path && a.path.length > 1 && Math.hypot(a.path[0][0] - a.x, a.path[0][1] - a.y) <= stepLen) a.path.shift();
+    const [wx, wy] = a.path && a.path.length > 0 ? a.path[0] : [a.tx, a.ty];
+    const dx = wx - a.x;
+    const dy = wy - a.y;
+    const d = Math.hypot(dx, dy) + (a.path && a.path.length > 1 ? 1 : 0);
     if (d > stepLen) {
-      a.x += (dx / d) * stepLen;
-      a.y += (dy / d) * stepLen;
+      const dl = Math.hypot(dx, dy) || 1;
+      const sl = Math.min(stepLen, dl);
+      const [ux, uy] = this.veer(a, dx / dl, dy / dl);
+      const g = this.gridOf(sim, v);
+      const nx = a.x + ux * sl;
+      const ny = a.y + uy * sl;
+      const cx = Math.floor(nx) - g.x0;
+      const cy = Math.floor(ny) - g.y0;
+      // Never veer into a house or a wall: then just keep to the way.
+      const ok = cx < 0 || cy < 0 || cx >= g.w || cy >= g.h || !g.blocked[cy * g.w + cx] || Math.floor(nx) === Math.floor(wx) && Math.floor(ny) === Math.floor(wy) || Math.floor(nx) === Math.floor(a.x) && Math.floor(ny) === Math.floor(a.y);
+      a.x = ok ? nx : a.x + (dx / dl) * sl;
+      a.y = ok ? ny : a.y + (dy / dl) * sl;
       a.moving = true;
-      a.phase += stepLen * 9;
+      a.phase += sl * 9;
       if (Math.abs(dx) > 0.01) a.face = dx > 0 ? 1 : -1;
       return;
     }
@@ -567,6 +839,7 @@ export class ActorLayer {
     // Arrived.
     a.x = a.tx;
     a.y = a.ty;
+    a.path = undefined;
     a.moving = false;
     switch (a.state) {
       case 'toWork':
@@ -590,10 +863,27 @@ export class ActorLayer {
           this.pickTarget(sim, v, a);
         }
         break;
-      case 'wander':
-        a.timer = 1 + Math.random() * 3;
+      case 'wander': {
         this.pickTarget(sim, v, a);
+        // Not everyone strolls on: some stop to talk with a neighbour, some just stand a while and watch the street.
+        const r = Math.random();
+        const mate = r < 0.45 ? this.idleNear(v, a) : null;
+        if (mate) {
+          const t = 5 + Math.random() * 8;
+          for (const [p, q] of [[a, mate], [mate, a]] as [Actor, Actor][]) {
+            p.timer = t + Math.random();
+            p.lookX = q.x;
+            p.lookY = q.y;
+            p.moving = false;
+          }
+        } else if (r < 0.75) {
+          a.timer = 4 + Math.random() * 9;
+          const ang = Math.random() * Math.PI * 2;
+          a.lookX = a.x + Math.cos(ang);
+          a.lookY = a.y + Math.sin(ang);
+        } else a.timer = 0.5 + Math.random() * 2;
         break;
+      }
       case 'atHome':
         break;
     }
