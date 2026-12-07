@@ -282,11 +282,28 @@ function updateInfo(): void {
       { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
       { label: 'Mood', value: `${Math.round(v.mood)} / 100` },
       { label: 'Land', value: `${sim.claims.get(v.id)?.length ?? 0} tiles` },
+      ...storeRows(v),
       warRow(v),
       ...heroRows(v),
     ],
     v.color,
   );
+}
+
+/** The village store, who is gathering, and the deposits it works. */
+function storeRows(v: Village): { label: string; value: string }[] {
+  const st = v.store;
+  const parts = [`wood ${Math.floor(st.wood)}`, `stone ${Math.floor(st.stone)}`];
+  for (const k of ['iron', 'silver', 'gold'] as const) if (st[k] >= 1) parts.push(`${k} ${Math.floor(st[k])}`);
+  const crew = sim.resources.crew(v);
+  let diggers = 0;
+  for (const n of crew.sites.values()) diggers += n;
+  const deps = sim.resources.depositsOf(v).map((d) => `${d.kind} ${Math.round((d.amount / d.start) * 100)}% left`);
+  return [
+    { label: 'Store', value: parts.join(', ') },
+    { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
+    { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },
+  ];
 }
 
 function warRow(v: Village): InfoRow {

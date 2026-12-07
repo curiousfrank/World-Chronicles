@@ -16,7 +16,9 @@ import { housesDrawn, houseSpot, townLots, townSpread, townStreets } from '../si
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
-import { addFigure, figureScale, type Mood3D, type Role3D } from './figures3d';
+import { addFigure, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
+import { resetSites, storeSpot, workSites } from '../sim/sites';
+import type { Carrier } from '../render/actors';
 
 const BAND_COLOR = '#f4efe2';
 const BAND_SPREAD = 0.9;
@@ -72,6 +74,13 @@ const FIRE_ORANGE = rgb('#ff7a1a');
 const FIRE_YELLOW = rgb('#ffd23a');
 const GOLD = rgb('#f2c230');
 const DROUGHT = rgb('#b07028');
+const PIT = rgb('#2e2924');
+const STONE_LIGHT = rgb('#c4beb2');
+const TRACK = rgb('#a88d60');
+const PLANK = rgb('#9b6b3a');
+const PLANK_DARK = rgb('#7f552c');
+const LOG_END = rgb('#d9b27a');
+const ROPE = rgb('#d8c79a');
 const HIT_RED = rgb('#ff2a1a');
 
 export class Renderer3D {
@@ -409,6 +418,7 @@ export class Renderer3D {
     const world = sim.world;
     if (world !== this.mapWorld) {
       this.mapWorld = world;
+      resetSites();
       this.buildLand(world);
       this.people.clear();
       this.actors.clear();
@@ -453,7 +463,9 @@ export class Renderer3D {
     this.cubes.begin();
     this.glow.begin();
     this.fortsDrawn.clear();
+    this.addDeposits(sim);
     for (const vil of visibleVillages) this.addHuts(sim, vil, night);
+    for (const vil of visibleVillages) this.addWorkSites(sim, vil);
     for (const vil of visibleVillages) this.addVillagers(vil);
     for (const b of sim.bands) {
       if (!this.onScreen(b.x, b.y)) continue;
@@ -719,9 +731,172 @@ export class Renderer3D {
     }
   }
 
+  /** Known deposits as piles of rock and ore, shrinking as they are dug; spent ones as empty pits. */
+  private addDeposits(sim: Sim): void {
+    const b = this.cubes;
+    for (const d of sim.resources.deposits) {
+      if (!d.found) continue;
+      const x = d.x + 0.5;
+      const z = d.y + 0.5;
+      if (!this.onScreen(x, z, 40)) continue;
+      const g = this.groundAt(x, z);
+      if (d.spentTick >= 0) {
+        b.box(x, g + 0.01, z, 0.7, 0.02, 0.7, PIT);
+        b.box(x - 0.2, g + 0.05, z + 0.15, 0.14, 0.1, 0.12, STONE_DARK);
+        b.box(x + 0.18, g + 0.04, z - 0.2, 0.1, 0.08, 0.1, STONE_DARK);
+        continue;
+      }
+      const left = 0.35 + 0.65 * (d.amount / d.start);
+      const ore = ORE_COLOR[d.kind];
+      // A heap of grey rock with the ore showing through in seams and lumps.
+      const rocks: [number, number, number, number][] = [
+        [0, 0, 0.5, 0.3], [-0.22, 0.16, 0.3, 0.2], [0.2, -0.15, 0.32, 0.22], [0.18, 0.2, 0.22, 0.16], [-0.2, -0.2, 0.24, 0.14], [0.02, 0.02, 0.3, 0.42],
+      ];
+      rocks.forEach(([ox, oz, w, h], j) => {
+        const ww = w * left;
+        const hh = h * left;
+        const rock = d.kind === 'stone' ? (j % 2 ? STONE : STONE_LIGHT) : j % 2 ? STONE_DARK : STONE;
+        b.box(x + ox, g + hh / 2, z + oz, ww, hh, ww * 0.9, rock, j * 0.7);
+      });
+      if (d.kind !== 'stone') {
+        const lumps: [number, number, number][] = [[0.12, 0.08, 0.3], [-0.14, 0.12, 0.18], [0.16, -0.1, 0.2], [-0.05, -0.16, 0.12], [0.02, 0.04, 0.44]];
+        for (const [ox, oz, h] of lumps) b.box(x + ox * left, g + h * left, z + oz * left, 0.09, 0.07, 0.09, ore);
+      } else {
+        // Cut faces: a few squared blocks.
+        b.box(x - 0.3, g + 0.06, z - 0.02, 0.14, 0.12, 0.14, STONE_LIGHT);
+        b.box(x + 0.3, g + 0.05, z + 0.05, 0.12, 0.1, 0.12, STONE_LIGHT);
+      }
+    }
+  }
+
+  /** The woodcutters' camp, quarries and mines a village is working, the roads out to them, and its store yard. */
+  private addWorkSites(sim: Sim, vil: Village): void {
+    const b = this.cubes;
+    const sites = workSites(sim, vil);
+    const [hx, hz] = storeSpot(sim, vil);
+    const spread = townSpread(sim, vil);
+    for (const s of sites) {
+      // A dirt track from the edge of town out to the site.
+      const len = Math.hypot(s.x - hx, s.y - hz);
+      const steps = Math.floor(len / 0.4);
+      for (let i = 1; i < steps; i++) {
+        const f = i / steps;
+        const px = hx + (s.x - hx) * f;
+        const pz = hz + (s.y - hz) * f;
+        if (Math.hypot(px - vil.x - 0.5, pz - vil.y - 0.5) < spread - 0.3) continue;
+        if (Math.hypot(px - s.x, pz - s.y) < 0.45) continue;
+        b.box(px, this.groundAt(px, pz) + 0.012, pz, 0.34, 0.02, 0.34, TRACK, Math.atan2(s.x - hx, s.y - hz));
+      }
+      const g = this.groundAt(s.x, s.y);
+      if (s.kind === 'wood') this.addCamp(s.x + 0.25, g, s.y - 0.25);
+      else if (s.kind === 'stone') this.addQuarry(s.x - 0.3, g, s.y + 0.28);
+      else this.addMine(s.x - 0.3, g, s.y + 0.28, s.kind);
+    }
+    this.addStoreYard(hx, this.groundAt(hx, hz), hz, vil);
+  }
+
+  /** A log cabin, a stack of logs and a chopping block. */
+  private addCamp(x: number, g: number, z: number): void {
+    const b = this.cubes;
+    // Cabin walls of stacked logs, a plank roof.
+    for (let r = 0; r < 4; r++) {
+      const y = g + 0.04 + r * 0.07;
+      const c = r % 2 ? LOG : LOG_DARK;
+      b.box(x, y, z - 0.14, 0.42, 0.07, 0.06, c);
+      b.box(x, y, z + 0.14, 0.42, 0.07, 0.06, c);
+      b.box(x - 0.18, y, z, 0.06, 0.07, 0.34, c);
+      b.box(x + 0.18, y, z, 0.06, 0.07, 0.34, c);
+    }
+    b.box(x, g + 0.33, z - 0.08, 0.5, 0.05, 0.24, PLANK, 0);
+    b.box(x, g + 0.33, z + 0.08, 0.5, 0.05, 0.24, PLANK_DARK, 0);
+    b.box(x, g + 0.37, z, 0.52, 0.04, 0.06, LOG_DARK);
+    b.box(x + 0.18, g + 0.1, z + 0.17, 0.08, 0.16, 0.02, DOOR);
+    // Log pile: three, two, one.
+    const lx = x - 0.05;
+    const lz = z + 0.36;
+    for (const [ox, oy] of [[-0.09, 0], [0, 0], [0.09, 0], [-0.045, 1], [0.045, 1], [0, 2]]) b.box(lx + ox, g + 0.045 + oy * 0.08, lz, 0.08, 0.08, 0.36, oy === 1 ? LOG_DARK : LOG);
+    for (const [ox, oy] of [[-0.09, 0], [0, 0], [0.09, 0], [-0.045, 1], [0.045, 1], [0, 2]]) b.box(lx + ox, g + 0.045 + oy * 0.08, lz + 0.181, 0.06, 0.06, 0.005, LOG_END);
+    // Chopping block with an axe in it.
+    b.box(x + 0.32, g + 0.06, z + 0.3, 0.12, 0.12, 0.12, LOG);
+    b.box(x + 0.32, g + 0.125, z + 0.3, 0.1, 0.01, 0.1, LOG_END);
+    b.box(x + 0.34, g + 0.2, z + 0.3, 0.025, 0.18, 0.025, POLE, 0.3);
+  }
+
+  /** A stone-cutters' yard: squared blocks, a lifting frame and a cart. */
+  private addQuarry(x: number, g: number, z: number): void {
+    const b = this.cubes;
+    for (const [ox, oz, oy] of [[0, 0, 0], [0.13, 0, 0], [0, 0.13, 0], [0.13, 0.13, 0], [0.065, 0.065, 1]]) b.box(x + ox, g + 0.055 + oy * 0.11, z + oz, 0.12, 0.11, 0.12, oy ? STONE_LIGHT : STONE);
+    // A wooden lifting frame: two legs, a beam, a rope and a hanging block.
+    const fx = x + 0.45;
+    b.box(fx - 0.15, g + 0.28, z, 0.04, 0.56, 0.04, POLE);
+    b.box(fx + 0.15, g + 0.28, z, 0.04, 0.56, 0.04, POLE);
+    b.box(fx, g + 0.57, z, 0.38, 0.04, 0.05, POLE);
+    b.box(fx, g + 0.44, z, 0.01, 0.24, 0.01, ROPE);
+    b.box(fx, g + 0.29, z, 0.1, 0.08, 0.1, STONE_LIGHT);
+    this.addCart(x + 0.2, g, z - 0.3, STONE_LIGHT);
+  }
+
+  /** A mine mouth framed in timber, an ore heap and a cart. */
+  private addMine(x: number, g: number, z: number, kind: 'iron' | 'gold' | 'silver'): void {
+    const b = this.cubes;
+    // Rock mound with a dark opening in front.
+    b.box(x, g + 0.18, z, 0.5, 0.36, 0.36, STONE_DARK);
+    b.box(x, g + 0.4, z - 0.02, 0.36, 0.1, 0.28, STONE);
+    b.box(x, g + 0.12, z + 0.181, 0.2, 0.24, 0.01, PIT);
+    b.box(x - 0.12, g + 0.13, z + 0.19, 0.04, 0.26, 0.04, POLE);
+    b.box(x + 0.12, g + 0.13, z + 0.19, 0.04, 0.26, 0.04, POLE);
+    b.box(x, g + 0.27, z + 0.19, 0.3, 0.04, 0.05, POLE);
+    // A lantern by the door.
+    b.box(x + 0.16, g + 0.22, z + 0.22, 0.04, 0.05, 0.04, FIRE_YELLOW);
+    // Rails out of the mine, and a heap of ore.
+    for (let i = 0; i < 4; i++) b.box(x, g + 0.01, z + 0.25 + i * 0.1, 0.16, 0.015, 0.025, POLE);
+    b.box(x - 0.05, g + 0.015, z + 0.4, 0.015, 0.012, 0.36, IRON);
+    b.box(x + 0.05, g + 0.015, z + 0.4, 0.015, 0.012, 0.36, IRON);
+    const ore = ORE_COLOR[kind];
+    b.box(x + 0.36, g + 0.05, z + 0.25, 0.2, 0.1, 0.18, STONE_DARK);
+    b.box(x + 0.34, g + 0.12, z + 0.24, 0.1, 0.06, 0.1, ore);
+    b.box(x + 0.4, g + 0.1, z + 0.3, 0.07, 0.05, 0.07, ore);
+    this.addCart(x, g, z + 0.5, ore);
+  }
+
+  /** A little hand cart with a load. */
+  private addCart(x: number, g: number, z: number, load: [number, number, number]): void {
+    const b = this.cubes;
+    b.box(x, g + 0.1, z, 0.18, 0.08, 0.26, PLANK);
+    b.box(x, g + 0.15, z, 0.14, 0.04, 0.2, load);
+    b.box(x - 0.1, g + 0.06, z - 0.07, 0.02, 0.1, 0.1, LOG_DARK);
+    b.box(x + 0.1, g + 0.06, z - 0.07, 0.02, 0.1, 0.1, LOG_DARK);
+    b.box(x, g + 0.1, z + 0.18, 0.03, 0.03, 0.14, POLE);
+  }
+
+  /** The store yard by the square: piles of wood and stone that grow with the store. */
+  private addStoreYard(x: number, g: number, z: number, vil: Village): void {
+    const b = this.cubes;
+    const r = CONFIG.resources;
+    const st = vil.store;
+    const fill = (k: 'wood' | 'stone' | 'iron' | 'gold' | 'silver') => Math.min(1, st[k] / Math.max(1, r.storeBase[k] + vil.population * r.storePerPerson[k]));
+    // A low fence around the yard.
+    for (const [ox, oz, w, d] of [[0, -0.42, 0.84, 0.03], [-0.42, 0, 0.03, 0.84], [0.42, 0, 0.03, 0.84]] as [number, number, number, number][]) b.box(x + ox, g + 0.07, z + oz, w, 0.05, d, POLE);
+    // Wood: up to four rows of logs.
+    const wood = Math.ceil(fill('wood') * 4);
+    for (let i = 0; i < wood; i++) for (let j = 0; j < 3 - (i % 2); j++) b.box(x - 0.24 + j * 0.08 + (i % 2) * 0.04, g + 0.04 + i * 0.07, z - 0.18, 0.07, 0.07, 0.34, i % 2 ? LOG_DARK : LOG);
+    // Stone: a stack of blocks.
+    const stone = Math.ceil(fill('stone') * 6);
+    for (let i = 0; i < stone; i++) b.box(x + 0.12 + (i % 2) * 0.13, g + 0.05 + Math.floor(i / 2) * 0.1, z - 0.2, 0.12, 0.1, 0.12, i % 3 ? STONE : STONE_LIGHT);
+    // Metals: small heaps in a row along the front.
+    (['iron', 'silver', 'gold'] as const).forEach((k, j) => {
+      const f = fill(k);
+      if (f <= 0.01) return;
+      const h = 0.04 + f * 0.12;
+      b.box(x - 0.2 + j * 0.2, g + h / 2, z + 0.2, 0.14, h, 0.14, ORE_COLOR[k]);
+    });
+  }
+
   private addVillagers(vil: Village): void {
     const actors = this.actors.actors(vil.id);
-    this.circlesDrawn += actors.length;
+    const carriers = this.actors.carriers(vil.id);
+    this.circlesDrawn += actors.length + carriers.length;
+    for (const c of carriers) if (c.state !== 'home') this.addCarrier(c, vil.color);
     for (const a of actors) {
       if (a.state === 'atHome') continue;
       this.addActor(a, vil.color, this.moodFace(vil.mood));
@@ -737,6 +912,18 @@ export class Renderer3D {
   /** Faces are drawn only when figures are big enough on screen to read them. */
   private get facesShown(): boolean {
     return CONFIG.voxel.figureTiles * this.camera.tilePx >= CONFIG.people.facesFromFigurePx;
+  }
+
+  private addCarrier(c: Carrier, color: string): void {
+    const role: Role3D = c.kind === 'wood' ? 'woodcutter' : 'miner';
+    const yaw = this.yawFor(c, c.moving ? c.tx - c.x : 0, c.moving ? c.ty - c.y : 0);
+    addFigure(this.cubes, c.x, this.groundAt(c.x, c.y), c.y, yaw, this.figSize(role), color, {
+      role,
+      moving: c.moving,
+      phase: c.phase,
+      working: c.state === 'work' && c.timer > 0,
+      carrying: c.carrying,
+    });
   }
 
   private addActor(a: Actor, color: string, face: Mood3D | undefined): void {

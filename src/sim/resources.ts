@@ -1,0 +1,243 @@
+// Resources: deposits on the map, what each village gathers, and its store.
+//
+// Stone, iron, gold and silver lie in deposits, mostly at the foot of the
+// mountains. Each holds a fixed amount and runs dry as it is worked.
+// Some deposits are known from the start; the rest are found by prospectors,
+// who may also turn up fresh veins after a deposit runs dry. Wood comes from
+// the forest tiles a village has claimed and never runs out.
+
+import { CONFIG } from '../config';
+import { Rng } from './rng';
+import { Tile, isWalkable } from './tiles';
+import type { Sim, Village } from './sim';
+
+export type Ore = 'stone' | 'iron' | 'gold' | 'silver';
+export type Good = 'wood' | Ore;
+export const GOODS: Good[] = ['wood', 'stone', 'iron', 'gold', 'silver'];
+export const ORES: Ore[] = ['stone', 'iron', 'gold', 'silver'];
+
+export type Store = Record<Good, number>;
+
+export function emptyStore(): Store {
+  return { wood: 0, stone: 0, iron: 0, gold: 0, silver: 0 };
+}
+
+export interface Deposit {
+  id: number;
+  kind: Ore;
+  x: number;
+  y: number;
+  /** What is left to dig. */
+  amount: number;
+  /** What it held when found. */
+  start: number;
+  /** Hidden deposits exist but nobody knows of them yet. */
+  found: boolean;
+  /** Tick it ran dry, or -1 while it still has some left. */
+  spentTick: number;
+}
+
+/** Who a village has working at what, this month. */
+export interface Crew {
+  /** Woodcutters, working the forest. */
+  wood: number;
+  /** People working each deposit, by deposit id. */
+  sites: Map<number, number>;
+}
+
+export class ResourceSystem {
+  deposits: Deposit[] = [];
+  /** Per tile: deposit id, or 0. */
+  readonly at: Int32Array;
+  /** Goes up whenever a deposit appears, is found or runs dry, so drawing knows. */
+  version = 0;
+  private crews = new Map<number, Crew>();
+  private nextId = 1;
+  private rng: Rng;
+
+  constructor(private sim: Sim, seed: number) {
+    const { width, height } = sim.world;
+    this.at = new Int32Array(width * height);
+    // Its own random stream, so the rest of the history doesn't shift.
+    this.rng = new Rng((seed ^ 0x5bd1e995) >>> 0);
+    this.place();
+  }
+
+  /** Lay deposits on the map when the world is made. */
+  private place(): void {
+    const r = CONFIG.resources;
+    const { width: W, height: H } = this.sim.world;
+    const foot: number[] = [];
+    const open: number[] = [];
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x;
+      const t = this.sim.world.tiles[i] as Tile;
+      if (!isWalkable(t)) continue;
+      if (this.nearMountains(x, y)) foot.push(i);
+      else if (t === Tile.Grassland || t === Tile.Desert) open.push(i);
+    }
+    const land = foot.length + open.length;
+    for (const kind of ORES) {
+      const n = Math.round((land / 1000) * r.perThousandLand[kind]);
+      for (let k = 0; k < n; k++) {
+        // Stone also turns up on open rocky ground; metals only by the mountains.
+        const pool = kind === 'stone' && this.rng.chance(r.stoneOnOpenGround) ? open : foot;
+        const i = this.freeSpot(pool);
+        if (i < 0) continue;
+        this.add(kind, i % W, Math.floor(i / W), this.rng.chance(r.knownAtStart));
+      }
+    }
+  }
+
+  private nearMountains(x: number, y: number): boolean {
+    const { world } = this.sim;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= world.width || ny >= world.height) continue;
+      if (world.tiles[ny * world.width + nx] === Tile.Mountains) return true;
+    }
+    return false;
+  }
+
+  /** A tile from the pool with no deposit on or next to it, or -1. */
+  private freeSpot(pool: number[]): number {
+    const W = this.sim.world.width;
+    for (let tries = 0; tries < 20 && pool.length > 0; tries++) {
+      const i = pool[Math.floor(this.rng.next() * pool.length)];
+      const x = i % W, y = Math.floor(i / W);
+      let clear = true;
+      for (let dy = -1; dy <= 1 && clear; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (this.at[(y + dy) * W + x + dx]) clear = false;
+      }
+      if (clear) return i;
+    }
+    return -1;
+  }
+
+  private add(kind: Ore, x: number, y: number, found: boolean): Deposit {
+    const r = CONFIG.resources;
+    const [lo, hi] = r.depositSize[kind];
+    const amount = Math.round(lo + this.rng.next() * (hi - lo));
+    const d: Deposit = { id: this.nextId++, kind, x, y, amount, start: amount, found, spentTick: -1 };
+    this.deposits.push(d);
+    this.at[y * this.sim.world.width + x] = d.id;
+    this.version++;
+    return d;
+  }
+
+  deposit(id: number): Deposit | undefined {
+    return this.deposits.find((d) => d.id === id);
+  }
+
+  /** Known, unspent deposits on a village's land. */
+  depositsOf(v: Village): Deposit[] {
+    const W = this.sim.world.width;
+    return this.deposits.filter((d) => d.found && d.spentTick < 0 && this.sim.owner[d.y * W + d.x] === v.id);
+  }
+
+  crew(v: Village): Crew {
+    return this.crews.get(v.id) ?? { wood: 0, sites: new Map() };
+  }
+
+  /** Forest tiles a village has claimed. */
+  forestOf(v: Village): number {
+    let n = 0;
+    for (const i of this.sim.claims.get(v.id) ?? []) if (this.sim.world.tiles[i] === Tile.Forest) n++;
+    return n;
+  }
+
+  /** One month of gathering for a village: share out the workers, dig, carry home. */
+  monthly(v: Village): void {
+    const r = CONFIG.resources;
+    const months = CONFIG.time.ticksPerYear;
+    const people = Math.floor(v.population * r.gatherShare);
+    const crew: Crew = { wood: 0, sites: new Map() };
+    this.crews.set(v.id, crew);
+    if (people <= 0) return;
+
+    const sites = this.depositsOf(v).filter((d) => v.store[d.kind] < this.cap(v, d.kind));
+    // Woodcutters keep cutting even with a full store (it is never wasted for long: huts use it).
+    const forest = this.forestOf(v);
+    // Wood takes the biggest share; each deposit gets an equal part of the rest.
+    const woodWeight = forest > 0 ? r.woodWeight : 0;
+    const total = woodWeight + sites.length;
+    if (total <= 0) return;
+    crew.wood = Math.min(forest * r.woodcuttersPerForest, Math.round((people * woodWeight) / total));
+    let left = people - crew.wood;
+    for (const d of sites) {
+      const n = Math.min(r.workersPerDeposit, Math.ceil(left / Math.max(1, sites.length)), left);
+      if (n <= 0) break;
+      crew.sites.set(d.id, n);
+      left -= n;
+    }
+
+    v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + (crew.wood * r.yieldPerWorker.wood) / months);
+    for (const [id, n] of crew.sites) {
+      const d = this.deposit(id)!;
+      const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind]) / months);
+      d.amount -= dug;
+      v.store[d.kind] = Math.min(this.cap(v, d.kind), v.store[d.kind] + dug);
+      if (d.amount <= 0.001) {
+        d.amount = 0;
+        d.spentTick = this.sim.tick;
+        this.version++;
+        this.sim.emit({ kind: 'depositSpent', tick: this.sim.tick, villageName: v.name, ore: d.kind });
+      }
+    }
+  }
+
+  /** Most of a good a village can keep. */
+  cap(v: Village, g: Good): number {
+    const r = CONFIG.resources;
+    return r.storeBase[g] + v.population * r.storePerPerson[g];
+  }
+
+  /** Once a year: prospectors search the village's land for new deposits. */
+  yearly(): void {
+    const r = CONFIG.resources;
+    const W = this.sim.world.width;
+    for (const v of this.sim.villages) {
+      const tiles = this.sim.claims.get(v.id) ?? [];
+      const chance = Math.min(r.prospectMaxChance, (v.population / 100) * r.prospectChancePer100People);
+      if (!this.rng.chance(chance)) continue;
+      // First, a deposit that was there all along.
+      const hidden = this.deposits.find((d) => !d.found && d.spentTick < 0 && this.sim.owner[d.y * W + d.x] === v.id);
+      if (hidden) {
+        hidden.found = true;
+        this.version++;
+        this.sim.emit({ kind: 'depositFound', tick: this.sim.tick, villageName: v.name, ore: hidden.kind, fresh: false });
+        continue;
+      }
+      // Otherwise, now and then, a fresh vein by the mountains.
+      if (this.depositsOf(v).length >= r.enoughDeposits || !this.rng.chance(r.freshVeinShare)) continue;
+      const foot = tiles.filter((i) => this.nearMountains(i % W, Math.floor(i / W)));
+      const i = this.freeSpot(foot.length > 0 ? foot : tiles);
+      if (i < 0) continue;
+      const kind = this.pickOre();
+      this.add(kind, i % W, Math.floor(i / W), true);
+      this.sim.emit({ kind: 'depositFound', tick: this.sim.tick, villageName: v.name, ore: kind, fresh: true });
+    }
+    // Long-spent pits fade from the map.
+    const before = this.deposits.length;
+    this.deposits = this.deposits.filter((d) => {
+      const gone = d.spentTick >= 0 && this.sim.tick - d.spentTick > r.spentPitYears * CONFIG.time.ticksPerYear;
+      if (gone) this.at[d.y * W + d.x] = 0;
+      return !gone;
+    });
+    if (this.deposits.length !== before) this.version++;
+  }
+
+  private pickOre(): Ore {
+    const w = CONFIG.resources.perThousandLand;
+    let roll = this.rng.next() * ORES.reduce((s, k) => s + w[k], 0);
+    for (const k of ORES) {
+      roll -= w[k];
+      if (roll <= 0) return k;
+    }
+    return 'stone';
+  }
+
+  forgetVillage(id: number): void {
+    this.crews.delete(id);
+  }
+}

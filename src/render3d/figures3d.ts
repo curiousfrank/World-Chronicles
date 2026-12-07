@@ -4,14 +4,14 @@
 import type { CubeBatch } from './cubes';
 import { rgb } from './cubes';
 
-export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'wanderer' | 'warchief' | 'hero';
+export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'wanderer' | 'warchief' | 'hero';
 
 export interface Figure3DOpts {
   role: Role3D;
   moving: boolean;
   phase: number;
   working?: boolean;
-  carrying?: 'food' | 'wood' | null;
+  carrying?: 'food' | 'wood' | 'stone' | 'iron' | 'gold' | 'silver' | null;
   /** Lying down (the fallen). */
   fallen?: boolean;
   /** Squared up to an enemy: a fighting stance instead of a walk. */
@@ -98,6 +98,12 @@ const HELM = rgb('#9aa4ad');
 const FOOD = rgb('#f0cf50');
 const STAFF = rgb('#9c7a4e');
 const HAIR = rgb('#5a3b22');
+export const ORE_COLOR: Record<'stone' | 'iron' | 'gold' | 'silver', [number, number, number]> = {
+  stone: rgb('#b5aea2'),
+  iron: rgb('#8a4a32'),
+  gold: rgb('#f2c230'),
+  silver: rgb('#dfe6ec'),
+};
 
 export function figureScale(role: Role3D): number {
   switch (role) {
@@ -168,6 +174,16 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     case 'builder':
       b.part(x, y, z, yaw, s, 0, 1.03, 0.02, 0, 0, 0, 0, 0.3, 0.07, 0.34, CAP);
       break;
+    case 'woodcutter':
+      // A red knitted cap.
+      b.part(x, y, z, yaw, s, 0, 1.03, -0.02, 0, 0, 0, 0, 0.3, 0.1, 0.3, rgb('#a8392c'));
+      b.part(x, y, z, yaw, s, 0, 1.1, -0.06, 0, 0, 0, 0, 0.1, 0.08, 0.1, rgb('#a8392c'));
+      break;
+    case 'miner':
+      // A leather hood with a little lamp.
+      b.part(x, y, z, yaw, s, 0, 1.02, -0.02, 0, 0, 0, 0, 0.32, 0.1, 0.32, rgb('#5b4632'));
+      b.part(x, y, z, yaw, s, 0, 1.04, 0.15, 0, 0, 0, 0, 0.08, 0.06, 0.04, rgb('#ffd23a'));
+      break;
     case 'chief':
     case 'warchief':
       b.part(x, y, z, yaw, s, 0, 1.06, 0, 0, 0, 0, 0, 0.3, 0.1, 0.3, GOLD);
@@ -209,6 +225,18 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     case 'builder':
       hand(0.5, 0.05, 0.4, 0.05, WOOD);
       hand(0.72, 0.14, 0.12, 0.2, CAP, 0.12);
+      break;
+    case 'woodcutter':
+      // An axe: long haft, broad head.
+      if (o.carrying) break;
+      hand(0.5, 0.05, 0.6, 0.05, WOOD);
+      hand(0.76, 0.04, 0.16, 0.2, METAL, 0.2);
+      break;
+    case 'miner':
+      // A pick: haft with a head pointing both ways.
+      if (o.carrying) break;
+      hand(0.5, 0.05, 0.6, 0.05, WOOD);
+      hand(0.78, 0.04, 0.06, 0.42, METAL, 0.1);
       break;
     case 'soldier':
     case 'warchief':
@@ -258,5 +286,16 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     default:
       break;
   }
-  if (o.carrying) b.part(x, y, z, yaw, s, 0, 1.18, 0, 0, 0, 0, 0, 0.26, 0.2, 0.26, o.carrying === 'food' ? FOOD : WOOD);
+  if (o.carrying === 'wood') {
+    // Logs on the shoulder, held with both hands.
+    b.part(x, y, z, yaw, s, 0.05, 1.12, 0, 0, 0, 0, 0, 0.11, 0.11, 0.7, WOOD);
+    b.part(x, y, z, yaw, s, -0.08, 1.14, 0.02, 0, 0, 0, 0, 0.1, 0.1, 0.62, rgb('#6b4423'));
+  } else if (o.carrying === 'food') {
+    b.part(x, y, z, yaw, s, 0, 1.18, 0, 0, 0, 0, 0, 0.26, 0.2, 0.26, FOOD);
+  } else if (o.carrying) {
+    // A basket of stone or ore carried in front.
+    b.part(x, y, z, yaw, s, 0, 0.6, 0.24, 0, 0, 0, 0, 0.3, 0.16, 0.2, rgb('#9c7a4e'));
+    b.part(x, y, z, yaw, s, -0.05, 0.7, 0.24, 0, 0, 0, 0, 0.12, 0.08, 0.12, ORE_COLOR[o.carrying]);
+    b.part(x, y, z, yaw, s, 0.07, 0.69, 0.22, 0, 0, 0, 0, 0.1, 0.07, 0.1, ORE_COLOR[o.carrying]);
+  }
 }

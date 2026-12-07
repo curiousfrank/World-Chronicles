@@ -9,6 +9,7 @@ import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { WarSystem } from './war';
 import { FortSystem } from './forts';
+import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
 export interface Point {
   x: number;
@@ -108,6 +109,8 @@ export interface Village {
   lastSettlersTick: number;
   /** Radius of land claimed so far. */
   claimRadius: number;
+  /** Wood, stone and metals in the village store (food is kept in food). */
+  store: Store;
 }
 
 /** A copy of a character at the moment of an event, so history keeps it. */
@@ -151,6 +154,8 @@ export type SimEvent =
   | { kind: 'villageBurned'; tick: number; villageName: string; attacker: string; defender: string; huts: number }
   | { kind: 'heroRises'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
   | { kind: 'heroFell'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
+  | { kind: 'depositFound'; tick: number; villageName: string; ore: Ore; fresh: boolean }
+  | { kind: 'depositSpent'; tick: number; villageName: string; ore: Ore }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
 
 export function snap(c: Character): CharSnap {
@@ -169,6 +174,7 @@ export class Sim {
   readonly chronicle: Chronicle;
   readonly war: WarSystem;
   readonly forts: FortSystem;
+  readonly resources: ResourceSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -193,6 +199,7 @@ export class Sim {
     this.forts = new FortSystem(this);
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
+    this.resources = new ResourceSystem(this, seed);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -279,6 +286,7 @@ export class Sim {
       for (const v of this.villages) v.deathsThisYear = 0;
       this.yearlyCharacters();
       this.yearlyExpansion();
+      this.resources.yearly();
       this.forts.yearly();
       this.war.yearly();
       this.flushChronicle();
@@ -362,6 +370,8 @@ export class Sim {
     const e = CONFIG.economy;
     const months = CONFIG.time.ticksPerYear;
 
+    this.resources.monthly(v);
+
     // Food.
     const produced = this.foodProduced(v);
     const eaten = v.population * e.foodEatenPerPerson;
@@ -399,9 +409,12 @@ export class Sim {
     const crowded = v.population > this.housing(v);
     const nearlyFull = v.population >= this.housing(v) * h.buildWhenFullAbove;
     if (crowded || (nearlyFull && v.surplus > 0 && v.food > 0)) {
-      v.buildProgress += v.population * h.builderShare;
+      // Without wood for beams, building goes at half speed.
+      const wood = v.store.wood >= h.woodPerHut;
+      v.buildProgress += v.population * h.builderShare * (wood ? 1 : 0.5);
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
+        if (wood) v.store.wood -= h.woodPerHut;
         v.huts++;
         this.emit({ kind: 'hutBuilt', tick: this.tick, villageId: v.id, huts: v.huts });
       }
@@ -435,6 +448,7 @@ export class Sim {
     this.villages = this.villages.filter((x) => x !== v);
     this.releaseClaims(v.id);
     this.war.forgetVillage(v.id);
+    this.resources.forgetVillage(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;
@@ -679,6 +693,7 @@ export class Sim {
       surplusYears: 0,
       lastSettlersTick: -Infinity,
       claimRadius: CONFIG.expansion.claimRadiusStart,
+      store: emptyStore(),
     };
   }
 

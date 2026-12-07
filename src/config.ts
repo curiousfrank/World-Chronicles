@@ -3,10 +3,10 @@
 
 export const CONFIG = {
   world: {
-    width: 96,
-    height: 96,
+    width: 128,
+    height: 128,
     // Height noise: bigger scale = bigger, smoother landmasses.
-    heightScale: 28,
+    heightScale: 37,
     heightOctaves: 4,
     // How strongly the map edges are pushed down into ocean (island shape).
     edgeFalloff: 0.7,
@@ -14,7 +14,7 @@ export const CONFIG = {
     waterLevel: 0.33,
     mountainLevel: 0.78,
     // Moisture noise decides desert / grassland / forest on land.
-    moistureScale: 22,
+    moistureScale: 29,
     moistureOctaves: 3,
     desertBelow: 0.36,
     forestAbove: 0.6,
@@ -27,6 +27,27 @@ export const CONFIG = {
     forest: 3.5,
     desert: 1,
     mountains: 0,
+  },
+
+  // Deposits, gathering and village stores.
+  resources: {
+    // Deposits per 1000 land tiles when the world is made.
+    perThousandLand: { stone: 7, iron: 3, silver: 1.5, gold: 1 },
+    stoneOnOpenGround: 0.35, // share of stone deposits out on open ground instead of by the mountains
+    knownAtStart: 0.6, // share of deposits people know of from the start; prospectors find the rest
+    depositSize: { stone: [300, 500], iron: [180, 300], silver: [100, 160], gold: [60, 110] } as Record<string, [number, number]>,
+    gatherShare: 0.12, // share of a village's people who cut wood, quarry and mine
+    woodWeight: 2, // woodcutters get this many shares of the gatherers, each worked deposit one share
+    woodcuttersPerForest: 2, // at most this many woodcutters per forest tile
+    workersPerDeposit: 6, // at most this many people dig one deposit
+    yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6 } as Record<string, number>, // per year
+    storeBase: { wood: 150, stone: 150, iron: 60, gold: 40, silver: 40 } as Record<string, number>,
+    storePerPerson: { wood: 3, stone: 3, iron: 1, gold: 0.5, silver: 0.5 } as Record<string, number>,
+    prospectChancePer100People: 0.05, // yearly chance prospectors find something, per 100 people
+    prospectMaxChance: 0.15,
+    freshVeinShare: 0.3,
+    enoughDeposits: 3, // prospectors stop looking for fresh veins while a village works this many // when nothing hidden is left nearby, chance they turn up a fresh vein instead
+    spentPitYears: 30, // a worked-out pit stays on the map this long
   },
 
   bands: {
@@ -52,6 +73,7 @@ export const CONFIG = {
   },
 
   huts: {
+    woodPerHut: 2, // wood a new hut uses; without it, huts go up at half speed
     peoplePerHut: 5,
     builderShare: 0.25, // share of people who build
     workMonthsPerHut: 10, // builder-months to put up one hut
@@ -102,7 +124,7 @@ export const CONFIG = {
   expansion: {
     claimRadiusStart: 3, // tiles claimed around a new village
     claimRadiusPerPeople: 100, // +1 tile of radius per this many people
-    claimRadiusMax: 7,
+    claimRadiusMax: 9,
     settlers: 15, // people sent to found a new village
     surplusYearsNeeded: 3, // years in a row with spare food before sending settlers
     housingFullShare: 0.8, // and at least this full

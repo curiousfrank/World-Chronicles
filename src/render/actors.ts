@@ -11,6 +11,8 @@ import type { Sim, Village } from '../sim/sim';
 import { Tile } from '../sim/tiles';
 import { housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
 import { CONFIG } from '../config';
+import type { Good } from '../sim/resources';
+import { storeSpot, workSites, type WorkSite } from '../sim/sites';
 
 export type Job = 'farmer' | 'gatherer' | 'builder' | 'idle';
 type State = 'toWork' | 'working' | 'toHome' | 'atHome' | 'wander';
@@ -36,6 +38,23 @@ export interface Actor {
   face: number;
 }
 
+/** A woodcutter, quarry worker or miner, going between a work site and the village store with a load. */
+export interface Carrier {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  /** The work site: 0 for the woodcutters' camp, else the deposit id. */
+  site: number;
+  kind: Good;
+  state: 'out' | 'work' | 'back' | 'home';
+  timer: number;
+  carrying: Good | null;
+  phase: number;
+  speed: number;
+  moving: boolean;
+}
+
 /** Hut positions around a village centre (a fixed spiral, so huts don't jump). */
 export function hutOffset(i: number): [number, number] {
   const golden = 2.39996;
@@ -52,6 +71,7 @@ interface WorkTiles {
 
 export class ActorLayer {
   private byVillage = new Map<number, Actor[]>();
+  private carriersBy = new Map<number, Carrier[]>();
   private tiles = new Map<number, WorkTiles>();
   /** Seconds until each village's job counts are checked again. */
   private syncTimers = new Map<number, number>();
@@ -60,6 +80,7 @@ export class ActorLayer {
 
   clear(): void {
     this.byVillage.clear();
+    this.carriersBy.clear();
     this.tiles.clear();
     this.dayClock = 0.15;
   }
@@ -80,6 +101,121 @@ export class ActorLayer {
 
   actors(villageId: number): Actor[] {
     return this.byVillage.get(villageId) ?? [];
+  }
+
+  carriers(villageId: number): Carrier[] {
+    return this.carriersBy.get(villageId) ?? [];
+  }
+
+  /** Match carriers to the village's work sites: one figure per few workers at each. */
+  private syncCarriers(sim: Sim, v: Village, perFigure: number): number {
+    const list = this.carriersBy.get(v.id) ?? [];
+    this.carriersBy.set(v.id, list);
+    const sites = workSites(sim, v);
+    const want = new Map<number, { n: number; kind: Good; x: number; y: number }>();
+    for (const s of sites) want.set(s.depositId, { n: Math.max(1, Math.round(s.workers / perFigure)), kind: s.kind, x: s.x, y: s.y });
+    const have = new Map<number, number>();
+    for (let i = list.length - 1; i >= 0; i--) {
+      const c = list[i];
+      const w = want.get(c.site);
+      const n = have.get(c.site) ?? 0;
+      // Site closed, or too many there: they go home for good.
+      if (!w || w.kind !== c.kind || n >= w.n) list.splice(i, 1);
+      else have.set(c.site, n + 1);
+    }
+    const [hx, hy] = storeSpot(sim, v);
+    for (const [site, w] of want) {
+      for (let n = have.get(site) ?? 0; n < w.n; n++) {
+        // Spread new carriers along the road so they don't march in lockstep.
+        const f = Math.random();
+        list.push({
+          x: hx + (w.x - hx) * f,
+          y: hy + (w.y - hy) * f,
+          tx: w.x,
+          ty: w.y,
+          site,
+          kind: w.kind,
+          state: 'out',
+          timer: 0,
+          carrying: null,
+          phase: Math.random() * 6,
+          speed: CONFIG.people.walkTilesPerSecond * (0.85 + Math.random() * 0.3),
+          moving: false,
+        });
+      }
+    }
+    return list.length;
+  }
+
+  private stepCarrier(c: Carrier, dt: number, dawn: boolean, home: [number, number], sites: WorkSite[]): void {
+    if (dt <= 0) {
+      c.moving = false;
+      return;
+    }
+    const [hx, hy] = home;
+    const site = sites.find((s) => s.depositId === c.site);
+    if (this.isNight && c.state !== 'home' && c.state !== 'back') {
+      c.state = 'back';
+      c.tx = hx + (Math.random() - 0.5) * 0.5;
+      c.ty = hy + (Math.random() - 0.5) * 0.5;
+    }
+    if (dawn && c.state === 'home') {
+      c.state = 'out';
+      c.timer = Math.random() * 3;
+    }
+    if (c.state === 'out' && site) {
+      // Work spots scatter a little around the site.
+      if (Math.hypot(c.tx - site.x, c.ty - site.y) > 0.6) {
+        c.tx = site.x + (Math.random() - 0.5) * 0.8;
+        c.ty = site.y + (Math.random() - 0.5) * 0.8;
+      }
+    }
+    if (c.timer > 0) {
+      c.timer -= dt;
+      c.moving = false;
+      if (c.state === 'work') c.phase += dt * 6;
+      return;
+    }
+    if (c.state === 'home') {
+      c.moving = false;
+      return;
+    }
+    const dx = c.tx - c.x;
+    const dy = c.ty - c.y;
+    const d = Math.hypot(dx, dy);
+    // A full load slows you down.
+    const stepLen = c.speed * dt * (c.carrying ? 0.8 : 1);
+    if (d > stepLen) {
+      c.x += (dx / d) * stepLen;
+      c.y += (dy / d) * stepLen;
+      c.moving = true;
+      c.phase += stepLen * 9;
+      return;
+    }
+    c.x = c.tx;
+    c.y = c.ty;
+    c.moving = false;
+    const p = CONFIG.people;
+    switch (c.state) {
+      case 'out':
+        c.state = 'work';
+        c.timer = p.workSecondsMin + Math.random() * (p.workSecondsMax - p.workSecondsMin);
+        break;
+      case 'work':
+        c.state = 'back';
+        c.carrying = c.kind;
+        c.tx = hx + (Math.random() - 0.5) * 0.5;
+        c.ty = hy + (Math.random() - 0.5) * 0.5;
+        break;
+      case 'back':
+        c.carrying = null;
+        if (this.isNight) c.state = 'home';
+        else {
+          c.state = 'out';
+          c.timer = 0.4 + Math.random() * 0.8;
+        }
+        break;
+    }
   }
 
   private workTiles(sim: Sim, v: Village): WorkTiles {
@@ -146,21 +282,30 @@ export class ActorLayer {
       // Checking job counts every frame is wasteful; a few times a second is plenty.
       const t = (this.syncTimers.get(v.id) ?? 0) - Math.max(dt, 0.016);
       if (t <= 0 || list.length === 0) {
-        this.syncJobs(sim, v, list, perFigure);
+        const carriers = this.syncCarriers(sim, v, perFigure);
+        this.syncJobs(sim, v, list, perFigure, carriers);
         this.syncTimers.set(v.id, 0.4 + Math.random() * 0.2);
       } else {
         this.syncTimers.set(v.id, t);
       }
       for (const a of list) this.step(sim, v, a, dt, dawn);
+      const cs = this.carriers(v.id);
+      if (cs.length > 0) {
+        const home = storeSpot(sim, v);
+        const sites = workSites(sim, v);
+        for (const c of cs) this.stepCarrier(c, dt, dawn, home, sites);
+      }
     }
     for (const id of this.byVillage.keys()) if (!alive.has(id)) this.byVillage.delete(id);
+    for (const id of this.carriersBy.keys()) if (!alive.has(id)) this.carriersBy.delete(id);
     for (const id of this.tiles.keys()) if (!alive.has(id)) this.tiles.delete(id);
   }
 
   /** Match the number of figures, and the jobs they do, to the village. */
-  private syncJobs(sim: Sim, v: Village, list: Actor[], perFigure: number): void {
+  private syncJobs(sim: Sim, v: Village, list: Actor[], perFigure: number, carriers: number): void {
     const p = CONFIG.people;
-    const count = v.population <= 0 ? 0 : Math.max(CONFIG.view.minCirclesPerVillage, Math.ceil(v.population / perFigure));
+    // Carriers are drawn on their own, so the rest of the village is that many fewer.
+    const count = v.population <= 0 ? 0 : Math.max(CONFIG.view.minCirclesPerVillage, Math.ceil(v.population / perFigure) - carriers);
     while (list.length > count) list.splice(Math.floor(Math.random() * list.length), 1);
 
     // How many of each job the village needs right now.

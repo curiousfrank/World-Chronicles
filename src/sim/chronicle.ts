@@ -146,6 +146,13 @@ export class Chronicle {
         case 'warEnded':
           this.add(year, e.kind, warEndedText(e, this.rng));
           break;
+        case 'depositFound':
+          // Stone is common; only metals, and fresh veins, are worth a line.
+          if (e.ore !== 'stone' || e.fresh) this.add(year, e.kind, this.pick(DEPOSIT_FOUND, e));
+          break;
+        case 'depositSpent':
+          if (e.ore !== 'stone') this.add(year, e.kind, this.pick(DEPOSIT_SPENT, e));
+          break;
         case 'capitalMoved':
           this.add(year, e.kind, `With ${e.oldName} gone, the people of ${e.civName} made ${e.newName} their capital, and Chief ${e.chiefName} moved there.`);
           break;
@@ -323,6 +330,16 @@ const BATTLE: Template<Ev<'battle'>>[] = [
   (e) => `The warriors of ${e.attacker} and ${e.defender} met in battle near ${e.placeName}.`,
   (e) => `Blood was spilled near ${e.placeName} as ${e.attacker} and ${e.defender} clashed.`,
   (e) => `Near ${e.placeName}, the first spears of the war between ${e.attacker} and ${e.defender} found their mark.`,
+];
+
+const ORE_WORD: Record<string, string> = { stone: 'good stone', iron: 'iron', gold: 'gold', silver: 'silver' };
+const DEPOSIT_FOUND: Template<Ev<'depositFound'>>[] = [
+  (e) => `Prospectors from ${e.villageName} found ${ORE_WORD[e.ore]} in the hills.`,
+  (e) => `${e.fresh ? 'A fresh vein' : 'A seam'} of ${ORE_WORD[e.ore]} was found near ${e.villageName}.`,
+];
+const DEPOSIT_SPENT: Template<Ev<'depositSpent'>>[] = [
+  (e) => `The ${e.ore} mine of ${e.villageName} ran dry.`,
+  (e) => `The miners of ${e.villageName} dug out the last of their ${e.ore}.`,
 ];
 
 const FORT_BUILT: Record<Ev<'fortBuilt'>['what'], Template<Ev<'fortBuilt'>>[]> = {
