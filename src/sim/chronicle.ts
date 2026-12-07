@@ -170,6 +170,12 @@ export class Chronicle {
             ? `With no forest of their own, the people of ${e.villageName} sent scouts out. They found woods ${e.tiles} days' walk away, and a logging camp went up there.`
             : `Scouts from ${e.villageName} found ${e.what === 'stone' ? 'good stone' : e.what} ${e.tiles} days' walk away, and a mining camp went up there.`);
           break;
+        case 'consortDied':
+          this.add(year, e.kind, `${e.consort.sex === 'f' ? 'Queen' : 'King'} ${e.consort.name} of ${e.civName} died at ${e.consort.age}, and ${e.chief.name} mourned alone.`);
+          break;
+        case 'outpostSpent':
+          this.add(year, e.kind, `The woodcutters of ${e.villageName} had felled every tree round their camp, and came home.`);
+          break;
         case 'outpostBurned':
           this.add(year, e.kind, `Soldiers of ${e.raider} came upon the ${e.what === 'wood' ? 'logging' : 'mining'} camp of ${e.villageName} and burned it.`);
           break;

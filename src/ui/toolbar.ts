@@ -1,7 +1,7 @@
 // Toolbar: buttons and the on-screen labels.
 
-export type Speed = 'pause' | 'x1' | 'x2' | 'x3' | 'x4' | 'x5' | 'x10';
-const SPEEDS: Speed[] = ['pause', 'x1', 'x2', 'x3', 'x4', 'x5', 'x10'];
+export type Speed = 'pause' | 'x1' | 'x2' | 'x3' | 'x4' | 'x5' | 'x10' | 'x20';
+const SPEEDS: Speed[] = ['pause', 'x1', 'x2', 'x3', 'x4', 'x5', 'x10', 'x20'];
 /** How many times normal speed each button runs at. */
 export function speedFactor(s: Speed): number {
   return s === 'pause' ? 0 : Number(s.slice(1));
@@ -61,6 +61,7 @@ export class Toolbar {
         <button id="btn-x4" title="Four times as fast">4x</button>
         <button id="btn-x5" title="Five times as fast">5x</button>
         <button id="btn-x10" title="Ten times as fast">10x</button>
+        <button id="btn-x20" title="Twenty times as fast (for testing)">20x</button>
       </span>
       <span class="sep"></span>
       <span class="group">

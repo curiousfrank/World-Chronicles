@@ -183,6 +183,8 @@ export class Renderer3D {
 
   // The land, built once per world.
   private mapWorld: World | null = null;
+  private landVersion = 0;
+  private landBuiltAt = 0;
   private terrain: THREE.InstancedMesh | null = null;
   private trees: THREE.InstancedMesh | null = null;
   private baseColors: Float32Array = new Float32Array(0);
@@ -386,7 +388,11 @@ export class Renderer3D {
       // Forests near mountains are mostly pine; elsewhere mostly broadleaf with some birch.
       let nearRock = false;
       for (let dy = -2; dy <= 2 && !nearRock; dy++) for (let dx = -2; dx <= 2; dx++) if (tiles[Math.min(W * H - 1, Math.max(0, (y + dy) * W + x + dx))] === Tile.Mountains) nearRock = true;
-      const n = 2 + Math.floor(hash(x + 7, y) * 2);
+      const full = 2 + Math.floor(hash(x + 7, y) * 2);
+      // A forest being cut thins out: fewer trees for less standing timber, and stumps where they stood.
+      const stock = world.wood ? world.wood[i] / CONFIG.forests.woodPerTile : 1;
+      const n = Math.max(1, Math.ceil(full * stock));
+      for (let k = n; k < full; k++) put(x + 0.18 + hash(x, y + k * 13) * 0.64, top + 0.04, y + 0.18 + hash(x + k * 17, y) * 0.64, 0.1, 0.08, 0.1, BARK);
       for (let k = 0; k < n; k++) {
         const tx = x + 0.18 + hash(x, y + k * 13) * 0.64;
         const tz = y + 0.18 + hash(x + k * 17, y) * 0.64;
@@ -400,6 +406,16 @@ export class Renderer3D {
       // Undergrowth: ferns and fallen twigs.
       if (hash(x * 13, y * 7) > 0.4) put(x + 0.2 + hash(x, y * 9) * 0.6, top + 0.04, y + 0.2 + hash(x * 9, y) * 0.6, 0.14, 0.08, 0.14, mix(LEAF_A, LEAF_LIGHT, 0.3));
       if (hash(x * 17, y * 3) > 0.7) put(x + 0.2 + hash(x, y * 4) * 0.6, top + 0.02, y + 0.2 + hash(x * 4, y) * 0.6, 0.22, 0.03, 0.04, BARK);
+    }
+    // Stumps and a few logs where a forest was cut down.
+    if (world.felled) {
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (!world.felled[i] || tiles[i] === Tile.Forest) continue;
+        const top = this.tops[i];
+        for (let k = 0; k < 3; k++) put(x + 0.18 + hash(x, y + k * 13) * 0.64, top + 0.04, y + 0.18 + hash(x + k * 17, y) * 0.64, 0.1, 0.08, 0.1, BARK);
+        if (hash(x * 7, y * 11) > 0.6) put(x + 0.5, top + 0.03, y + 0.4, 0.34, 0.05, 0.06, BARK_DARK);
+      }
     }
     // Mountains: each square is a cluster of rock columns, stepped toward the peak, snow on the high ones.
     const SNOW = rgb('#f2f4f6');
@@ -596,8 +612,17 @@ export class Renderer3D {
 
   draw(sim: Sim, dtSeconds: number): void {
     const world = sim.world;
+    // Forests felled or grown back: rebuild the land now and then (not every frame).
+    if (world === this.mapWorld && (world.version ?? 0) !== this.landVersion && performance.now() - this.landBuiltAt > 4000) {
+      this.landVersion = world.version ?? 0;
+      this.landBuiltAt = performance.now();
+      resetSites();
+      this.buildLand(world);
+    }
     if (world !== this.mapWorld) {
       this.mapWorld = world;
+      this.landVersion = world.version ?? 0;
+      this.landBuiltAt = performance.now();
       resetSites();
       this.buildLand(world);
       this.people.clear();
@@ -618,6 +643,7 @@ export class Renderer3D {
     for (const c of sim.civs) if (c.alive) {
       alive.add('c' + c.id);
       for (const id of c.heirIds) alive.add('h' + id);
+      if (c.consortId !== undefined) alive.add('q' + c.consortId);
     }
     this.people.prune(alive);
     const spreads = new Map<string, number>();
@@ -1822,7 +1848,8 @@ export class Renderer3D {
       const g = this.groundAt(x, y);
       const heir = crown === 'silver';
       const s = this.figSize('chief') * (heir ? 0.85 : 1);
-      this.leaderTags.push({ x, y, h: g + s * (heir ? 1.3 : 1.9), text: tag, crown });
+      // Ruler's tag highest, the consort's a little lower, the children's lower still, so they don't sit on top of each other.
+      this.leaderTags.push({ x, y, h: g + s * (heir ? 1.2 : key.startsWith('q') ? 1.55 : 2.0), text: tag, crown });
       const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
       const cap = sim.villages.find((v) => v.x + 0.5 === cx && v.y + 0.5 === cy);
       addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50) });
@@ -1841,6 +1868,11 @@ export class Renderer3D {
       const cap = sim.village(civ.capitalId);
       if (!cap) continue;
       add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.45, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold');
+      // The king's queen, or the queen's king, walks beside them.
+      if (civ.consortId !== undefined) {
+        const q = sim.char(civ.consortId);
+        if (q?.alive) add('q' + q.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.5, q.id, `${q.sex === 'f' ? 'Queen' : 'King'} ${q.name}`, 'gold');
+      }
       // The royal children walk about the capital too.
       for (const id of civ.heirIds) {
         const h = sim.char(id);
@@ -2143,8 +2175,17 @@ export class Renderer3D {
       ctx.font = '700 12px system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      for (const t of this.leaderTags) {
-        const p = camera.worldToScreen(t.x, t.y, t.h);
+      // Tags that would overlap are nudged up, so every name can be read.
+      const placed: { x0: number; x1: number; y: number }[] = [];
+      const tags = this.leaderTags.map((t) => ({ t, p: camera.worldToScreen(t.x, t.y, t.h) })).sort((a, b) => b.p.y - a.p.y);
+      for (const { t, p } of tags) {
+        const w = ctx.measureText(t.text).width + 24;
+        for (let tries = 0; tries < 8; tries++) {
+          const hit = placed.find((q) => Math.abs(q.y - p.y) < 14 && p.x + w / 2 > q.x0 && p.x - w / 2 < q.x1);
+          if (!hit) break;
+          p.y = hit.y - 14;
+        }
+        placed.push({ x0: p.x - w / 2, x1: p.x + w / 2, y: p.y });
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(0,0,0,0.75)';
         ctx.strokeText(t.text, p.x, p.y);

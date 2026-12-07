@@ -150,6 +150,58 @@ export class ResourceSystem {
   }
 
   /** Forest tiles a village has claimed. */
+  /** Forest tiles on a village's land. */
+  forestTilesOf(v: Village): number[] {
+    return (this.sim.claims.get(v.id) ?? []).filter((i) => this.sim.world.tiles[i] === Tile.Forest);
+  }
+
+  /**
+   * Take timber from the forest, from the tiles nearest a point first. A tile
+   * cut bare turns to open grassland with stumps on it.
+   */
+  fell(tiles: number[], x: number, y: number, amount: number): void {
+    const world = this.sim.world;
+    if (!world.wood || amount <= 0 || tiles.length === 0) return;
+    const W = world.width;
+    const sorted = [...tiles].sort((a, b) => Math.hypot((a % W) - x, Math.floor(a / W) - y) - Math.hypot((b % W) - x, Math.floor(b / W) - y));
+    let left = amount;
+    for (const i of sorted) {
+      if (left <= 0) break;
+      const take = Math.min(left, world.wood[i]);
+      world.wood[i] -= take;
+      left -= take;
+      if (world.wood[i] <= 0.01) {
+        world.wood[i] = 0;
+        world.tiles[i] = Tile.Grassland;
+        world.felled![i] = 1;
+        this.felledTick.set(i, this.sim.tick);
+        world.version = (world.version ?? 0) + 1;
+      }
+    }
+  }
+
+  /** When each felled tile was cut bare. */
+  private felledTick = new Map<number, number>();
+
+  /** Once a year: forests thicken again, and felled land nobody uses slowly goes back to forest. */
+  regrow(): void {
+    const world = this.sim.world;
+    if (!world.wood) return;
+    const f = CONFIG.forests;
+    for (let i = 0; i < world.tiles.length; i++) {
+      if (world.tiles[i] === Tile.Forest && world.wood[i] < f.woodPerTile) world.wood[i] = Math.min(f.woodPerTile, world.wood[i] + f.regrowPerYear);
+    }
+    for (const [i, t] of this.felledTick) {
+      if (this.sim.owner[i] !== 0 || world.tiles[i] !== Tile.Grassland) continue;
+      if (this.sim.tick - t < f.regrowAfterYears * CONFIG.time.ticksPerYear || !this.rng.chance(f.regrowChancePerYear)) continue;
+      world.tiles[i] = Tile.Forest;
+      world.wood[i] = f.woodPerTile * 0.3;
+      world.felled![i] = 0;
+      this.felledTick.delete(i);
+      world.version = (world.version ?? 0) + 1;
+    }
+  }
+
   forestOf(v: Village): number {
     let n = 0;
     for (const i of this.sim.claims.get(v.id) ?? []) if (this.sim.world.tiles[i] === Tile.Forest) n++;
@@ -184,7 +236,9 @@ export class ResourceSystem {
     }
 
     const camp = 1 + CONFIG.buildings.campBonus * this.sim.buildings.gain(v, 'camp');
-    v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + (crew.wood * r.yieldPerWorker.wood * camp) / months);
+    const cut = (crew.wood * r.yieldPerWorker.wood * camp) / months;
+    v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + cut);
+    this.fell(this.forestTilesOf(v), v.x, v.y, cut);
     for (const [id, n] of crew.sites) {
       const d = this.deposit(id)!;
       const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind]) / months);
@@ -209,6 +263,7 @@ export class ResourceSystem {
 
   /** Once a year: prospectors search the village's land for new deposits. */
   yearly(): void {
+    this.regrow();
     const r = CONFIG.resources;
     const W = this.sim.world.width;
     for (const v of this.sim.villages) {

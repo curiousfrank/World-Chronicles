@@ -235,6 +235,8 @@ function showChief(id: number): void {
     if (leading) rows.unshift({ label: 'Status', value: 'Leading the army' });
   }
   if (isChief && civ) {
+    const q = civ.consortId !== undefined ? sim.char(civ.consortId) : null;
+    rows.push({ label: q ? (q.sex === 'f' ? 'Queen' : 'King') : 'Married to', value: q && q.alive ? `${q.name} ${q.family}, ${q.age}` : 'nobody (widowed)' });
     if (civ.heirIds.length === 0) rows.push({ label: 'Heirs', value: 'none' });
     civ.heirIds.forEach((hid, i) => {
       const h = sim.char(hid);

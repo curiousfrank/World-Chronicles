@@ -84,6 +84,8 @@ export interface Civ {
   heroIds: number[];
   /** Coins in the nation's treasury at the capital, filled by taxes. */
   treasury: number;
+  /** The ruler's husband or wife, who reigns beside them as king or queen. */
+  consortId?: number;
 }
 
 export interface Village {
@@ -187,6 +189,8 @@ export type SimEvent =
   | { kind: 'sallyOut'; tick: number; villageName: string; defenders: number; attackers: number }
   | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
+  | { kind: 'outpostSpent'; tick: number; villageName: string }
+  | { kind: 'consortDied'; tick: number; civName: string; chief: CharSnap; consort: CharSnap }
   | { kind: 'outpostBurned'; tick: number; villageName: string; raider: string; what: string }
   | { kind: 'villageRevolted'; tick: number; villageName: string; oldCiv: string; newCiv: string; leader: CharSnap; wasGovernor: boolean }
   | { kind: 'civilWar'; tick: number; oldCiv: string; newCiv: string; king: CharSnap; claimant: CharSnap; seat: string; villages: number }
@@ -357,6 +361,17 @@ export class Sim {
   /** Write player actions taken while paused into the Chronicle at once. */
   flushPlayerActions(): void {
     if (this.pendingEvents.length > 0) this.flushChronicle();
+  }
+
+  /** Give a ruler a husband or wife of about their age, from another family. */
+  marry(civ: Civ): void {
+    const chief = this.char(civ.chiefId);
+    if (!chief || !chief.alive || chief.age < CONFIG.chiefs.adultAge || civ.consortId !== undefined) return;
+    const age = Math.max(CONFIG.chiefs.adultAge, chief.age + this.rng.int(-6, 4));
+    const spouse = this.newCharacter(makeFamilyName(this.rng, this.takenFamilies()), age, null);
+    spouse.sex = chief.sex === 'f' ? 'm' : 'f';
+    spouse.name = makeGivenName(this.rng, spouse.sex);
+    civ.consortId = spouse.id;
   }
 
   newCharacter(family: string, age: number, parentId: number | null): Character {
@@ -656,6 +671,17 @@ export class Sim {
         }
       }
 
+      // The consort ages and may die; a widowed ruler marries again in time.
+      const consort = civ.consortId !== undefined ? this.char(civ.consortId) : null;
+      if (consort) {
+        consort.age++;
+        if (this.rng.chance(this.deathChance(consort.age, consort))) {
+          consort.alive = false;
+          civ.consortId = undefined;
+          this.emit({ kind: 'consortDied', tick: this.tick, civName: civ.name, chief: snap(chief), consort: snap(consort) });
+        }
+      } else if (this.rng.chance(c.remarryChancePerYear)) this.marry(civ);
+
       // The chief may die of old age.
       if (this.rng.chance(this.deathChance(chief.age, chief))) {
         this.killChief(civ, 'old age');
@@ -706,6 +732,9 @@ export class Sim {
     }
     civ.chiefId = successor.id;
     civ.chiefCount++;
+    // The old ruler's widow or widower steps aside; the new ruler takes a husband or wife.
+    civ.consortId = undefined;
+    this.marry(civ);
     this.emit({
       kind: 'chiefDied',
       tick: this.tick,
@@ -742,6 +771,7 @@ export class Sim {
       treasury: 0,
     };
     this.civs.push(civ);
+    this.marry(civ);
     // They know the old kingdom well, and what it knows they know.
     this.metPairs.add(pairKey(civ.id, from.id));
     for (const k of [...this.metPairs]) {
@@ -853,6 +883,7 @@ export class Sim {
     const village = this.makeVillage(civ, name, tx, ty, band.population);
     civ.capitalId = village.id;
     this.civs.push(civ);
+    this.marry(civ);
     this.villages.push(village);
     this.claimLand(village);
     this.emit({

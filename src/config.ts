@@ -287,6 +287,7 @@ export const CONFIG = {
     chiefStartAge: [25, 40], // age range of a dropped band's chief
     heirStartAge: [6, 16], // age range of the heir a band starts with
     adultAge: 16, // heirs younger than this can't become chief
+    remarryChancePerYear: 0.25, // a widowed ruler marries again with this chance each year
     baseDeathChance: 0.004, // yearly chance to die of illness or mishap before old age
     lifespanMean: 75, // old age takes people at about this age...
     lifespanSpread: 7.5, // ...give or take this much (one standard deviation)...
@@ -506,6 +507,14 @@ export const CONFIG = {
     keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
   },
 
+  // Forests: woodcutters fell them; left alone they grow back.
+  forests: {
+    woodPerTile: 90, // timber standing on a forest tile
+    regrowPerYear: 2, // a forest tile thickens again this much a year, up to the full amount
+    regrowAfterYears: 40, // a felled tile nobody lives on turns back to forest after about this long...
+    regrowChancePerYear: 0.03, // ...with this chance each year once it has been that long
+  },
+
   // Outposts: camps away from home for what a village's own land lacks.
   outposts: {
     minPeople: 30, // a village this big may send scouts
@@ -522,6 +531,7 @@ export const CONFIG = {
     walledHolds: 40, // soldier-months it takes to break into a walled camp
     wallWood: 20, // wood a palisade round a camp costs
     wallAfterYears: 3, // a camp gets its palisade once it has stood this long
+    campReach: 3, // a logging camp cuts the woods this many tiles round it
   },
 
   // The sea: shipyards, boats and ships.

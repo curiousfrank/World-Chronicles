@@ -13,6 +13,12 @@ export interface World {
   /** Row-major tile grid: tiles[y * width + x]. */
   tiles: Uint8Array;
   type?: MapType;
+  /** Standing timber on each forest tile; woodcutters fell it, and a tile cut bare turns to open grass. */
+  wood?: Float32Array;
+  /** Tiles where a forest was cut down (stumps are drawn there). */
+  felled?: Uint8Array;
+  /** Goes up whenever a tile changes (a forest felled or grown back), so drawing can rebuild the land. */
+  version?: number;
 }
 
 type Noise2D = (x: number, y: number) => number;
@@ -148,7 +154,9 @@ export function generateWorld(seed: number, type: MapType = worldOptions.type): 
     }
   }
 
-  return { seed, width, height, tiles, type };
+  const wood = new Float32Array(width * height);
+  for (let i = 0; i < tiles.length; i++) if (tiles[i] === Tile.Forest) wood[i] = CONFIG.forests.woodPerTile;
+  return { seed, width, height, tiles, type, wood, felled: new Uint8Array(width * height), version: 0 };
 }
 
 export function tileAt(world: World, x: number, y: number): Tile {

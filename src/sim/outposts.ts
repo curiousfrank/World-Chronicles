@@ -177,7 +177,26 @@ export class OutpostSystem {
       const carried = Math.max(0.3, 1 - dist / o.carryFalloffTiles);
       const r = CONFIG.resources;
       if (p.kind === 'wood') {
-        home.store.wood = Math.min(sim.resources.cap(home, 'wood'), home.store.wood + (p.workers * r.yieldPerWorker.wood * carried * (1 - home.alarm)) / months);
+        // The woods round the camp, nearest first; once they are cut bare the camp is given up.
+        const W = sim.world.width;
+        const woods: number[] = [];
+        for (let dy = -o.campReach; dy <= o.campReach; dy++) {
+          for (let dx = -o.campReach; dx <= o.campReach; dx++) {
+            const tx = p.x + dx;
+            const ty = p.y + dy;
+            if (tx < 0 || ty < 0 || tx >= W || ty >= sim.world.height) continue;
+            const i = ty * W + tx;
+            if (sim.world.tiles[i] === Tile.Forest && (sim.owner[i] === 0 || sim.owner[i] === home.id)) woods.push(i);
+          }
+        }
+        if (woods.length === 0) {
+          this.outposts = this.outposts.filter((x) => x !== p);
+          sim.emit({ kind: 'outpostSpent', tick: sim.tick, villageName: home.name });
+          continue;
+        }
+        const cut = (p.workers * r.yieldPerWorker.wood * (1 - home.alarm)) / months;
+        sim.resources.fell(woods, p.x, p.y, cut);
+        home.store.wood = Math.min(sim.resources.cap(home, 'wood'), home.store.wood + cut * carried);
       } else {
         const d = sim.resources.deposit(p.depositId);
         if (!d || d.spentTick >= 0) {
