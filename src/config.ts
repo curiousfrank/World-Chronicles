@@ -970,6 +970,30 @@ export const CONFIG = {
     engineLingerSubsteps: 12, // a finished or stuck engine is left standing this long
   },
 
+  // Empty towns: what is left standing, who gives up and leaves, and who moves back in.
+  ruins: {
+    crumbleYears: 60, // an empty town has fallen in completely after this long
+    roomShare: 1.3, // newcomers patch up roofs for this many times their number
+    staffShare: 1, // ...and run the workshops their numbers would call for
+    fieldsBack: 1, // old fields brought back: one for every ten newcomers
+    settlerPull: 0.6, // settlers looking for a site favour a ruin this much
+    hardYearsToLeave: 4, // years of famine or misery in a row before a small town gives up...
+    leaveMaxPeople: 80, // ...if it has no more people than this...
+    leaveMoodBelow: 25, // (a year this miserable counts as hard)
+    sisterTiles: 80, // ...and a town of its own people this close to go to
+  },
+
+  // Outlaws who take over an empty town: a lawless town, shunned until it proves itself.
+  outlaws: {
+    takeRuinRogues: 10, // a camp this big moves into an empty town...
+    takeRuinTiles: 25, // ...this close
+    stigmaStart: 100,
+    stigmaDecayPerYear: 2.5, // about forty years to be thought of as a lawful realm
+    noTradeAbove: 40, // other peoples will not trade with it while its name is this black
+    lawfulBelow: 40, // below this the Chronicle says others have begun to deal with it
+    warPerStigma: 0.0008, // added to a neighbour's yearly chance of war on it, per point
+  },
+
   // Town watches: a few armed townsfolk walking a round of the outskirts, fields and work camps.
   patrols: {
     men: 2, // walk each round...

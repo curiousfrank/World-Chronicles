@@ -463,6 +463,7 @@ const WAR_CAUSE: Record<string, (e: Ev<'warDeclared'>) => string> = {
   brave: (e) => `${titled(e.attackerChief)}, eager for glory, `,
   hungry: (e) => `With empty stores and no land to spare, ${full(e.attackerChief)} of ${e.attacker} `,
   rivalry: (e) => `Old quarrels at the border boiled over, and ${full(e.attackerChief)} of ${e.attacker} `,
+  outlaws: (e) => `Sick of the cutthroats of ${e.defender} on the roads, ${full(e.attackerChief)} of ${e.attacker} `,
 };
 
 const WAR_DECLARED: Template<Ev<'warDeclared'>>[] = [

@@ -64,6 +64,7 @@ const PAVE_LIGHT = rgb('#a89a86');
 const ASH = rgb('#3a3430');
 const ARROW_SHAFT = rgb('#c9a36a');
 const ROCK_GREY = rgb('#8d8a82');
+const RUBBLE = rgb('#6f6a5f');
 const ARROW_TIP = rgb('#3d3b38');
 const ARROW_FLETCH = rgb('#f4efe2');
 const STONE = rgb('#a29c90');
@@ -687,6 +688,7 @@ export class Renderer3D {
     this.addCaravans(sim);
     this.addAnimals(sim);
     for (const vil of visibleVillages) this.addHuts(sim, vil, night);
+    this.addRuins(sim, night);
     // Work sites, fields and pastures reach well past the town, so look further out for their villages.
     const reach = Math.max(120, 14 * this.camera.tilePx);
     for (const vil of sim.villages) if (this.onScreen(vil.x + 0.5, vil.y + 0.5, reach)) this.addWorkSites(sim, vil);
@@ -757,6 +759,58 @@ export class Renderer3D {
     this.gl.render(this.scene, camera.three);
 
     this.drawOverlay(sim, dtSeconds);
+  }
+
+  /**
+   * Empty towns: houses standing roofless or fallen in, more of them as the years go by, stumps of
+   * the old walls, and heaps of rubble where the workshops stood. A town that has moved back in
+   * covers the old houses it has patched up; the rest stay ruined.
+   */
+  private addRuins(sim: Sim, night: number): void {
+    const b = this.cubes;
+    const k = CONFIG.voxel.hutScale;
+    for (const r of sim.ruins.ruins) {
+      if (!this.onScreen(r.x + 0.5, r.y + 0.5) && !this.onScreen(r.x + 6, r.y + 6) && !this.onScreen(r.x - 6, r.y - 6)) continue;
+      const taker = r.takenById !== undefined ? sim.village(r.takenById) : undefined;
+      const skip = taker ? housesDrawn(sim, taker) : 0;
+      const standing = sim.ruins.standing(r);
+      // Which houses have gone first: a fixed scatter, so they fall one by one rather than all at once.
+      const order = r.houses.map((_, i) => i).sort((a, c) => ((a * 7919 + r.id * 13) % 97) - ((c * 7919 + r.id * 13) % 97));
+      const gone = new Set(order.slice(standing));
+      for (let i = skip; i < r.houses.length; i++) {
+        const [x, z] = r.houses[i];
+        const g = this.groundAt(x, z);
+        if (gone.has(i)) {
+          // Only a low mound of rubble and weeds is left.
+          b.box(x, g + 0.03 * k, z, 0.4 * k, 0.06 * k, 0.36 * k, RUBBLE);
+          continue;
+        }
+        const ox = x - (r.x + 0.5);
+        const oz = z - (r.y + 0.5);
+        const yaw = Math.abs(ox) > Math.abs(oz) ? (ox > 0 ? Math.PI / 2 : -Math.PI / 2) : oz > 0 ? 0 : Math.PI;
+        // Fresh ruins still have their roofs, dark and sagging; older ones are bare frames.
+        const fallen = ((i * 31 + r.id) % 10) / 10 < r.decay * 2.2;
+        this.addHouse(x, g, z, yaw, k, RUBBLE, night * 0, i, 0, fallen ? 3 : 2);
+      }
+      // The walls: broken stumps, fewer as they are carted off or fall.
+      for (let j = 0; j < r.walls.length; j++) {
+        const w = r.walls[j];
+        if (((j * 37 + r.id * 11) % 100) / 100 < r.decay * 1.4) continue;
+        const x = w.x + 0.5;
+        const z = w.y + 0.5;
+        const g = this.groundAt(x, z);
+        const h = (0.15 + ((j * 13) % 5) * 0.06) * (1 - r.decay * 0.6);
+        if (r.wallLevel === 2) b.box(x, g + h / 2, z, 0.8, h, 0.8, j % 2 ? STONE : STONE_LIGHT);
+        else for (let q = 0; q < 3; q++) if ((j + q) % 2 === 0) b.box(x - 0.3 + q * 0.3, g + h / 2, z, 0.13, h, 0.13, LOG_DARK);
+      }
+      // Workshops and halls: heaps of rubble and a fallen beam.
+      for (const w of r.buildings) {
+        if (taker && sim.buildings.has(taker, w.id)) continue;
+        const g = this.groundAt(w.x, w.y);
+        b.box(w.x, g + 0.06, w.y, 0.55, 0.12, 0.5, RUBBLE);
+        b.box(w.x + 0.1, g + 0.15, w.y - 0.05, 0.08, 0.08, 0.6, LOG_DARK, 0.7);
+      }
+    }
   }
 
   private addHuts(sim: Sim, vil: Village, night: number): void {
@@ -2815,6 +2869,25 @@ export class Renderer3D {
       ctx.fillText(text, c.x, c.y - 4);
       // A gold star before the name of each capital.
       if (isCapital) drawStar(ctx, c.x - ctx.measureText(text).width / 2 - fontPx * 0.65, c.y - 4 - fontPx * 0.45, fontPx * 0.5);
+    }
+
+    // Ruins, by name.
+    if (camera.tilePx >= CONFIG.view.allLabelsTilePx) {
+      for (const r of sim.ruins.ruins) {
+        if (r.takenById !== undefined) continue;
+        const c = camera.worldToScreen(r.x + 0.5, r.y + 0.5, this.groundAt(r.x, r.y) + 1.2);
+        if (c.x < -100 || c.y < -20 || c.x > W + 100 || c.y > H + 20) continue;
+        const fontPx = Math.max(10, Math.min(14, camera.tilePx * 0.8));
+        ctx.font = `italic 600 ${fontPx}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        const text = `Ruins of ${r.name}`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+        ctx.strokeText(text, c.x, c.y - 4);
+        ctx.fillStyle = '#d9d2c3';
+        ctx.fillText(text, c.x, c.y - 4);
+      }
     }
 
     // Name tags over chiefs and heroes in the field.

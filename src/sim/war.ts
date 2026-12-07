@@ -286,7 +286,11 @@ export class WarSystem {
         const a = this.strength(civ);
         const b = this.strength(other);
         if (a === 0 || b === 0 || a / b > w.maxStrengthRatio || b / a > w.maxStrengthRatio) continue;
-        const { chance, cause } = this.warChance(civ);
+        const wc = this.warChance(civ);
+        // An outlaw town is fair game: rulers are quicker to march on it.
+        const stain = other.stigma ?? 0;
+        const chance = wc.chance + stain * CONFIG.outlaws.warPerStigma;
+        const cause = stain > CONFIG.outlaws.lawfulBelow && sim.rng.chance(0.5) ? 'outlaws' : wc.cause;
         if (sim.rng.chance(chance)) {
           this.declare(civ, other, cause);
           break;

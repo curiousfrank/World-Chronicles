@@ -176,6 +176,23 @@ export class BanditSystem {
         }
       }
     }
+    // A big camp near an empty town moves in and makes it its own: a lawless town.
+    if (sim.tick % 12 === 6) {
+      const O = CONFIG.outlaws;
+      for (const camp of this.camps) {
+        if (camp.rogues < O.takeRuinRogues || this.posses.some((p) => p.campId === camp.id)) continue;
+        const ruin = sim.ruins.near(camp.x, camp.y, O.takeRuinTiles).sort((a, c) => Math.hypot(a.x - camp.x, a.y - camp.y) - Math.hypot(c.x - camp.x, c.y - camp.y))[0];
+        if (!ruin || sim.owner[ruin.y * sim.world.width + ruin.x] !== 0) continue;
+        if (!sim.outlawsTakeRuin(camp.name, camp.rogues, ruin)) continue;
+        // Their captives are let go, and the ships are burned or sold.
+        for (const c of camp.captives) this.free(c);
+        camp.captives = [];
+        camp.rogues = 0;
+        this.ships = this.ships.filter((s) => s.campId !== camp.id);
+        this.camps = this.camps.filter((c) => c !== camp);
+        break;
+      }
+    }
     // Camps with nobody left are abandoned; their captives walk home.
     for (const camp of this.camps) if (camp.rogues <= 0) this.breakUp(camp, null);
     this.camps = this.camps.filter((c) => c.rogues > 0);

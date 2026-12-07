@@ -385,6 +385,9 @@ export class TradeSystem {
   canTrade(a: Village, b: Village): boolean {
     if (a.civId === b.civId) return true;
     if (this.sim.war.enemyOf(a.civId) === b.civId) return false;
+    // Nobody deals with a town of outlaws until it has made something of its name.
+    const O = CONFIG.outlaws;
+    if ((this.sim.civ(a.civId)?.stigma ?? 0) > O.noTradeAbove || (this.sim.civ(b.civId)?.stigma ?? 0) > O.noTradeAbove) return false;
     return this.sim.metPairs.has(pairKey(a.civId, b.civId)) && this.sim.knowsOf(a.civId, b);
   }
 

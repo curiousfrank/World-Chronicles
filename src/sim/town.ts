@@ -139,6 +139,15 @@ export function reserveLot(sim: Sim, v: Village, skip: number): [number, number]
   return p;
 }
 
+/** Set aside this very lot (a building already standing there). */
+export function reserveExact(sim: Sim, v: Village, p: [number, number]): void {
+  const reserved = reservedOf(sim);
+  let taken = reserved.get(v.id);
+  if (!taken) reserved.set(v.id, (taken = new Set()));
+  taken.add(lotKey(p));
+  freeCache.delete(v.id);
+}
+
 /** Give back a building's lot (the building is gone). */
 export function releaseLot(sim: Sim, v: Village, p: [number, number]): void {
   reservedOf(sim).get(v.id)?.delete(lotKey(p));

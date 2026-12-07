@@ -12,6 +12,7 @@ import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { FireSystem } from './fire';
 import { PatrolSystem } from './patrols';
+import { RuinSystem, type Ruin } from './ruins';
 import { BanditSystem } from './bandits';
 import { WarSystem, pairKey } from './war';
 import { FortSystem } from './forts';
@@ -95,6 +96,8 @@ export interface Civ {
   treasury: number;
   /** The ruler's husband or wife, who reigns beside them as king or queen. */
   consortId?: number;
+  /** Founded by outlaws: how far other rulers distrust it (0 to 100); it fades year by year. */
+  stigma?: number;
 }
 
 export interface Village {
@@ -153,6 +156,10 @@ export interface Village {
   penAt: number;
   /** Its founders have cleared their first fields. */
   firstFields?: boolean;
+  /** Years of famine or misery in a row. */
+  hardYears?: number;
+  /** Had a famine this year. */
+  famished?: boolean;
   /** The furthest its houses have ever reached from the square (tiles). */
   reach?: number;
   /** Its haul carts have a horse team: loads reach town faster. */
@@ -264,6 +271,7 @@ export class Sim {
   readonly fire: FireSystem;
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
+  readonly ruins: RuinSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
   readonly outposts: OutpostSystem;
@@ -364,6 +372,7 @@ export class Sim {
     this.fire = new FireSystem(this);
     this.bandits = new BanditSystem(this);
     this.patrols = new PatrolSystem(this);
+    this.ruins = new RuinSystem(this);
   }
 
   /**
@@ -483,6 +492,9 @@ export class Sim {
       this.loyalty.yearly();
       this.migrate();
       this.leaveCrowdedTowns();
+      this.abandonHardTowns();
+      this.ruins.yearly();
+      this.outlawsYearly();
       this.buildings.yearly();
       this.plagueYear();
       this.studyYear();
@@ -911,6 +923,7 @@ export class Sim {
       v.population -= deaths;
       v.deathsThisYear += deaths;
       v.food = 0;
+      v.famished = true;
       this.emit({ kind: 'famine', tick: this.tick, villageId: v.id, villageName: v.name, deaths });
     }
 
@@ -1015,12 +1028,14 @@ export class Sim {
     // Nobody left.
     if (v.population <= 0) {
       v.population = 0;
-      this.removeVillage(v, 'starved');
+      this.removeVillage(v, v.food <= 0.5 ? 'starved' : 'emptied');
     }
   }
 
   /** A village has died out. Its civilization may move its capital, or end. */
   removeVillage(v: Village, cause: string): void {
+    // What it built is left standing, empty.
+    this.ruins.leave(v);
     this.villages = this.villages.filter((x) => x !== v);
     this.releaseClaims(v.id);
     this.war.forgetVillage(v.id);
@@ -1033,7 +1048,8 @@ export class Sim {
     this.buildings.forgetVillage(v.id);
     this.fire.forget(v.id);
     const civ = this.civ(v.civId);
-    this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
+    // (A town its people walked away from has already been told of.)
+    if (cause !== 'left') this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;
     const remaining = this.villages.filter((x) => x.civId === civ.id);
     if (remaining.length === 0) {
@@ -1295,13 +1311,15 @@ export class Sim {
       heroIds: [],
       treasury: 0,
     };
-    const village = this.makeVillage(civ, name, tx, ty, band.population);
+    const ruin = this.ruins.at(tx, ty);
+    const village = this.makeVillage(civ, this.ruinName(ruin) ?? name, tx, ty, band.population);
     civ.capitalId = village.id;
     this.civs.push(civ);
     this.marry(civ);
     this.villages.push(village);
     this.levelSite(village);
     this.claimLand(village);
+    if (ruin) this.moveIntoRuin(ruin, village, 'wanderers');
     this.emit({
       kind: 'villageFounded',
       tick: this.tick,
@@ -1312,6 +1330,87 @@ export class Sim {
       population: village.population,
       terrain: TILE_NAMES[tileAt(this.world, tx, ty)],
     });
+  }
+
+  /** Newcomers keep the old name of the ruin they move into, if nobody else has taken it. */
+  private ruinName(r: Ruin | undefined): string | null {
+    return r && !this.takenPlaceNames().has(r.name) ? r.name : null;
+  }
+
+  private moveIntoRuin(r: Ruin, v: Village, who: string): void {
+    const got = this.ruins.resettle(r, v);
+    const years = Math.round((this.tick - r.abandonedTick) / CONFIG.time.ticksPerYear);
+    this.emit({ kind: 'roadNews', tick: this.tick, text: `Settlers from ${who} moved into the ruins of ${r.name}, empty for ${years} year${years === 1 ? '' : 's'}, and patched up ${got.houses} hut${got.houses === 1 ? '' : 's'}${got.buildings > 0 ? ` and ${got.buildings} of its old workshops` : ''}.` });
+  }
+
+  /**
+   * A small town that has had hard year after hard year (famine, or deep misery) gives up: its
+   * people pack up together and walk to a better town of their own people, leaving it in ruins.
+   */
+  private abandonHardTowns(): void {
+    const R = CONFIG.ruins;
+    for (const v of [...this.villages]) {
+      const hungry = !!v.famished;
+      const hard = hungry || v.mood < R.leaveMoodBelow;
+      v.famished = false;
+      v.hardYears = hard ? (v.hardYears ?? 0) + 1 : 0;
+      if (v.hardYears < R.hardYearsToLeave || v.population > R.leaveMaxPeople || this.war.besieged(v)) continue;
+      const civ = this.civ(v.civId);
+      if (!civ || civ.capitalId === v.id) continue;
+      let to: Village | null = null;
+      let best = Infinity;
+      for (const o of this.villagesOf(v.civId)) {
+        if (o === v || o.mood <= v.mood || (o.hardYears ?? 0) > 0) continue;
+        const d = dist(o, v);
+        if (d <= R.sisterTiles && d < best) {
+          best = d;
+          to = o;
+        }
+      }
+      if (!to) continue;
+      const why = hungry ? 'years of hunger' : 'years of misery';
+      this.emit({ kind: 'roadNews', tick: this.tick, text: `After ${v.hardYears} ${why}, the last ${v.population === 1 ? 'soul' : `${v.population} people`} of ${v.name} packed what they could carry and walked to ${to.name}, leaving their homes empty.` });
+      to.population += v.population;
+      v.population = 0;
+      this.removeVillage(v, 'left');
+    }
+  }
+
+  /**
+   * Outlaws who find an empty town near their camp move in: a lawless town, its own people,
+   * shunned by other rulers until, over the years, it proves itself.
+   */
+  outlawsTakeRuin(campName: string, rogues: number, r: Ruin): Village | null {
+    if (this.villages.length >= CONFIG.expansion.maxVillagesInWorld) return null;
+    const O = CONFIG.outlaws;
+    const colors = CONFIG.villages.colors;
+    const color = colors[this.colorIndex++ % colors.length];
+    const name = this.ruinName(r) ?? makePlaceName(this.rng, this.takenPlaceNames());
+    const chief = this.newCharacter(makeFamilyName(this.rng, this.takenFamilies()), this.rng.int(25, 45), null);
+    chief.trait = 'cruel';
+    const civ: Civ = { id: this.nextId++, name, color, capitalId: -1, chiefId: chief.id, heirIds: [], alive: true, foundedTick: this.tick, chiefCount: 1, villagesFounded: 1, heroIds: [], treasury: 0, stigma: O.stigmaStart };
+    const village = this.makeVillage(civ, name, r.x, r.y, rogues);
+    civ.capitalId = village.id;
+    this.civs.push(civ);
+    this.villages.push(village);
+    this.levelSite(village);
+    this.claimLand(village);
+    this.ruins.resettle(r, village);
+    this.emit({ kind: 'roadNews', tick: this.tick, text: `The outlaws of ${campName} moved into the empty ruins of ${r.name}. ${chief.name} ${chief.family} rules it now: a lawless town that other rulers want nothing to do with.` });
+    return village;
+  }
+
+  /** The stain on an outlaw town's name fades with the years. */
+  private outlawsYearly(): void {
+    const O = CONFIG.outlaws;
+    for (const civ of this.livingCivs()) {
+      if (!civ.stigma) continue;
+      const before = civ.stigma;
+      civ.stigma = Math.max(0, civ.stigma - O.stigmaDecayPerYear);
+      if (before >= O.lawfulBelow && civ.stigma < O.lawfulBelow) {
+        this.emit({ kind: 'roadNews', tick: this.tick, text: `${Math.round((this.tick - civ.foundedTick) / CONFIG.time.ticksPerYear)} years after outlaws founded it, other rulers began to deal with ${civ.name} as a true realm, and its merchants were welcome in their markets.` });
+      }
+    }
   }
 
   private takenPlaceNames(): Set<string> {
@@ -1515,7 +1614,9 @@ export class Sim {
         let ore = 0;
         for (const m of metals) if (Math.abs(m.x - n.x) <= reach && Math.abs(m.y - n.y) <= reach) ore++;
         const food = this.freeFood(n.x, n.y, e.claimRadiusStart);
-        const score = food * (1 + e.metalPull * Math.min(ore, 4)) - straight * 0.5;
+        let score = food * (1 + e.metalPull * Math.min(ore, 4)) - straight * 0.5;
+        // An empty town to move into: houses and fields half ready.
+        if (this.ruins.at(n.x, n.y)) score = (Math.max(0, score) + 5) * (1 + CONFIG.ruins.settlerPull);
         if (score > bestScore) {
           bestScore = score;
           best = n;
@@ -1563,11 +1664,13 @@ export class Sim {
       return;
     }
     const from = band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined;
-    const village = this.makeVillage(civ, makePlaceName(this.rng, this.takenPlaceNames()), tx, ty, band.population);
+    const ruin = this.ruins.at(tx, ty);
+    const village = this.makeVillage(civ, this.ruinName(ruin) ?? makePlaceName(this.rng, this.takenPlaceNames()), tx, ty, band.population);
     this.villages.push(village);
     this.levelSite(village);
     civ.villagesFounded++;
     this.claimLand(village);
+    if (ruin) this.moveIntoRuin(ruin, village, from?.name ?? civ.name);
     this.emit({
       kind: 'colonyFounded',
       tick: this.tick,
