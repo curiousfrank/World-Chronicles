@@ -273,6 +273,7 @@ export const CONFIG = {
     stoneHp: 160, // ...and of stone wall
     gateShare: 0.6, // gates are weaker than walls
     towerShare: 1.5, // towers are stronger
+    gateSpacing: 8, // no two gates closer than this many tiles
     gateCallTiles: 1.6, // a gate opens when its own soldiers come this close
     gateEnemyTiles: 2.5, // ...but stays shut (or slams shut) with enemies this close
     gateOpenPerSubstep: 0.34, // gates take a few turns to swing open, and to close

@@ -452,6 +452,7 @@ export class Renderer3D {
     const night = this.actors.darkness;
     this.cubes.begin();
     this.glow.begin();
+    this.fortsDrawn.clear();
     for (const vil of visibleVillages) this.addHuts(sim, vil, night);
     for (const vil of visibleVillages) this.addVillagers(vil);
     for (const b of sim.bands) {
@@ -591,10 +592,14 @@ export class Renderer3D {
       if (done > 0.6) b.box(sx, g + 0.39 * k, sz, 0.62 * done * k, 0.08 * k, 0.56 * done * k, THATCH_DARK);
     }
     const fort = sim.forts.fortOf(vil);
-    if (fort) this.addFort(fort);
+    // Towns sharing walls draw them once a frame.
+    if (fort && !this.fortsDrawn.has(fort.id)) {
+      this.fortsDrawn.add(fort.id);
+      this.addFort(fort);
+    }
     // A flag pole in the middle of the village (on top of the keep, if it has one).
     let g = this.groundAt(cx, cy);
-    if (fort?.keep) {
+    if (sim.forts.hasKeep(vil)) {
       b.box(cx, g + 0.9, cy, 0.86, 1.8, 0.86, STONE);
       b.box(cx, g + 1.82, cy, 0.96, 0.06, 0.96, STONE_DARK);
       for (const [mx, mz] of [[-0.38, -0.38], [0, -0.38], [0.38, -0.38], [-0.38, 0], [0.38, 0], [-0.38, 0.38], [0, 0.38], [0.38, 0.38]]) b.box(cx + mx, g + 1.94, cy + mz, 0.18, 0.18, 0.18, STONE);
@@ -614,9 +619,8 @@ export class Renderer3D {
       const x = t.x + 0.5;
       const z = t.y + 0.5;
       const g = this.groundAt(x, z);
-      const corner = Math.abs(t.gx) === fort.ring && Math.abs(t.gy) === fort.ring;
-      // Walls on the east and west sides run north-south; the rest run east-west.
-      const alongZ = Math.abs(t.gx) === fort.ring && !corner;
+      const corner = t.corner;
+      const alongZ = t.alongZ;
       const yaw = alongZ ? Math.PI / 2 : 0;
       // Offset along the wall, turned to the right side.
       const at = (u: number): [number, number] => (alongZ ? [x, z + u] : [x + u, z]);
@@ -665,8 +669,8 @@ export class Renderer3D {
           // Two doors on hinges, swinging in toward the town.
           const ux = alongZ ? 0 : 1;
           const uz = alongZ ? 1 : 0;
-          const nx = alongZ ? -Math.sign(t.gx) : 0;
-          const nz = alongZ ? 0 : -Math.sign(t.gy);
+          const nx = alongZ ? t.inX : 0;
+          const nz = alongZ ? 0 : t.inY;
           const th = open * 1.45;
           for (const side of [-1, 1]) {
             const hx = x + side * 0.33 * ux;
@@ -781,6 +785,8 @@ export class Renderer3D {
   private reels = new Map<number, { t0: number; dx: number; dy: number; hit: number }>();
   /** Spear thrusts in progress: when each started, by soldier id. */
   private strikes = new Map<number, { t0: number; at: number }>();
+
+  private fortsDrawn = new Set<number>();
 
   /** Arrows in flight, and spent ones stuck in the ground. Real-time start of each, by arrow id. */
   private arrowStarts = new Map<number, number>();

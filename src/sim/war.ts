@@ -698,7 +698,7 @@ export class WarSystem {
         if (gate) add('ram', gate);
       }
       if (fort.level === 2 && war.assaultMonths >= f.siegeTowerAfterMonths && !mine.some((e) => e.kind === 'tower')) {
-        const wall = nearest((t) => !t.gate && !t.tower && !(Math.abs(t.gx) === fort.ring && Math.abs(t.gy) === fort.ring));
+        const wall = nearest((t) => !t.gate && !t.tower && !t.corner);
         if (wall) add('tower', wall);
       }
     }
@@ -732,10 +732,10 @@ export class WarSystem {
       e.docked = true;
       if (e.kind === 'ram') {
         e.lastStrike = this.substep;
-        if (sim.forts.damage(wt.tile, f.ramDamage)) this.breach(war, wt.fort.villageId, wt.tile.gate, wt.fort.level === 2);
+        if (sim.forts.damage(wt.tile, f.ramDamage)) this.breach(war, war.targetId, wt.tile.gate, wt.fort.level === 2);
       } else if (++e.doneFor >= f.siegeTowerDockSubsteps) {
         // The bridge is down: the wall here no longer holds anyone back.
-        if (sim.forts.damage(wt.tile, wt.tile.hp)) this.breach(war, wt.fort.villageId, false, true);
+        if (sim.forts.damage(wt.tile, wt.tile.hp)) this.breach(war, war.targetId, false, true);
       }
     }
     this.engines = this.engines.filter((e) => e.doneFor < f.engineLingerSubsteps);
@@ -793,14 +793,14 @@ export class WarSystem {
     const w = sim.forts.at(tx, ty);
     if (!w) return;
     // Our own gate: wait for it to open.
-    if (sim.village(w.fort.villageId)?.civId === s.civId) return;
+    if (w.fort.civId === s.civId) return;
     s.state = 'assault';
     s.wallX = tx + 0.5;
     s.wallY = ty + 0.5;
     s.lastStrike = this.substep;
     const f = CONFIG.forts;
     const blow = sim.rng.int(CONFIG.war.damage[0], CONFIG.war.damage[1]) * f.soldierWallDamage;
-    if (sim.forts.damage(w.tile, blow)) this.breach(war, w.fort.villageId, w.tile.gate, w.fort.level === 2);
+    if (sim.forts.damage(w.tile, blow)) this.breach(war, war.targetId, w.tile.gate, w.fort.level === 2);
   }
 
   /** Is an army at war with this village's people trying to take it? */
@@ -1189,10 +1189,11 @@ export class WarSystem {
     const wasCapital = loser.capitalId === v.id;
     sim.emit({ kind: 'villageCaptured', tick: sim.tick, villageName: v.name, winner: winner.name, loser: loser.name, winnerChief: snap(sim.char(winner.chiefId)), sacked, wasCapital });
 
-    // The village changes hands.
+    // The village changes hands, and the walls are redrawn around both peoples' towns.
     v.civId = winner.id;
     v.color = winner.color;
     sim.claimVersion++;
+    sim.forts.refresh();
     // Soldiers who called it home now belong to nowhere: send them to their nearest village.
     for (const s of this.soldiers) if (s.homeId === v.id && s.civId === loser.id) s.homeId = -1;
 

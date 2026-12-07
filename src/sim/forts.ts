@@ -1,17 +1,20 @@
 // Town defences: wooden palisades and watch towers, then stone walls, towers
 // and a keep, raised as a town grows. Pure logic: no drawing.
 //
-// A town's wall is a square ring of tiles just outside its houses, with a gate
-// where each of the main streets leaves town. Nobody walks through a wall.
-// The owners pass their gates; enemies must batter a gate down first. Gaps
-// where the ring meets water, mountains or a neighbouring town stay open.
+// Each fortified town encloses a square around its houses. Where towns of the
+// same nation meet or overlap, their squares join into one walled area and
+// the walls between them come down, so they share a single outer wall. Walls
+// stand on the outer edge of that area, with a gate where a town's main
+// streets leave it and towers at the corners. Nobody walks through a wall,
+// and a gate must swing fully open before anyone can pass. Gaps where the
+// wall meets water, mountains or another nation's land stay open.
 //
 // For now a town fortifies itself by size and age. Once nations research
 // technologies, these steps will need the right technology too.
 
 import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
-import { housesDrawn, houseSpot, townLots } from './town';
+import { housesDrawn, houseSpot } from './town';
 import { walkable } from './world';
 
 /** 0 none, 1 wooden palisade, 2 stone walls. */
@@ -20,11 +23,15 @@ export type WallLevel = 0 | 1 | 2;
 export interface WallTile {
   x: number;
   y: number;
-  /** Offset from the town square, for drawing the right way round. */
-  gx: number;
-  gy: number;
+  /** An outer or inner corner of the walled area. */
+  corner: boolean;
+  /** The wall runs north-south (along the map's y axis) rather than east-west. */
+  alongZ: boolean;
+  /** Which way is into town from this tile (-1, 0 or 1 on each axis). */
+  inX: number;
+  inY: number;
   gate: boolean;
-  /** A tower at a corner of the ring. */
+  /** A tower at a corner. */
   tower: boolean;
   hp: number;
   maxHp: number;
@@ -34,27 +41,44 @@ export interface WallTile {
   openPrev: number;
 }
 
+/** One walled area: a town, or several towns of a nation behind shared walls. */
 export interface Fort {
-  villageId: number;
+  id: number;
+  civId: number;
+  villageIds: number[];
+  level: WallLevel;
+  towers: boolean;
+  tiles: WallTile[];
+}
+
+/** What a single town has built. */
+interface TownWorks {
   level: WallLevel;
   towers: boolean;
   keep: boolean;
-  /** How far the ring stands from the square (in tiles, square distance). */
   ring: number;
-  tiles: WallTile[];
 }
 
 export class FortSystem {
   readonly forts = new Map<number, Fort>();
+  /** Village id -> the walled area it lies in. */
+  private byVillage = new Map<number, Fort>();
+  private works = new Map<number, TownWorks>();
   /** Tile index -> wall tile, for blocking movement. */
   private byTile = new Map<number, { fort: Fort; tile: WallTile }>();
-  /** Goes up whenever any wall is built or moved, so march maps are redrawn. */
+  private nextFortId = 1;
+  /** Goes up whenever any wall is built, moved or broken, so march maps are redrawn. */
   version = 0;
 
   constructor(private sim: Sim) {}
 
   fortOf(v: Village): Fort | undefined {
-    return this.forts.get(v.id);
+    return this.byVillage.get(v.id);
+  }
+
+  /** Does this town have a stone keep? */
+  hasKeep(v: Village): boolean {
+    return this.works.get(v.id)?.keep ?? false;
   }
 
   /** The wall tile at a map tile, if any. */
@@ -87,8 +111,6 @@ export class FortSystem {
   gates(soldiers: readonly { x: number; y: number; civId: number; hp: number }[]): void {
     const g = CONFIG.forts;
     for (const f of this.forts.values()) {
-      const v = this.sim.village(f.villageId);
-      if (!v) continue;
       for (const t of f.tiles) {
         if (!t.gate || t.hp <= 0) continue;
         const cx = t.x + 0.5;
@@ -101,7 +123,7 @@ export class FortSystem {
           const dy = s.y - cy;
           if (Math.abs(dx) > g.gateEnemyTiles || Math.abs(dy) > g.gateEnemyTiles) continue;
           const d = Math.hypot(dx, dy);
-          if (s.civId === v.civId) {
+          if (s.civId === f.civId) {
             if (d <= g.gateCallTiles) friend = true;
           } else if (d <= g.gateEnemyTiles) foe = true;
         }
@@ -125,36 +147,62 @@ export class FortSystem {
   yearly(): void {
     const sim = this.sim;
     const f = CONFIG.forts;
-    for (const id of [...this.forts.keys()]) if (!sim.village(id)) this.remove(id);
+    let changed = false;
+    for (const id of [...this.works.keys()]) {
+      if (!sim.village(id)) {
+        this.works.delete(id);
+        changed = true;
+      }
+    }
     for (const v of sim.villages) {
       const civ = sim.civ(v.civId);
       const age = (sim.tick - v.foundedTick) / CONFIG.time.ticksPerYear;
       const level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears ? 2 : v.huts >= f.palisadeHuts ? 1 : 0;
       const towers = level > 0 && v.huts >= f.towerHuts;
       const keep = level === 2 && civ?.capitalId === v.id && v.huts >= f.keepHuts;
-      const old = this.forts.get(v.id);
+      const old = this.works.get(v.id);
       const besieged = sim.war.besieged(v);
       if (level === 0) {
-        if (old) this.remove(v.id);
-        continue;
-      }
-      const ring = this.ringFor(v);
-      if (old && old.level >= level && old.ring === ring && old.towers === towers && old.keep === keep) {
-        // Mend the walls in peacetime.
-        if (!besieged) for (const t of old.tiles) if (t.hp < t.maxHp) {
-          if (t.hp <= 0) this.version++;
-          t.hp = t.maxHp;
+        if (old) {
+          this.works.delete(v.id);
+          changed = true;
         }
         continue;
       }
+      const ring = this.ringFor(v);
+      if (old && old.level >= level && old.ring === ring && old.towers === towers && old.keep === keep) continue;
       if (besieged && old) continue; // no building works under siege
-      const lvl: WallLevel = old ? (Math.max(old.level, level) as WallLevel) : level;
-      this.build(v, lvl, ring, towers || !!old?.towers, keep || !!old?.keep);
-      const what = !old ? 'palisade' : lvl > old.level ? 'stoneWalls' : keep && !old.keep ? 'keep' : towers && !old.towers ? 'towers' : null;
+      const now: TownWorks = {
+        level: old ? (Math.max(old.level, level) as WallLevel) : level,
+        towers: towers || !!old?.towers,
+        keep: keep || !!old?.keep,
+        ring,
+      };
+      this.works.set(v.id, now);
+      changed = true;
+      const what = !old ? 'palisade' : now.level > old.level ? 'stoneWalls' : now.keep && !old.keep ? 'keep' : null;
       // Only the bigger works make the Chronicle: a capital's first palisade, stone walls, a keep.
       const worthTelling = what === 'stoneWalls' || what === 'keep' || (what === 'palisade' && civ?.capitalId === v.id);
       if (what && worthTelling && civ) sim.emit({ kind: 'fortBuilt', tick: sim.tick, villageName: v.name, civName: civ.name, what });
     }
+    if (changed) this.rebuild();
+    // Mend the walls of towns at peace.
+    for (const fort of this.forts.values()) {
+      const atWar = fort.villageIds.some((id) => {
+        const v = sim.village(id);
+        return !!v && sim.war.besieged(v);
+      });
+      if (atWar) continue;
+      for (const t of fort.tiles) if (t.hp < t.maxHp) {
+        if (t.hp <= 0) this.version++;
+        t.hp = t.maxHp;
+      }
+    }
+  }
+
+  /** A town changed hands: walls are redrawn for both nations. */
+  refresh(): void {
+    this.rebuild();
   }
 
   /** The ring just outside the town's houses. */
@@ -168,54 +216,172 @@ export class FortSystem {
     return Math.min(CONFIG.town.maxRadius + 1, r + 1);
   }
 
-  private build(v: Village, level: WallLevel, ring: number, towers: boolean, keep: boolean): void {
+  /** Work out every nation's walled areas from what its towns have built. */
+  private rebuild(): void {
     const sim = this.sim;
-    const f = CONFIG.forts;
-    this.remove(v.id);
-    const fort: Fort = { villageId: v.id, level, towers, keep, ring, tiles: [] };
-    const hp = level === 2 ? f.stoneHp : f.palisadeHp;
     const W = sim.world.width;
-    // Lots of this town, to check a ring tile is ours and not a neighbour's.
-    townLots(sim, v);
-    for (let gy = -ring; gy <= ring; gy++) {
-      for (let gx = -ring; gx <= ring; gx++) {
-        if (Math.max(Math.abs(gx), Math.abs(gy)) !== ring) continue;
-        const x = v.x + gx;
-        const y = v.y + gy;
-        if (!walkable(sim.world, x, y)) continue;
-        if (this.byTile.has(y * W + x)) continue; // another town's wall is already here
-        const d = Math.hypot(gx, gy);
-        let mine = true;
-        for (const o of sim.villages) {
-          if (o === v) continue;
-          if (Math.hypot(o.x - x, o.y - y) < d) {
-            mine = false;
-            break;
+    const H = sim.world.height;
+    const f = CONFIG.forts;
+    // Keep damage and how open the gates are, where a wall stands in the same place.
+    const before = new Map<number, WallTile>();
+    for (const [k, w] of this.byTile) before.set(k, w.tile);
+    this.forts.clear();
+    this.byVillage.clear();
+    this.byTile.clear();
+
+    const civIds = [...new Set(sim.villages.filter((v) => this.works.has(v.id)).map((v) => v.civId))].sort((a, b) => a - b);
+    for (const civId of civIds) {
+      const members = sim.villages.filter((v) => v.civId === civId && this.works.has(v.id));
+      // Inside the walls: a square round each town...
+      const inside = new Uint8Array(W * H);
+      for (const v of members) {
+        const r = this.works.get(v.id)!.ring - 1;
+        for (let y = Math.max(0, v.y - r); y <= Math.min(H - 1, v.y + r); y++) {
+          for (let x = Math.max(0, v.x - r); x <= Math.min(W - 1, v.x + r); x++) inside[y * W + x] = 1;
+        }
+      }
+      // ...and the narrow strips where two of them nearly touch, so they share one wall.
+      const filled = inside.slice();
+      const span = (x: number, y: number, dx: number, dy: number): boolean => {
+        for (let a = 1; a <= 2; a++) {
+          const ax = x - dx * a;
+          const ay = y - dy * a;
+          if (ax < 0 || ay < 0 || ax >= W || ay >= H || !inside[ay * W + ax]) continue;
+          for (let b = 1; a + b <= 3; b++) {
+            const bx = x + dx * b;
+            const by = y + dy * b;
+            if (bx >= 0 && by >= 0 && bx < W && by < H && inside[by * W + bx]) return true;
           }
         }
-        if (!mine) continue;
-        // Gates are three tiles wide, where the main streets leave town.
-        const gate = (Math.abs(gx) <= 1 || Math.abs(gy) <= 1) && Math.abs(gx) !== Math.abs(gy);
-        const tower = towers && Math.abs(gx) === ring && Math.abs(gy) === ring;
-        const max = gate ? hp * f.gateShare : tower ? hp * f.towerShare : hp;
-        const t: WallTile = { x, y, gx, gy, gate, tower, hp: max, maxHp: max, open: 0, openPrev: 0 };
-        fort.tiles.push(t);
-        this.byTile.set(y * W + x, { fort, tile: t });
+        return false;
+      };
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const i = y * W + x;
+          if (!inside[i] && (span(x, y, 1, 0) || span(x, y, 0, 1))) filled[i] = 1;
+        }
+      }
+      // Separate walled areas: towns whose insides join share one.
+      const area = new Int32Array(W * H).fill(-1);
+      const areas: number[][] = [];
+      for (let i = 0; i < W * H; i++) {
+        if (!filled[i] || area[i] >= 0) continue;
+        const id = areas.length;
+        const cells = [i];
+        area[i] = id;
+        for (let q = 0; q < cells.length; q++) {
+          const c = cells[q];
+          const cx = c % W;
+          const cy = (c - cx) / W;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = cx + dx;
+            const ny = cy + dy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (filled[n] && area[n] < 0) {
+              area[n] = id;
+              cells.push(n);
+            }
+          }
+        }
+        areas.push(cells);
+      }
+      for (let a = 0; a < areas.length; a++) {
+        const towns = members.filter((v) => area[v.y * W + v.x] === a);
+        if (towns.length === 0) continue;
+        const fort: Fort = {
+          id: this.nextFortId++,
+          civId,
+          villageIds: towns.map((v) => v.id),
+          level: Math.max(...towns.map((v) => this.works.get(v.id)!.level)) as WallLevel,
+          towers: towns.some((v) => this.works.get(v.id)!.towers),
+          tiles: [],
+        };
+        const hp = fort.level === 2 ? f.stoneHp : f.palisadeHp;
+        const isIn = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && area[y * W + x] === a;
+        // The wall stands on every tile just outside the area.
+        const seen = new Set<number>();
+        for (const c of areas[a]) {
+          const cx = c % W;
+          const cy = (c - cx) / W;
+          for (let dy = -1; dy <= 1; dy++) {
+            for (let dx = -1; dx <= 1; dx++) {
+              const x = cx + dx;
+              const y = cy + dy;
+              if (x < 0 || y < 0 || x >= W || y >= H) continue;
+              const k = y * W + x;
+              if (seen.has(k) || filled[k] || this.byTile.has(k)) continue;
+              seen.add(k);
+              if (!walkable(sim.world, x, y)) continue;
+              // Not on land nearer another nation's town.
+              let nearest: Village | null = null;
+              let nd = Infinity;
+              for (const o of sim.villages) {
+                const d = Math.hypot(o.x - x, o.y - y);
+                if (d < nd || (d === nd && nearest && o.id < nearest.id)) {
+                  nd = d;
+                  nearest = o;
+                }
+              }
+              if (nearest && nearest.civId !== civId) continue;
+              const inN = isIn(x, y - 1);
+              const inS = isIn(x, y + 1);
+              const inW = isIn(x - 1, y);
+              const inE = isIn(x + 1, y);
+              const ns = inN || inS;
+              const ew = inW || inE;
+              const corner = ns === ew; // both (inner corner) or neither (outer corner)
+              const alongZ = ew && !ns;
+              const inX = inE ? 1 : inW ? -1 : 0;
+              const inY = inS ? 1 : inN ? -1 : 0;
+              const gate = false; // gates are placed below
+              const tower = corner && fort.towers;
+              const max = gate ? hp * f.gateShare : tower ? hp * f.towerShare : hp;
+              const old = before.get(k);
+              const t: WallTile = {
+                x, y, corner, alongZ, inX, inY, gate, tower,
+                hp: old && old.maxHp === max ? old.hp : max,
+                maxHp: max,
+                open: old?.gate && gate ? old.open : 0,
+                openPrev: old?.gate && gate ? old.openPrev : 0,
+              };
+              fort.tiles.push(t);
+              this.byTile.set(k, { fort, tile: t });
+            }
+          }
+        }
+        // Gates where the towns' main streets leave the walls, biggest towns first,
+        // and never two gates close together.
+        const centres: [number, number][] = [];
+        const byPos = new Map<number, WallTile>();
+        for (const t of fort.tiles) byPos.set(t.y * W + t.x, t);
+        for (const v of [...towns].sort((p, q) => q.huts - p.huts || p.id - q.id)) {
+          const ring = this.works.get(v.id)!.ring;
+          for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
+            // Walk out along the street to the first wall.
+            let hit: WallTile | undefined;
+            for (let d = 1; d <= ring + 3 && !hit; d++) {
+              const t = byPos.get((v.y + dy * d) * W + (v.x + dx * d));
+              if (t && !t.corner) hit = t;
+            }
+            if (!hit || centres.some(([cx, cy]) => Math.abs(cx - hit!.x) + Math.abs(cy - hit!.y) < f.gateSpacing)) continue;
+            centres.push([hit.x, hit.y]);
+            for (const off of [-1, 0, 1]) {
+              const t = byPos.get((hit.y + (dx === 0 ? 0 : off)) * W + (hit.x + (dx === 0 ? off : 0)));
+              if (!t || t.corner) continue;
+              const old = before.get(t.y * W + t.x);
+              t.gate = true;
+              t.maxHp = hp * f.gateShare;
+              t.hp = old?.gate ? Math.min(old.hp, t.maxHp) : t.maxHp;
+              t.open = old?.gate ? old.open : 0;
+              t.openPrev = old?.gate ? old.openPrev : 0;
+            }
+          }
+        }
+        this.forts.set(fort.id, fort);
+        for (const v of towns) this.byVillage.set(v.id, fort);
       }
     }
-    this.forts.set(v.id, fort);
-    this.version++;
-  }
-
-  private remove(id: number): void {
-    const old = this.forts.get(id);
-    if (!old) return;
-    const W = this.sim.world.width;
-    for (const t of old.tiles) {
-      const k = t.y * W + t.x;
-      if (this.byTile.get(k)?.fort === old) this.byTile.delete(k);
-    }
-    this.forts.delete(id);
     this.version++;
   }
 }
