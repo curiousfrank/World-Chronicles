@@ -13,6 +13,16 @@ with crowns and capes, soldiers with helmets, spears and shields). Everyday
 people act out their village's numbers; soldiers are fully simulated
 individuals who march, fight one on one, besiege villages and die.
 
+Chiefs may lead their armies in person: soldiers near them fight better,
+but if the chief falls the army loses heart (fights worse, some flee) and
+the heir takes over. A soldier who fells 5 enemies becomes a named hero of
+their people (at most one new hero per side per war, three living per
+people). Traits change how chiefs and heroes fight (brave hits harder and
+inspires, cruel deals more damage, wise helps nearby soldiers dodge, kind
+tends the wounded, foolish gives poor orders), and each living hero gives
+their nation a small bonus or penalty (food, mood, or soldiers' skill).
+Click a chief or hero in the field, or a village's Heroes row, for details.
+
 Build plan: `docs/first-playable.md`.
 Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
 

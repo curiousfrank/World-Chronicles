@@ -40,7 +40,7 @@ let sim: Sim;
 let ticksPerSecond: number = CONFIG.time.normalTicksPerSecond;
 
 /** What the player has clicked on, if anything. */
-type Selection = { kind: 'village'; id: number } | { kind: 'chief'; id: number } | null;
+type Selection = { kind: 'village'; id: number } | { kind: 'chief'; id: number } | { kind: 'hero'; id: number } | null;
 let selection: Selection = null;
 
 const toolbar = new Toolbar(document.getElementById('toolbar')!, {
@@ -165,6 +165,13 @@ function handleClick(sx: number, sy: number): void {
       return;
     }
   }
+  for (const [id, spot] of renderer.heroSpots) {
+    if (Math.hypot(spot.x - p.x, spot.y - p.y) <= chiefHitTiles) {
+      selection = { kind: 'hero', id };
+      updateInfo();
+      return;
+    }
+  }
   let v = villageAt(p.x, p.y);
   if (!v) {
     // Clicking on claimed land opens the village that owns it.
@@ -197,6 +204,11 @@ function showChief(id: number): void {
   ];
   if (!ch.alive) rows.unshift({ label: 'Status', value: 'Dead' });
   if (civ) rows.unshift({ label: isChief ? 'Chief of' : 'Heir of', value: civ.name });
+  if (isChief && ch.alive) {
+    const leading = sim.war.soldiers.some((s) => s.charId === id && s.leader === 'chief');
+    rows.push({ label: 'In battle', value: BATTLE_WORD[ch.trait] });
+    if (leading) rows.unshift({ label: 'Status', value: 'Leading the army' });
+  }
   if (isChief && civ) {
     if (civ.heirIds.length === 0) rows.push({ label: 'Heirs', value: 'none' });
     civ.heirIds.forEach((hid, i) => {
@@ -207,10 +219,48 @@ function showChief(id: number): void {
   info.show(`${isChief ? 'Chief ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
 }
 
+const BATTLE_WORD: Record<string, string> = {
+  kind: 'Tends the wounded nearby',
+  cruel: 'Strikes harder',
+  wise: 'Helps nearby soldiers dodge',
+  foolish: 'Gives poor orders',
+  brave: 'Fights harder, lifts nearby soldiers',
+};
+const HERO_NATION_WORD: Record<string, string> = {
+  kind: 'People happier',
+  cruel: 'Soldiers fiercer, people unhappier',
+  wise: 'More food',
+  foolish: 'Less food',
+  brave: 'Soldiers fight better',
+};
+
+function showHero(id: number): void {
+  const h = sim.characters.get(id);
+  if (!h) {
+    info.show('Gone', [{ label: 'This hero', value: 'is no longer remembered' }]);
+    return;
+  }
+  const civ = h.heroOf !== undefined ? sim.civ(h.heroOf) : undefined;
+  const fighting = sim.war.soldiers.some((s) => s.charId === id);
+  info.show(`${h.name} ${h.family}, hero`, [
+    { label: 'Hero of', value: civ?.name ?? '-' },
+    { label: 'Status', value: !h.alive ? 'Dead' : fighting ? 'At war' : 'At home' },
+    { label: 'Age', value: String(h.age) },
+    { label: 'Trait', value: TRAIT_WORD[h.trait] },
+    { label: 'Foes felled', value: String(h.kills ?? 0) },
+    { label: 'In battle', value: BATTLE_WORD[h.trait] },
+    { label: 'For the nation', value: HERO_NATION_WORD[h.trait] },
+  ], '#ffd34d');
+}
+
 function updateInfo(): void {
   if (!selection) return;
   if (selection.kind === 'chief') {
     showChief(selection.id);
+    return;
+  }
+  if (selection.kind === 'hero') {
+    showHero(selection.id);
     return;
   }
   const v = sim.villages.find((x) => x.id === selection!.id);
@@ -231,6 +281,7 @@ function updateInfo(): void {
       { label: 'Mood', value: `${Math.round(v.mood)} / 100` },
       { label: 'Land', value: `${sim.claims.get(v.id)?.length ?? 0} tiles` },
       warRow(v),
+      ...heroRows(v),
     ],
     v.color,
   );
@@ -240,7 +291,17 @@ function warRow(v: Village): InfoRow {
   const enemy = sim.war.enemyOf(v.civId);
   const soldiers = sim.war.soldiers.filter((s) => s.civId === v.civId).length;
   if (enemy === null) return { label: 'War', value: 'at peace' };
+  if (sim.war.disheartened(v.civId)) return { label: 'War', value: `with ${sim.civ(enemy)?.name ?? '?'} (${soldiers} soldiers, lost heart)` };
   return { label: 'War', value: `with ${sim.civ(enemy)?.name ?? '?'} (${soldiers} soldiers)` };
+}
+
+function heroRows(v: Village): InfoRow[] {
+  const civ = sim.civ(v.civId);
+  if (!civ || civ.heroIds.length === 0) return [{ label: 'Heroes', value: 'none yet' }];
+  return civ.heroIds.map((hid, i) => {
+    const h = sim.char(hid);
+    return { label: i === 0 ? 'Heroes' : '', value: `${h.name} ${TRAIT_WORD[h.trait].toLowerCase()}, ${h.kills ?? 0} felled`, onClick: () => (selection = { kind: 'hero', id: hid }, updateInfo()) };
+  });
 }
 
 function chiefRow(v: Village): InfoRow {

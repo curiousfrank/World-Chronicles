@@ -146,6 +146,48 @@ export const CONFIG = {
     sackedShare: 0.3, // share of people lost when a village is captured
   },
 
+  // Chiefs who ride to war, heroes, and how traits change a fight.
+  leaders: {
+    // Chance a chief leads the army when a war starts, by trait.
+    chiefJoinChance: { brave: 1, cruel: 0.85, foolish: 0.85, kind: 0.6, wise: 0.5 },
+    chiefMaxAge: 65, // older chiefs stay home
+    chiefHp: 45, // a chief has bodyguards: much harder to kill
+    chiefAuraTiles: 4, // soldiers this close to their chief fight better
+    chiefAuraHit: 0.15, // ...this much more likely to land a blow
+    moraleMonths: 18, // after the chief falls, the army fights worse this long
+    moraleHitPenalty: 0.15,
+    routChance: 0.3, // and each soldier may flee for home
+
+    heroKills: 5, // a soldier who fells this many enemies becomes a hero
+    heroesPerWar: 1, // at most this many new heroes per side in one war
+    heroHp: 14,
+    heroAuraTiles: 2.5,
+    heroAuraHit: 0.07,
+    maxHeroesPerCiv: 3,
+    heroMaxAge: 55, // older heroes no longer go to war
+    heroAge: [18, 32],
+
+    // How each trait changes a leader in battle (chiefs and heroes):
+    // hit = own chance to land a blow, damage = extra damage, aura = extra
+    // bonus for soldiers nearby, guard = chance nearby soldiers dodge a blow,
+    // heal = HP nearby wounded soldiers recover each month.
+    battle: {
+      brave: { hit: 0.15, damage: 0, aura: 0.05, guard: 0, heal: 0 },
+      cruel: { hit: 0, damage: 1, aura: 0, guard: 0, heal: 0 },
+      wise: { hit: 0.05, damage: 0, aura: 0.05, guard: 0.2, heal: 0 },
+      kind: { hit: 0, damage: 0, aura: 0, guard: 0, heal: 1 },
+      foolish: { hit: -0.05, damage: 0, aura: -0.12, guard: 0, heal: 0 },
+    },
+    // How each living hero changes their whole nation.
+    heroNation: {
+      brave: { soldierHit: 0.03, mood: 0, food: 0 },
+      cruel: { soldierHit: 0.02, mood: -3, food: 0 },
+      wise: { soldierHit: 0, mood: 0, food: 0.03 },
+      kind: { soldierHit: 0, mood: 3, food: 0 },
+      foolish: { soldierHit: 0, mood: 0, food: -0.03 },
+    },
+  },
+
   chronicle: {
     populationMilestones: [100, 250, 500],
     // A famine is written down when a year's hunger deaths reach both of these.

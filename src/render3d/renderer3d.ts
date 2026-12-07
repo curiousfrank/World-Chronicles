@@ -83,6 +83,10 @@ export class Renderer3D {
   readonly battleSpots: { battle: Battle; x: number; y: number; r: number }[] = [];
   /** Where each chief was drawn, in world tiles, for clicking. */
   readonly chiefSpots = new Map<number, { x: number; y: number }>();
+  /** Where each hero in the field was drawn, in world tiles, for clicking. */
+  readonly heroSpots = new Map<number, { x: number; y: number }>();
+  /** Chiefs and heroes in the field this frame, for name tags. */
+  private leaderTags: { x: number; y: number; h: number; text: string }[] = [];
   brush: { x: number; y: number; r: number; color: string } | null = null;
   tickFraction = 0;
   walkSpeed = 1;
@@ -390,6 +394,7 @@ export class Renderer3D {
         addFigure(this.cubes, x, this.groundAt(x, y), y, yaw, this.figSize('wanderer'), color, { role: 'wanderer', moving: this.walkSpeed > 0, phase: t + i });
       });
     }
+    this.chiefSpots.clear();
     this.addWar(sim);
     this.addChiefs(sim);
     this.cubes.end();
@@ -472,7 +477,6 @@ export class Renderer3D {
   }
 
   private addChiefs(sim: Sim): void {
-    this.chiefSpots.clear();
     const add = (key: string, cx: number, cy: number, color: string, spread: number, chiefId: number) => {
       const [w] = this.people.walkers(key, 1, spread);
       const x = cx + w.ox;
@@ -491,7 +495,9 @@ export class Renderer3D {
       this.glow.box(x - r, g + 0.02, y, t, 0.03, r * 2, GOLD);
       this.glow.box(x + r, g + 0.02, y, t, 0.03, r * 2, GOLD);
     };
+    const inField = new Set(sim.war.soldiers.filter((s) => s.leader === 'chief').map((s) => s.charId));
     for (const civ of sim.livingCivs()) {
+      if (inField.has(civ.chiefId)) continue; // drawn with the army
       const cap = sim.village(civ.capitalId);
       if (cap) add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, villageSpread(cap.huts) * 0.5, civ.chiefId);
     }
@@ -507,20 +513,38 @@ export class Renderer3D {
       addFigure(this.cubes, f.x, this.groundAt(f.x, f.y), f.y, (f.x * 7 + f.y * 3) % 6, this.figSize('soldier'), sim.civ(f.civId)?.color ?? '#888888', { role: 'soldier', moving: false, phase: 0, fallen: true });
     }
     this.hits.length = 0;
+    this.heroSpots.clear();
+    this.leaderTags.length = 0;
     const fr = this.tickFraction;
     const byId = new Map(ws.soldiers.map((s) => [s.id, s]));
     for (const so of ws.soldiers) {
       const x = so.prevX + (so.x - so.prevX) * fr;
       const y = so.prevY + (so.y - so.prevY) * fr;
+      if (so.leader && so.charId !== null) {
+        if (so.leader === 'chief') this.chiefSpots.set(so.charId, { x, y });
+        else this.heroSpots.set(so.charId, { x, y });
+      }
       if (!this.onScreen(x, y)) continue;
       const foe = so.foeId !== null ? byId.get(so.foeId) : undefined;
       const yaw = foe ? this.yawFor(so, foe.x - so.x, foe.y - so.y) : this.yawFor(so, so.x - so.prevX, so.y - so.prevY);
       const moving = Math.abs(so.x - so.prevX) + Math.abs(so.y - so.prevY) > 0.01;
       const striking = ws.substep - so.lastStrike <= 2;
       const g = this.groundAt(x, y);
-      const s = this.figSize('soldier');
+      const role: Role3D = so.leader === 'chief' ? 'warchief' : so.leader === 'hero' ? 'hero' : 'soldier';
+      const s = this.figSize(role);
+      if (so.leader && so.charId !== null) {
+        // Gold square at the feet, and a name tag when close enough to read.
+        const r = s * 0.45;
+        const t = s * 0.07;
+        this.glow.box(x, g + 0.02, y - r, r * 2, 0.03, t, GOLD);
+        this.glow.box(x, g + 0.02, y + r, r * 2, 0.03, t, GOLD);
+        this.glow.box(x - r, g + 0.02, y, t, 0.03, r * 2, GOLD);
+        this.glow.box(x + r, g + 0.02, y, t, 0.03, r * 2, GOLD);
+        const ch = sim.char(so.charId);
+        this.leaderTags.push({ x, y, h: g + s * 1.5, text: so.leader === 'chief' ? `Chief ${ch.name}` : `${ch.name} the hero` });
+      }
       addFigure(this.cubes, x, g, y, yaw, s, sim.civ(so.civId)?.color ?? '#888888', {
-        role: 'soldier',
+        role,
         moving: moving && this.walkSpeed > 0,
         phase: performance.now() / 110 + so.id,
         working: striking && this.walkSpeed > 0,
@@ -582,6 +606,21 @@ export class Renderer3D {
       ctx.strokeText(text, c.x, c.y - 4);
       ctx.fillStyle = '#fff';
       ctx.fillText(text, c.x, c.y - 4);
+    }
+
+    // Name tags over chiefs and heroes in the field.
+    if (camera.tilePx >= 14) {
+      ctx.font = '700 12px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      for (const t of this.leaderTags) {
+        const p = camera.worldToScreen(t.x, t.y, t.h);
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.strokeText(t.text, p.x, p.y);
+        ctx.fillStyle = '#ffd34d';
+        ctx.fillText(t.text, p.x, p.y);
+      }
     }
 
     this.battles.update(sim, dt);

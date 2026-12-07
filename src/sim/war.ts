@@ -31,6 +31,14 @@ export interface Soldier {
   /** When this soldier last struck, and was last hit (in substeps), for drawing. */
   lastStrike: number;
   lastHit: number;
+  /** Enemies this soldier has felled. */
+  kills: number;
+  /** A chief leading the army, or a hero; null for an ordinary soldier. */
+  leader: 'chief' | 'hero' | null;
+  /** The character this soldier is (chiefs and heroes). */
+  charId: number | null;
+  /** Fled the field after their chief fell. */
+  routed: boolean;
 }
 
 export interface War {
@@ -44,6 +52,8 @@ export interface War {
   deadDefenders: number;
   clashed: boolean;
   over: boolean;
+  /** Heroes made in this war, by civ id. */
+  heroesMade: Record<number, number>;
 }
 
 /** A soldier's fall, kept briefly so the map can show it. */
@@ -67,6 +77,10 @@ export class WarSystem {
   private fields = new Map<number, Int16Array>();
   /** Months of siege work done against each village. */
   private siege = new Map<number, number>();
+  /** Civ id -> tick until which its army has lost heart (its chief fell). */
+  private moraleUntil = new Map<number, number>();
+  /** Leaders in the field this substep, for auras. */
+  private leadersNow: Soldier[] = [];
 
   constructor(private sim: Sim) {}
 
@@ -89,6 +103,7 @@ export class WarSystem {
   yearly(): void {
     const sim = this.sim;
     const w = CONFIG.war;
+    this.yearlyHeroes();
     // Old wars end in a truce if they drag on.
     for (const war of this.wars) {
       if (!war.over && sim.tick - war.startTick >= w.maxWarYears * CONFIG.time.ticksPerYear) this.endWar(war, 'truce');
@@ -171,6 +186,7 @@ export class WarSystem {
       deadDefenders: 0,
       clashed: false,
       over: false,
+      heroesMade: {},
     };
     this.wars.push(war);
     sim.emit({
@@ -185,6 +201,8 @@ export class WarSystem {
     });
     this.raise(war, attacker.id);
     this.raise(war, defender.id);
+    this.callLeaders(war, attacker);
+    this.callLeaders(war, defender);
   }
 
   /** The enemy village closest to the attacker's own villages. */
@@ -223,22 +241,118 @@ export class WarSystem {
         const y = v.y + 0.5 + jy;
         const sx = walkable(sim.world, Math.floor(x), Math.floor(y)) ? x : v.x + 0.5;
         const sy = walkable(sim.world, Math.floor(x), Math.floor(y)) ? y : v.y + 0.5;
-        this.soldiers.push({
-          id: this.nextId++,
-          civId,
-          homeId: v.id,
-          warId: war.id,
-          x: sx,
-          y: sy,
-          prevX: sx,
-          prevY: sy,
-          hp: w.soldierHp,
-          state: civId === war.attackerId ? 'march' : 'guard',
-          foeId: null,
-          goalId: target.id,
-          lastStrike: -99,
-          lastHit: -99,
-        });
+        this.spawn(war, civId, v, sx, sy, null, null);
+      }
+    }
+  }
+
+  private spawn(war: War, civId: number, home: Village, x: number, y: number, leader: 'chief' | 'hero' | null, charId: number | null): Soldier {
+    const l = CONFIG.leaders;
+    const s: Soldier = {
+      id: this.nextId++,
+      civId,
+      homeId: home.id,
+      warId: war.id,
+      x,
+      y,
+      prevX: x,
+      prevY: y,
+      hp: leader === 'chief' ? l.chiefHp : leader === 'hero' ? l.heroHp : CONFIG.war.soldierHp,
+      state: civId === war.attackerId ? 'march' : 'guard',
+      foeId: null,
+      goalId: war.targetId,
+      lastStrike: -99,
+      lastHit: -99,
+      kills: 0,
+      leader,
+      charId,
+      routed: false,
+    };
+    this.soldiers.push(s);
+    return s;
+  }
+
+  /** When a war starts, the chief may lead the army, and the people's heroes join. */
+  private callLeaders(war: War, civ: Civ): void {
+    const sim = this.sim;
+    const l = CONFIG.leaders;
+    const capital = sim.village(civ.capitalId);
+    if (!capital) return;
+    const chief = sim.char(civ.chiefId);
+    const inField = (id: number) => this.soldiers.some((s) => s.charId === id);
+    if (chief.alive && chief.age >= CONFIG.chiefs.adultAge && chief.age <= l.chiefMaxAge && !inField(chief.id) && sim.rng.chance(l.chiefJoinChance[chief.trait])) {
+      this.spawn(war, civ.id, capital, capital.x + 0.5, capital.y + 0.5, 'chief', chief.id);
+      sim.emit({ kind: 'chiefRidesOut', tick: sim.tick, civName: civ.name, chief: snap(chief) });
+    }
+    for (const id of civ.heroIds) {
+      const h = sim.char(id);
+      if (!h.alive || h.age > l.heroMaxAge || inField(id)) continue;
+      this.spawn(war, civ.id, capital, capital.x + 0.5, capital.y + 0.5, 'hero', id);
+    }
+  }
+
+  /** Heroes grow old, and die in time. */
+  private yearlyHeroes(): void {
+    const sim = this.sim;
+    for (const civ of sim.civs) {
+      for (const id of [...civ.heroIds]) {
+        const h = sim.char(id);
+        if (!civ.alive) h.alive = false;
+        if (!h.alive) {
+          civ.heroIds = civ.heroIds.filter((x) => x !== id);
+          continue;
+        }
+        h.age++;
+        if (this.soldiers.some((s) => s.charId === id)) continue; // not while at war
+        if (sim.rng.chance(sim.deathChance(h.age))) {
+          h.alive = false;
+          civ.heroIds = civ.heroIds.filter((x) => x !== id);
+          sim.emit({ kind: 'heroDied', tick: sim.tick, civName: civ.name, hero: snap(h), kills: h.kills ?? 0 });
+        }
+      }
+    }
+  }
+
+  /** How likely this soldier is to land a blow right now. */
+  private hitChance(s: Soldier, foe: Soldier): number {
+    const sim = this.sim;
+    const l = CONFIG.leaders;
+    let p = CONFIG.war.hitChance + sim.heroEffects(s.civId).soldierHit;
+    if (s.charId !== null) p += l.battle[sim.char(s.charId).trait].hit;
+    // The best leader nearby lifts the soldiers around them.
+    let aura = 0;
+    for (const ld of this.leadersNow) {
+      if (ld.civId !== s.civId || ld === s || ld.hp <= 0) continue;
+      const range = ld.leader === 'chief' ? l.chiefAuraTiles : l.heroAuraTiles;
+      if (Math.abs(ld.x - s.x) > range || Math.abs(ld.y - s.y) > range || Math.hypot(ld.x - s.x, ld.y - s.y) > range) continue;
+      const base = ld.leader === 'chief' ? l.chiefAuraHit : l.heroAuraHit;
+      aura = Math.max(aura, base + l.battle[sim.char(ld.charId!).trait].aura);
+    }
+    p += aura;
+    if ((this.moraleUntil.get(s.civId) ?? -1) > sim.tick) p -= l.moraleHitPenalty;
+    // A wise leader near the target helps them dodge.
+    for (const ld of this.leadersNow) {
+      if (ld.civId !== foe.civId || ld.hp <= 0) continue;
+      const g = l.battle[sim.char(ld.charId!).trait].guard;
+      if (g > 0 && Math.hypot(ld.x - foe.x, ld.y - foe.y) <= (ld.leader === 'chief' ? l.chiefAuraTiles : l.heroAuraTiles)) {
+        p *= 1 - g;
+        break;
+      }
+    }
+    return Math.max(0.05, Math.min(0.95, p));
+  }
+
+  /** Kind leaders tend the wounded near them. */
+  private heal(): void {
+    const l = CONFIG.leaders;
+    for (const ld of this.soldiers) {
+      if (!ld.leader || ld.charId === null) continue;
+      const amt = l.battle[this.sim.char(ld.charId).trait].heal;
+      if (amt <= 0) continue;
+      const range = ld.leader === 'chief' ? l.chiefAuraTiles : l.heroAuraTiles;
+      for (const s of this.soldiers) {
+        if (s.civId !== ld.civId || s.leader || s.hp <= 0 || s.hp >= CONFIG.war.soldierHp) continue;
+        if (Math.hypot(s.x - ld.x, s.y - ld.y) <= range) s.hp = Math.min(CONFIG.war.soldierHp, s.hp + amt);
       }
     }
   }
@@ -249,7 +363,17 @@ export class WarSystem {
     for (const s of this.soldiers) {
       s.prevX = s.x;
       s.prevY = s.y;
+      // A chief who is no longer chief (died at home, or replaced) or a dead hero fights on as a plain soldier.
+      if (s.leader && s.charId !== null) {
+        const ch = this.sim.char(s.charId);
+        const civ = this.sim.civ(s.civId);
+        if (!ch.alive || (s.leader === 'chief' && civ?.chiefId !== ch.id)) {
+          s.leader = null;
+          s.charId = null;
+        }
+      }
     }
+    this.heal();
     for (let i = 0; i < CONFIG.war.substepsPerTick; i++) this.substepAll();
     this.sieges();
     this.checkWarsOver();
@@ -259,6 +383,7 @@ export class WarSystem {
   private substepAll(): void {
     this.substep++;
     const grid = this.buildGrid();
+    this.leadersNow = this.soldiers.filter((s) => s.leader !== null && s.hp > 0);
     for (const s of this.soldiers) if (s.hp > 0) this.act(s, grid);
     // Remove the dead.
     const dead = this.soldiers.filter((s) => s.hp <= 0);
@@ -313,8 +438,8 @@ export class WarSystem {
     const w = CONFIG.war;
     const war = this.wars.find((x) => x.id === s.warId);
 
-    // War over (or our people gone): walk home.
-    if (!war || war.over) {
+    // War over (or our people gone, or they fled): walk home.
+    if (!war || war.over || s.routed) {
       s.state = 'return';
       s.foeId = null;
     }
@@ -330,9 +455,11 @@ export class WarSystem {
         if (d <= w.reachTiles) {
           s.state = 'fight';
           s.lastStrike = this.substep;
-          if (sim.rng.chance(w.hitChance)) {
-            foe.hp -= sim.rng.int(w.damage[0], w.damage[1]);
+          if (sim.rng.chance(this.hitChance(s, foe))) {
+            const extra = s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0;
+            foe.hp -= sim.rng.int(w.damage[0], w.damage[1]) + extra;
             foe.lastHit = this.substep;
+            if (foe.hp <= 0) this.felled(s, foe);
             if (war && !war.clashed) {
               war.clashed = true;
               const near = sim.nearestVillage(Math.floor(s.x), Math.floor(s.y));
@@ -480,6 +607,68 @@ export class WarSystem {
     }
     const home = sim.village(s.homeId);
     if (home) home.deathsThisYear++;
+    if (s.leader && s.charId !== null) this.leaderDied(s);
+  }
+
+  /** A soldier struck down an enemy: count it, and maybe a hero is born. */
+  private felled(s: Soldier, _foe: Soldier): void {
+    const sim = this.sim;
+    const l = CONFIG.leaders;
+    s.kills++;
+    if (s.charId !== null) {
+      const ch = sim.char(s.charId);
+      ch.kills = (ch.kills ?? 0) + 1;
+      return;
+    }
+    if (s.kills < l.heroKills) return;
+    const civ = sim.civ(s.civId);
+    if (!civ || civ.heroIds.length >= l.maxHeroesPerCiv) return;
+    const war = this.wars.find((w) => w.id === s.warId);
+    if (!war || (war.heroesMade[civ.id] ?? 0) >= l.heroesPerWar) return;
+    war.heroesMade[civ.id] = (war.heroesMade[civ.id] ?? 0) + 1;
+    const hero = sim.newHero(civ);
+    hero.kills = s.kills;
+    s.leader = 'hero';
+    s.charId = hero.id;
+    s.hp = Math.max(s.hp, l.heroHp);
+    sim.emit({ kind: 'heroRises', tick: sim.tick, civName: civ.name, hero: snap(hero), kills: s.kills, placeName: sim.nearestVillage(Math.floor(s.x), Math.floor(s.y))?.name ?? 'the borderlands' });
+  }
+
+  /** A chief or hero has fallen in battle. */
+  private leaderDied(s: Soldier): void {
+    const sim = this.sim;
+    const l = CONFIG.leaders;
+    const civ = sim.civ(s.civId);
+    const ch = sim.char(s.charId!);
+    const place = sim.nearestVillage(Math.floor(s.x), Math.floor(s.y))?.name ?? 'the borderlands';
+    if (s.leader === 'hero') {
+      ch.alive = false;
+      if (civ) {
+        civ.heroIds = civ.heroIds.filter((id) => id !== ch.id);
+        sim.emit({ kind: 'heroFell', tick: sim.tick, civName: civ.name, hero: snap(ch), kills: ch.kills ?? 0, placeName: place });
+      }
+      return;
+    }
+    if (!civ || !civ.alive || civ.chiefId !== ch.id) return;
+    sim.killChief(civ, `in battle near ${place}`);
+    // The army loses heart: it fights worse for a while, and some flee.
+    this.moraleUntil.set(civ.id, sim.tick + l.moraleMonths);
+    let fled = 0;
+    for (const o of this.soldiers) {
+      if (o.civId !== civ.id || o.hp <= 0 || o.routed || o.leader) continue;
+      if (sim.rng.chance(l.routChance)) {
+        o.routed = true;
+        o.state = 'return';
+        o.foeId = null;
+        fled++;
+      }
+    }
+    sim.emit({ kind: 'armyBroke', tick: sim.tick, civName: civ.name, fled });
+  }
+
+  /** True while a people's army has lost heart. */
+  disheartened(civId: number): boolean {
+    return (this.moraleUntil.get(civId) ?? -1) > this.sim.tick;
   }
 
   // ---------------------------------------------------------------- sieges and captures

@@ -113,6 +113,21 @@ export class Chronicle {
         case 'battle':
           this.add(year, e.kind, this.pick(BATTLE, e));
           break;
+        case 'chiefRidesOut':
+          this.add(year, e.kind, this.pick(CHIEF_RIDES_OUT, e));
+          break;
+        case 'armyBroke':
+          this.add(year, e.kind, this.pick(ARMY_BROKE, e));
+          break;
+        case 'heroRises':
+          this.add(year, e.kind, this.pick(HERO_RISES, e));
+          break;
+        case 'heroFell':
+          this.add(year, e.kind, this.pick(HERO_FELL, e));
+          break;
+        case 'heroDied':
+          this.add(year, e.kind, this.pick(HERO_DIED, e));
+          break;
         case 'villageCaptured':
           this.add(year, e.kind, this.pick(e.wasCapital ? CAPITAL_CAPTURED : VILLAGE_CAPTURED, e));
           break;
@@ -208,9 +223,40 @@ function deathPhrase(e: Ev<'chiefDied'>): string {
       return `was killed by the conquerors at ${e.chief.age}`;
     default:
       if (e.cause.startsWith('when ')) return `was killed ${e.cause}, aged ${e.chief.age}`;
+      if (e.cause.startsWith('in battle')) return `fell ${e.cause}, aged ${e.chief.age}`;
       return `died at ${e.chief.age} (${e.cause})`;
   }
 }
+
+const CHIEF_RIDES_OUT: Template<Ev<'chiefRidesOut'>>[] = [
+  (e) => `Chief ${titled(e.chief)} took up a spear and rode out at the head of the army of ${e.civName}.`,
+  (e) => `${full(e.chief)} would not stay behind. The chief of ${e.civName} marched with the warriors.`,
+  (e) => `The warriors of ${e.civName} cheered as Chief ${titled(e.chief)} came to lead them in person.`,
+];
+
+const ARMY_BROKE: Template<Ev<'armyBroke'>>[] = [
+  (e) => (e.fled > 0 ? `With their chief dead, the warriors of ${e.civName} lost heart. ${e.fled} of them threw down their spears and fled.` : `With their chief dead, the warriors of ${e.civName} lost heart, but none fled.`),
+  (e) => (e.fled > 0 ? `Word of the chief's death ran through the army of ${e.civName}. ${e.fled} warriors broke and ran for home.` : `Word of the chief's death ran through the army of ${e.civName}, and their spirits sank.`),
+  (e) => `Grief and fear took the army of ${e.civName}${e.fled > 0 ? `, and ${e.fled} fled the field` : ''}.`,
+];
+
+const HERO_RISES: Template<Ev<'heroRises'>>[] = [
+  (e) => `Near ${e.placeName}, ${full(e.hero)} felled ${e.kills} foes and was hailed a hero of ${e.civName}.`,
+  (e) => `A common warrior, ${e.hero.name} ${e.hero.family}, struck down ${e.kills} enemies near ${e.placeName}. ${e.civName} would sing of ${e.hero.sex === 'f' ? 'her' : 'him'} as ${e.hero.name} ${EPITHET[e.hero.trait]}.`,
+  (e) => `The battle near ${e.placeName} made a hero: ${titled(e.hero)} of ${e.civName}, who felled ${e.kills} foes.`,
+];
+
+const HERO_FELL: Template<Ev<'heroFell'>>[] = [
+  (e) => `${titled(e.hero)}, hero of ${e.civName}, fell in battle near ${e.placeName} after felling ${e.kills} foes.`,
+  (e) => `${e.civName} lost a hero: ${full(e.hero)} was cut down near ${e.placeName}.`,
+  (e) => `Near ${e.placeName}, the hero ${titled(e.hero)} fought ${e.hero.sex === 'f' ? 'her' : 'his'} last fight.`,
+];
+
+const HERO_DIED: Template<Ev<'heroDied'>>[] = [
+  (e) => `${titled(e.hero)}, the old hero of ${e.civName}, died at ${e.hero.age}, remembered for ${e.kills} foes felled.`,
+  (e) => `${e.civName} mourned the hero ${full(e.hero)}, who died in peace at ${e.hero.age}.`,
+  (e) => `The hero ${titled(e.hero)} of ${e.civName} died at ${e.hero.age}. The songs of ${e.hero.sex === 'f' ? 'her' : 'his'} battles lived on.`,
+];
 
 const MILESTONE: Template<{ name: string; count: number }>[] = [
   (e) => `${e.name} grew to ${e.count} people.`,

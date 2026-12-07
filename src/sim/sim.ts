@@ -30,6 +30,10 @@ export interface Character {
   alive: boolean;
   /** The chief this person is the child of, if any. */
   parentId: number | null;
+  /** Enemies felled in battle (heroes). */
+  kills?: number;
+  /** Set for heroes: the people they are a hero of. */
+  heroOf?: number;
 }
 
 export interface Band {
@@ -63,6 +67,8 @@ export interface Civ {
   chiefCount: number;
   /** How many villages it has ever founded. */
   villagesFounded: number;
+  /** Living heroes of this people. */
+  heroIds: number[];
 }
 
 export interface Village {
@@ -131,7 +137,12 @@ export type SimEvent =
   | { kind: 'warDeclared'; tick: number; attacker: string; defender: string; attackerChief: CharSnap; defenderChief: CharSnap; target: string; cause: string }
   | { kind: 'battle'; tick: number; attacker: string; defender: string; placeName: string }
   | { kind: 'villageCaptured'; tick: number; villageName: string; winner: string; loser: string; winnerChief: CharSnap; sacked: number; wasCapital: boolean }
-  | { kind: 'warEnded'; tick: number; attacker: string; defender: string; result: string; deadAttackers: number; deadDefenders: number; years: number };
+  | { kind: 'warEnded'; tick: number; attacker: string; defender: string; result: string; deadAttackers: number; deadDefenders: number; years: number }
+  | { kind: 'chiefRidesOut'; tick: number; civName: string; chief: CharSnap }
+  | { kind: 'armyBroke'; tick: number; civName: string; fled: number }
+  | { kind: 'heroRises'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
+  | { kind: 'heroFell'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
+  | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
 
 export function snap(c: Character): CharSnap {
   return { id: c.id, name: c.name, family: c.family, sex: c.sex, age: c.age, trait: c.trait };
@@ -283,6 +294,32 @@ export class Sim {
     return ch;
   }
 
+  /** What a people's living heroes add to the whole nation. */
+  heroEffects(civId: number): { soldierHit: number; mood: number; food: number } {
+    const out = { soldierHit: 0, mood: 0, food: 0 };
+    const civ = this.civ(civId);
+    if (!civ) return out;
+    for (const id of civ.heroIds) {
+      const h = this.characters.get(id);
+      if (!h?.alive) continue;
+      const e = CONFIG.leaders.heroNation[h.trait];
+      out.soldierHit += e.soldierHit;
+      out.mood += e.mood;
+      out.food += e.food;
+    }
+    return out;
+  }
+
+  /** A new hero of a people, risen from the ranks. */
+  newHero(civ: Civ): Character {
+    const l = CONFIG.leaders;
+    const h = this.newCharacter(makeFamilyName(this.rng, this.takenFamilies()), this.rng.int(l.heroAge[0], l.heroAge[1]), null);
+    h.kills = 0;
+    h.heroOf = civ.id;
+    civ.heroIds.push(h.id);
+    return h;
+  }
+
   takenFamilies(): Set<string> {
     const s = new Set<string>();
     for (const c of this.characters.values()) s.add(c.family);
@@ -304,7 +341,7 @@ export class Sim {
     const e = CONFIG.economy;
     const workers = v.population * e.workingShare;
     const chief = this.chiefOf(v);
-    const factor = chief ? CONFIG.traits[chief.trait].foodFactor : 1;
+    const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food;
     return Math.min(v.landFood * factor, workers * e.foodPerWorker * factor);
   }
 
@@ -369,6 +406,7 @@ export class Sim {
     target -= (v.deathsThisYear / Math.max(1, v.population)) * m.deathPenaltyPerShare;
     const chief = this.chiefOf(v);
     if (chief) target += CONFIG.traits[chief.trait].moodBonus;
+    target += this.heroEffects(v.civId).mood;
     target = Math.max(0, Math.min(100, target));
     v.mood += (target - v.mood) * m.changePerMonth;
     v.mood = Math.max(0, Math.min(100, v.mood));
@@ -582,6 +620,7 @@ export class Sim {
       foundedTick: this.tick,
       chiefCount: 1,
       villagesFounded: 1,
+      heroIds: [],
     };
     const village = this.makeVillage(civ, name, tx, ty, band.population);
     civ.capitalId = village.id;
