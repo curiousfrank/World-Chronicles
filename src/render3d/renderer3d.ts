@@ -16,7 +16,7 @@ import { housesDrawn, houseSpot, townLots, townSpread, townStreets } from '../si
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
-import { addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
+import { addAnimal, addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
 import { resetSites, storeSpot, workSites } from '../sim/sites';
 import type { Carrier } from '../render/actors';
 
@@ -82,6 +82,7 @@ const PLANK_DARK = rgb('#7f552c');
 const LOG_END = rgb('#d9b27a');
 const ROPE = rgb('#d8c79a');
 const FOOTING = rgb('#8d877c');
+const ANIMAL_SIZE: Record<string, number> = { deer: 0.95, boar: 0.85, cattle: 1.05, horse: 1.1, sheep: 0.8 };
 const WARE_COLOR: Record<string, [number, number, number]> = {
   food: rgb('#e8c34e'),
   wood: rgb('#8a5c30'),
@@ -575,6 +576,7 @@ export class Renderer3D {
     this.addDeposits(sim);
     this.addRoads(sim);
     this.addCaravans(sim);
+    this.addAnimals(sim);
     for (const vil of visibleVillages) this.addHuts(sim, vil, night);
     for (const vil of visibleVillages) this.addWorkSites(sim, vil);
     for (const vil of visibleVillages) this.addVillagers(vil);
@@ -968,6 +970,34 @@ export class Renderer3D {
     }
   }
 
+  /** Wild herds: a few animals each (one per few when zoomed out), milling about and grazing. */
+  private addAnimals(sim: Sim): void {
+    const fr = this.tickFraction;
+    const t = performance.now() / 1000;
+    const s0 = this.figSize('idle');
+    const most = this.camera.tilePx >= CONFIG.view.zoomedInTilePx ? CONFIG.animals.drawnPerHerd : Math.ceil(CONFIG.animals.drawnPerHerd / 2);
+    for (const h of sim.animals.herds) {
+      const hx = h.prevX + (h.x - h.prevX) * fr;
+      const hz = h.prevY + (h.y - h.prevY) * fr;
+      if (!this.onScreen(hx, hz, 40)) continue;
+      const n = Math.min(most, Math.ceil(h.count));
+      const herdMoving = Math.abs(h.x - h.prevX) + Math.abs(h.y - h.prevY) > 0.05 && this.walkSpeed > 0;
+      for (let k = 0; k < n; k++) {
+        // Each animal mills about its own spot in the herd, now walking, now grazing.
+        const a = hash(h.id, k) * Math.PI * 2;
+        const r = 0.25 + hash(k, h.id) * 0.7;
+        const cyc = t * 0.25 + hash(h.id * 3, k) * 10;
+        const ox = Math.cos(a) * r + Math.sin(cyc) * 0.15;
+        const oz = Math.sin(a) * r + Math.cos(cyc * 0.8) * 0.15;
+        const x = hx + ox;
+        const z = hz + oz;
+        const walking = herdMoving || Math.sin(cyc * 2.1) > 0.6;
+        const yaw = herdMoving ? this.yawFor(h, h.x - h.prevX, h.y - h.prevY) : a + Math.floor(cyc) * 1.3;
+        addAnimal(this.cubes, x, this.groundAt(x, z), z, yaw, s0 * ANIMAL_SIZE[h.kind], h.kind, t * 8 + k, walking && this.walkSpeed > 0, !walking, h.id + k);
+      }
+    }
+  }
+
   /** Traders with their pack mules, and tax collectors carrying the strongbox to the capital. */
   private addCaravans(sim: Sim): void {
     const fr = this.tickFraction;
@@ -1044,6 +1074,8 @@ export class Renderer3D {
     const [hx, hz] = storeSpot(sim, vil);
     const spread = townSpread(sim, vil);
     for (const s of sites) {
+      // Hunters follow the herd: no track, no camp.
+      if (s.kind === 'hunt') continue;
       // A dirt track from the edge of town out to the site.
       const len = Math.hypot(s.x - hx, s.y - hz);
       const steps = Math.floor(len / 0.4);
@@ -1183,7 +1215,7 @@ export class Renderer3D {
   }
 
   private addCarrier(c: Carrier, color: string): void {
-    const role: Role3D = c.kind === 'wood' ? 'woodcutter' : 'miner';
+    const role: Role3D = c.kind === 'wood' ? 'woodcutter' : c.kind === 'hunt' ? 'hunter' : 'miner';
     const yaw = this.yawFor(c, c.moving ? c.tx - c.x : 0, c.moving ? c.ty - c.y : 0);
     addFigure(this.cubes, c.x, this.groundAt(c.x, c.y), c.y, yaw, this.figSize(role), color, {
       role,

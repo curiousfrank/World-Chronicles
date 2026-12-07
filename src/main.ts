@@ -308,7 +308,20 @@ function storeRows(v: Village): { label: string; value: string }[] {
     { label: 'Store', value: parts.join(', ') },
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
     { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },
+    huntRow(v),
   ];
+}
+
+function huntRow(v: Village): { label: string; value: string } {
+  const hunt = sim.animals.hunt(v);
+  if (hunt.hunters === 0) return { label: 'Hunting', value: 'no game nearby' };
+  const kinds = new Map<string, number>();
+  for (const id of hunt.herds) {
+    const h = sim.animals.herds.find((q) => q.id === id);
+    if (h) kinds.set(h.kind, (kinds.get(h.kind) ?? 0) + Math.round(h.count));
+  }
+  const game = [...kinds].map(([k, n]) => `${n} ${k}`).join(', ');
+  return { label: 'Hunting', value: `${hunt.hunters} hunters, ${Math.round(hunt.food)} food a year (${game})` };
 }
 
 function warRow(v: Village): InfoRow {

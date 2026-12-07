@@ -46,10 +46,10 @@ export interface Carrier {
   ty: number;
   /** The work site: 0 for the woodcutters' camp, else the deposit id. */
   site: number;
-  kind: Good;
+  kind: Good | 'hunt';
   state: 'out' | 'work' | 'back' | 'home';
   timer: number;
-  carrying: Good | null;
+  carrying: Good | 'meat' | null;
   phase: number;
   speed: number;
   moving: boolean;
@@ -112,7 +112,7 @@ export class ActorLayer {
     const list = this.carriersBy.get(v.id) ?? [];
     this.carriersBy.set(v.id, list);
     const sites = workSites(sim, v);
-    const want = new Map<number, { n: number; kind: Good; x: number; y: number }>();
+    const want = new Map<number, { n: number; kind: Good | 'hunt'; x: number; y: number }>();
     for (const s of sites) want.set(s.depositId, { n: Math.max(1, Math.round(s.workers / perFigure)), kind: s.kind, x: s.x, y: s.y });
     const have = new Map<number, number>();
     for (let i = list.length - 1; i >= 0; i--) {
@@ -203,7 +203,7 @@ export class ActorLayer {
         break;
       case 'work':
         c.state = 'back';
-        c.carrying = c.kind;
+        c.carrying = c.kind === 'hunt' ? 'meat' : c.kind;
         c.tx = hx + (Math.random() - 0.5) * 0.5;
         c.ty = hy + (Math.random() - 0.5) * 0.5;
         break;

@@ -153,6 +153,9 @@ export class Chronicle {
         case 'depositSpent':
           if (e.ore !== 'stone') this.add(year, e.kind, this.pick(DEPOSIT_SPENT, e));
           break;
+        case 'herdHuntedOut':
+          this.add(year, e.kind, this.pick(HUNTED_OUT, e));
+          break;
         case 'tradeBegan':
           this.add(year, e.kind, this.pick(TRADE_BEGAN, e));
           break;
@@ -348,6 +351,11 @@ const DEPOSIT_SPENT: Template<Ev<'depositSpent'>>[] = [
   (e) => `The miners of ${e.villageName} dug out the last of their ${e.ore}.`,
 ];
 
+const HERD_WORD: Record<string, string> = { deer: 'deer', boar: 'wild boar', cattle: 'wild cattle', horse: 'wild horses', sheep: 'wild sheep' };
+const HUNTED_OUT: Template<Ev<'herdHuntedOut'>>[] = [
+  (e) => `The hunters of ${e.villageName} killed the last of the ${HERD_WORD[e.animal]} nearby, and none came back.`,
+  (e) => `No more ${HERD_WORD[e.animal]} were seen near ${e.villageName}: they had been hunted out.`,
+];
 const WARE_WORD: Record<string, string> = { food: 'grain', wood: 'timber', stone: 'stone', iron: 'iron', gold: 'gold', silver: 'silver' };
 const TRADE_BEGAN: Template<Ev<'tradeBegan'>>[] = [
   (e) => `Traders from ${e.fromName} began carrying ${WARE_WORD[e.ware]} to ${e.toName}.`,

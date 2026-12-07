@@ -12,11 +12,11 @@ import { walkable } from './world';
 import { townSpread } from './town';
 
 export interface WorkSite {
-  kind: Good;
+  kind: Good | 'hunt';
   /** Tile centre. */
   x: number;
   y: number;
-  /** 0 for the woodcutters' camp. */
+  /** 0 for the woodcutters' camp, minus the herd id for a hunt. */
   depositId: number;
   workers: number;
 }
@@ -59,6 +59,22 @@ export function workSites(sim: Sim, v: Village): WorkSite[] {
   if (crew.wood > 0) {
     const t = campTile(sim, v);
     if (t >= 0) out.push({ kind: 'wood', x: (t % W) + 0.5, y: Math.floor(t / W) + 0.5, depositId: 0, workers: crew.wood });
+  }
+  // Hunters go after the nearest herd in reach.
+  const hunt = sim.animals.hunt(v);
+  if (hunt.hunters > 0) {
+    let best = null;
+    let bestD = Infinity;
+    for (const id of hunt.herds) {
+      const h = sim.animals.herds.find((q) => q.id === id);
+      if (!h) continue;
+      const d = Math.hypot(h.x - v.x, h.y - v.y);
+      if (d < bestD) {
+        bestD = d;
+        best = h;
+      }
+    }
+    if (best) out.push({ kind: 'hunt', x: best.x, y: best.y, depositId: -best.id, workers: hunt.hunters });
   }
   for (const [id, n] of crew.sites) {
     const d = sim.resources.deposit(id);

@@ -50,6 +50,26 @@ export const CONFIG = {
     spentPitYears: 30, // a worked-out pit stays on the map this long
   },
 
+  // Wild animals and hunting.
+  animals: {
+    herdsPerThousandLand: { deer: 5, boar: 3, cattle: 2.5, horse: 1.5, sheep: 2.5 } as Record<string, number>,
+    herdSize: { deer: [8, 16], boar: [5, 10], cattle: [8, 18], horse: [6, 14], sheep: [10, 20] } as Record<string, [number, number]>,
+    growthPerYear: { deer: 0.2, boar: 0.25, cattle: 0.12, horse: 0.1, sheep: 0.18 } as Record<string, number>,
+    maxOverStart: 1.25, // a herd grows to at most this times its biggest starting size, then splits
+    maxHerds: 110,
+    foodPerAnimal: { deer: 5, boar: 4, cattle: 9, horse: 7, sheep: 3 } as Record<string, number>,
+    huntShare: 0.04, // share of a village's people who hunt, when there is game nearby
+    killsPerHunterPerYear: 0.8,
+    huntBeyondClaimTiles: 3, // hunters range this far past the village's land
+    minHerd: 1.5, // a herd smaller than this is gone
+    wanderTilesPerMonth: 0.5,
+    rangeTiles: 3, // herds stay this close to their home ground
+    migrateTilesPerMonth: 1.5, // a young herd walks to its new ground this fast
+    splitTiles: [6, 14], // a split-off herd settles this far away...
+    wildTilesFromVillage: 10, // ...and at least this far from any village
+    drawnPerHerd: 8, // most animals drawn for one herd (drawing only)
+  },
+
   // Money and trade.
   trade: {
     coinsPerPersonPerYear: 0.4, // crafts and small trades in town

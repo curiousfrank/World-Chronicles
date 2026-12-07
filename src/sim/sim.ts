@@ -10,6 +10,7 @@ import { Chronicle } from './chronicle';
 import { WarSystem } from './war';
 import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
+import { AnimalSystem } from './animals';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
 export interface Point {
@@ -163,6 +164,7 @@ export type SimEvent =
   | { kind: 'depositSpent'; tick: number; villageName: string; ore: Ore }
   | { kind: 'tradeBegan'; tick: number; fromName: string; toName: string; ware: string; sameCiv: boolean }
   | { kind: 'caravanRobbed'; tick: number; victim: string; robber: string; tax: boolean; coins: number; ware: string | null; amount: number }
+  | { kind: 'herdHuntedOut'; tick: number; villageName: string; animal: string }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
 
 export function snap(c: Character): CharSnap {
@@ -183,6 +185,7 @@ export class Sim {
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
   readonly trade: TradeSystem;
+  readonly animals: AnimalSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -209,6 +212,7 @@ export class Sim {
     this.owner = new Int32Array(this.world.width * this.world.height);
     this.resources = new ResourceSystem(this, seed);
     this.trade = new TradeSystem(this);
+    this.animals = new AnimalSystem(this, seed);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -285,6 +289,7 @@ export class Sim {
     this.events = [];
     this.updateBands();
     this.refreshLandFood(); // cheap, and picks up droughts starting or ending
+    this.animals.monthly();
     for (const v of [...this.villages]) this.updateVillage(v);
     this.war.monthly();
     this.trade.monthly();
@@ -297,6 +302,7 @@ export class Sim {
       this.yearlyCharacters();
       this.yearlyExpansion();
       this.resources.yearly();
+      this.animals.yearly();
       this.trade.yearly();
       this.forts.yearly();
       this.war.yearly();
@@ -373,7 +379,8 @@ export class Sim {
     const workers = v.population * e.workingShare;
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food;
-    return Math.min(v.landFood * factor, workers * e.foodPerWorker * factor);
+    // Fields and gathering, plus what the hunters bring in.
+    return Math.min(v.landFood * factor, workers * e.foodPerWorker * factor) + this.animals.hunt(v).food;
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */
@@ -464,6 +471,7 @@ export class Sim {
     this.war.forgetVillage(v.id);
     this.resources.forgetVillage(v.id);
     this.trade.forgetVillage(v.id);
+    this.animals.forgetVillage(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;

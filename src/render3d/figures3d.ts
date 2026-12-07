@@ -4,14 +4,14 @@
 import type { CubeBatch } from './cubes';
 import { rgb } from './cubes';
 
-export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'wanderer' | 'warchief' | 'hero';
+export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'hunter' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'wanderer' | 'warchief' | 'hero';
 
 export interface Figure3DOpts {
   role: Role3D;
   moving: boolean;
   phase: number;
   working?: boolean;
-  carrying?: 'food' | 'wood' | 'stone' | 'iron' | 'gold' | 'silver' | null;
+  carrying?: 'food' | 'meat' | 'wood' | 'stone' | 'iron' | 'gold' | 'silver' | null;
   /** Lying down (the fallen). */
   fallen?: boolean;
   /** Squared up to an enemy: a fighting stance instead of a walk. */
@@ -122,6 +122,99 @@ export function figureScale(role: Role3D): number {
 }
 
 /**
+ * A wild animal: deer, boar, cattle, horse or sheep. s is its height at the
+ * shoulder-ish; front faces +z. Grazing lowers the head.
+ */
+export function addAnimal(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, kind: string, phase: number, moving: boolean, grazing: boolean, seed: number): void {
+  const P = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, c: [number, number, number], a = 0, pivY = 0, pivZ = 0) =>
+    b.part(x, y, z, yaw, s, cx, cy, cz, a, pivY, pivZ, 0, sx, sy, sz, c);
+  const sw = moving ? Math.sin(phase) * 0.6 : 0;
+  const legs = (lx: number, fz: number, bz: number, h: number, w: number, c: [number, number, number]) => {
+    P(-lx, h / 2, fz, w, h, w, c, sw, h, fz);
+    P(lx, h / 2, fz, w, h, w, c, -sw, h, fz);
+    P(-lx, h / 2, bz, w, h, w, c, -sw, h, bz);
+    P(lx, h / 2, bz, w, h, w, c, sw, h, bz);
+  };
+  const head = (hy: number, hz: number, sx: number, sy: number, sz: number, c: [number, number, number]) => {
+    // Grazing: the head dips down to the grass.
+    const dy = grazing ? -hy * 0.55 : 0;
+    const dz = grazing ? 0.06 : 0;
+    P(0, hy + dy, hz + dz, sx, sy, sz, c);
+    return [hy + dy, hz + dz];
+  };
+  const odd = seed % 3;
+  switch (kind) {
+    case 'deer': {
+      const hide = rgb(odd ? '#a0673a' : '#8f5a32');
+      legs(0.08, 0.2, -0.2, 0.42, 0.05, rgb('#6b4423'));
+      P(0, 0.5, 0, 0.2, 0.18, 0.5, hide);
+      P(0, 0.48, -0.26, 0.08, 0.08, 0.04, rgb('#f4efe2'));
+      P(0, 0.6, 0.24, 0.1, 0.18, 0.1, hide);
+      const [hy, hz] = head(0.72, 0.32, 0.11, 0.11, 0.18, hide);
+      P(0, hy - 0.02, hz + 0.1, 0.06, 0.05, 0.04, rgb('#2a1c12'));
+      // Stags carry antlers.
+      if (odd === 0) {
+        P(-0.06, hy + 0.12, hz - 0.03, 0.02, 0.16, 0.02, rgb('#d9c49a'));
+        P(0.06, hy + 0.12, hz - 0.03, 0.02, 0.16, 0.02, rgb('#d9c49a'));
+        P(-0.1, hy + 0.18, hz - 0.03, 0.08, 0.02, 0.02, rgb('#d9c49a'));
+        P(0.1, hy + 0.18, hz - 0.03, 0.08, 0.02, 0.02, rgb('#d9c49a'));
+      } else {
+        P(-0.06, hy + 0.07, hz - 0.04, 0.03, 0.06, 0.02, hide);
+        P(0.06, hy + 0.07, hz - 0.04, 0.03, 0.06, 0.02, hide);
+      }
+      break;
+    }
+    case 'boar': {
+      const hide = rgb(odd ? '#4a3a30' : '#5a463a');
+      legs(0.08, 0.15, -0.15, 0.16, 0.06, rgb('#2e241e'));
+      P(0, 0.26, 0, 0.24, 0.22, 0.44, hide);
+      P(0, 0.38, -0.02, 0.06, 0.04, 0.36, rgb('#2e241e'));
+      const [hy, hz] = head(0.26, 0.27, 0.16, 0.15, 0.16, hide);
+      P(0, hy - 0.02, hz + 0.1, 0.08, 0.07, 0.04, rgb('#c99a8a'));
+      P(-0.06, hy - 0.05, hz + 0.08, 0.02, 0.05, 0.02, rgb('#f4efe2'));
+      P(0.06, hy - 0.05, hz + 0.08, 0.02, 0.05, 0.02, rgb('#f4efe2'));
+      break;
+    }
+    case 'cattle': {
+      const hide = rgb(odd === 0 ? '#7a4a2a' : odd === 1 ? '#3a302a' : '#e8e2d6');
+      legs(0.11, 0.22, -0.22, 0.3, 0.07, odd === 2 ? rgb('#d8d2c6') : hide);
+      P(0, 0.44, 0, 0.3, 0.26, 0.6, hide);
+      if (odd === 2) P(0.08, 0.5, 0.05, 0.16, 0.14, 0.2, rgb('#2a2420'));
+      P(0, 0.4, -0.31, 0.03, 0.2, 0.03, hide);
+      const [hy, hz] = head(0.5, 0.36, 0.18, 0.16, 0.18, hide);
+      P(0, hy - 0.03, hz + 0.1, 0.12, 0.08, 0.04, rgb('#c99a8a'));
+      P(-0.12, hy + 0.08, hz - 0.04, 0.1, 0.03, 0.03, rgb('#e8dcc0'));
+      P(0.12, hy + 0.08, hz - 0.04, 0.1, 0.03, 0.03, rgb('#e8dcc0'));
+      break;
+    }
+    case 'horse': {
+      const hide = rgb(odd === 0 ? '#6b3f22' : odd === 1 ? '#2a2420' : '#c9a87a');
+      const mane = rgb(odd === 2 ? '#f4efe2' : '#1e1814');
+      legs(0.08, 0.22, -0.22, 0.46, 0.06, hide);
+      P(0, 0.56, 0, 0.22, 0.22, 0.56, hide);
+      P(0, 0.52, -0.31, 0.06, 0.24, 0.06, mane);
+      P(0, 0.72, 0.28, 0.12, 0.26, 0.12, hide);
+      P(0, 0.78, 0.22, 0.04, 0.24, 0.08, mane);
+      const [hy, hz] = head(0.86, 0.38, 0.11, 0.12, 0.24, hide);
+      P(-0.04, hy + 0.08, hz - 0.08, 0.03, 0.06, 0.03, hide);
+      P(0.04, hy + 0.08, hz - 0.08, 0.03, 0.06, 0.03, hide);
+      break;
+    }
+    default: {
+      // Sheep and goats: a woolly body on thin dark legs.
+      const wool = rgb(odd === 0 ? '#e9e4d6' : odd === 1 ? '#f4f0e6' : '#d8cfbd');
+      legs(0.07, 0.12, -0.12, 0.16, 0.04, rgb('#2a2420'));
+      P(0, 0.26, 0, 0.26, 0.2, 0.36, wool);
+      P(0, 0.35, 0, 0.2, 0.06, 0.28, wool);
+      const [hy, hz] = head(0.3, 0.22, 0.1, 0.12, 0.12, rgb('#2a2420'));
+      P(-0.07, hy + 0.02, hz - 0.03, 0.06, 0.03, 0.03, rgb('#2a2420'));
+      P(0.07, hy + 0.02, hz - 0.03, 0.06, 0.03, 0.03, rgb('#2a2420'));
+      break;
+    }
+  }
+}
+
+/**
  * A pack mule, s units tall at the shoulder-ish, walking (legs swing with phase),
  * with packs on its back in the load colour (or empty sacks).
  */
@@ -204,6 +297,11 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     case 'builder':
       b.part(x, y, z, yaw, s, 0, 1.03, 0.02, 0, 0, 0, 0, 0.3, 0.07, 0.34, CAP);
       break;
+    case 'hunter':
+      // A green hood with a feather.
+      b.part(x, y, z, yaw, s, 0, 0.98, -0.03, 0, 0, 0, 0, 0.32, 0.18, 0.32, rgb('#3f6a32'));
+      b.part(x, y, z, yaw, s, 0.1, 1.1, -0.1, 0, 0, 0, 0, 0.03, 0.16, 0.06, rgb('#c8303a'));
+      break;
     case 'trader':
       // A broad travelling hat.
       b.part(x, y, z, yaw, s, 0, 1.02, 0, 0, 0, 0, 0, 0.5, 0.04, 0.5, rgb('#6b4a2a'));
@@ -265,6 +363,12 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     case 'builder':
       hand(0.5, 0.05, 0.4, 0.05, WOOD);
       hand(0.72, 0.14, 0.12, 0.2, CAP, 0.12);
+      break;
+    case 'hunter':
+      // Bow in the left hand, quiver on the back.
+      b.part(x, y, z, yaw, s, 0.1, 0.6, -0.17, 0, 0, 0, 0, 0.11, 0.36, 0.11, CAP);
+      b.part(x, y, z, yaw, s, -0.32, 0.55, 0.1, 0, 0, 0, 0, 0.04, 0.5, 0.04, WOOD);
+      b.part(x, y, z, yaw, s, -0.32, 0.55, 0.15, 0, 0, 0, 0, 0.015, 0.44, 0.015, rgb('#e8e2d0'));
       break;
     case 'trader':
       b.part(x, y, z, yaw, s, 0.32, 0.5, 0.12, 0, 0, 0, 0, 0.05, 1.0, 0.05, STAFF);
@@ -341,6 +445,11 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     // Logs on the shoulder, held with both hands.
     b.part(x, y, z, yaw, s, 0.05, 1.12, 0, 0, 0, 0, 0, 0.11, 0.11, 0.7, WOOD);
     b.part(x, y, z, yaw, s, -0.08, 1.14, 0.02, 0, 0, 0, 0, 0.1, 0.1, 0.62, rgb('#6b4423'));
+  } else if (o.carrying === 'meat') {
+    // A carcass over the shoulders.
+    b.part(x, y, z, yaw, s, 0, 1.1, -0.04, 0, 0, 0, 0, 0.5, 0.14, 0.16, rgb('#8a5a3a'));
+    b.part(x, y, z, yaw, s, -0.27, 1.02, -0.04, 0, 0, 0, 0, 0.06, 0.14, 0.06, rgb('#5e3a22'));
+    b.part(x, y, z, yaw, s, 0.27, 1.02, -0.04, 0, 0, 0, 0, 0.06, 0.14, 0.06, rgb('#5e3a22'));
   } else if (o.carrying === 'food') {
     b.part(x, y, z, yaw, s, 0, 1.18, 0, 0, 0, 0, 0, 0.26, 0.2, 0.26, FOOD);
   } else if (o.carrying) {
