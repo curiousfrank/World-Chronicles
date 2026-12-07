@@ -209,6 +209,16 @@ export class FortSystem {
     return true;
   }
 
+  /** An earthquake shakes a town's walls: each stretch may crack, losing up to this share of its strength. */
+  shake(v: Village, share: number): void {
+    const fort = this.byVillage.get(v.id);
+    if (!fort || share <= 0) return;
+    for (const t of fort.tiles) {
+      if (t.hp <= 0 || !this.sim.rng.chance(0.5)) continue;
+      this.damage(t, t.maxHp * share * this.sim.rng.next());
+    }
+  }
+
   /** Once a year: towns grow their defences, mend damage, and walls move out as towns grow. */
   yearly(): void {
     const sim = this.sim;

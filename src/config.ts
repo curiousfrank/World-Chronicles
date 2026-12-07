@@ -297,6 +297,10 @@ export const CONFIG = {
     maxTradersPerVillage: 3,
     peoplePerTrader: 120, // one more trader on the road per this many people
     tilesPerMonth: 3, // how fast traders and tax collectors walk
+    innCoinsPerCart: 1.5, // a town earns this from every cart that stops at its inns on the way through
+    tollShare: 0.05, // a foreign trader pays this share of its load's worth at each town it passes
+    crossroadsTowns: 3, // carts from this many towns passing through in a year make a crossroads
+    crossroadsMood: 3,
     roadWear: 12, // a tile walked over this often becomes a road
     roadFadePerYear: 0.15, // ...and grows back over if left unused
     robReachTiles: 1.2, // enemy soldiers this close rob a trader
@@ -828,8 +832,8 @@ export const CONFIG = {
 
   // Forests: woodcutters fell them; left alone they grow back.
   forests: {
-    woodPerTile: 15, // timber standing on a forest tile (2-3 trees drawn, so 5-7 wood a tree)
-    regrowPerYear: 0.33, // a forest tile thickens again this much a year, up to the full amount
+    woodPerTile: 7.5, // timber standing on a forest tile (2-3 trees drawn, so about 2.5-4 wood a tree)
+    regrowPerYear: 0.17, // a forest tile thickens again this much a year, up to the full amount
     regrowAfterYears: 40, // a felled tile nobody lives on turns back to forest after about this long...
     regrowChancePerYear: 0.03, // ...with this chance each year once it has been that long
   },
@@ -1187,5 +1191,48 @@ export const CONFIG = {
     badgePx: 17, // radius of the crossed-swords badge on screen
     watchTilePx: 70, // how close "Watch" zooms in
     flySeconds: 1.1, // how long the camera takes to fly there
+  },
+  notables: {
+    // Famous people: a master builder, a great scholar, merchant, healer, artist or explorer.
+    builderSpeed: 0.3, // a master builder's town builds this much faster
+    scholarStudy: 0.15, // each great scholar (up to 2) adds this to the nation's learning
+    healerPlague: 0.5, // a healer's town suffers this share of plague deaths
+    artistMood: 5, // mood an artist brings
+    explorerProspect: 1.6, // prospectors find ore this much more often
+    merchantCoins: 20, // coins a merchant brings home each year...
+    merchantCoinsPerPerson: 0.15, // ...plus this per townsperson
+    minTownPeople: 60, // only towns this big bring forth the famous
+    maxPerNation: 3,
+    chancePer1000People: 0.12, // yearly chance of someone rising, per 1000 people in such towns
+    maxChance: 0.35,
+    yearsActive: [12, 30] as [number, number],
+  },
+  seasons: {
+    // Share of a year's average food each month gives, January first (averages 1).
+    food: [0.25, 0.25, 0.8, 0.8, 0.8, 1.2, 1.2, 1.2, 1.75, 1.75, 1.75, 0.25],
+    harshSpring: 0.25, // a harsh winter runs on into March
+    harshWinterFood: 0.5, // and winter fields give this share of usual
+    harshChancePerYear: 0.07,
+    heatWoodPerHouse: 0.025, // wood a house burns each winter month
+    harshHeat: 1.6, // more in a harsh winter
+    coldDeathsPerMonth: 0.0015, // share of a town lost each month with no firewood at all
+    coldMood: 5,
+  },
+  disasters: {
+    floodChancePerYear: 0.04, // per town within 3 tiles of water
+    floodDamage: [20, 50] as [number, number],
+    floodFoodLoss: 0.3,
+    floodDeaths: 0.01,
+    droughtChancePerYear: 0.06,
+    droughtRadius: 6,
+    droughtYears: [1, 3] as [number, number],
+    quakeChancePerYear: 0.03, // anywhere on the map
+    quakeTiles: 4, // a town this near mountains can be shaken
+    quakeRadius: 8,
+    quakeHouseShare: 0.35,
+    quakeDamage: [30, 80] as [number, number],
+    quakeFireChance: 0.15,
+    quakeWallShare: 0.25,
+    quakeDeaths: 0.02,
   },
 };

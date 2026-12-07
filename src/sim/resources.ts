@@ -337,7 +337,7 @@ export class ResourceSystem {
     const W = this.sim.world.width;
     for (const v of this.sim.villages) {
       const tiles = this.sim.claims.get(v.id) ?? [];
-      const chance = Math.min(r.prospectMaxChance, (v.population / 100) * r.prospectChancePer100People);
+      const chance = Math.min(r.prospectMaxChance * this.sim.notables.prospectGain(v), (v.population / 100) * r.prospectChancePer100People * this.sim.notables.prospectGain(v));
       if (!this.rng.chance(chance)) continue;
       // First, a deposit that was there all along.
       const hidden = this.deposits.find((d) => !d.found && d.spentTick < 0 && this.sim.owner[d.y * W + d.x] === v.id);

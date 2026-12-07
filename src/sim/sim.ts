@@ -20,6 +20,8 @@ import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
 import { AnimalSystem } from './animals';
 import { LoyaltySystem } from './loyalty';
+import { NotableSystem } from './notables';
+import { SeasonSystem } from './seasons';
 import { GovernorSystem } from './governors';
 import { BuildingSystem } from './buildings';
 import { TechSystem, type TechId } from './tech';
@@ -285,6 +287,8 @@ export class Sim {
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
   readonly royals: RoyalSystem;
+  readonly notables: NotableSystem;
+  readonly seasons: SeasonSystem;
   readonly ruins: RuinSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
@@ -387,6 +391,8 @@ export class Sim {
     this.bandits = new BanditSystem(this);
     this.patrols = new PatrolSystem(this);
     this.royals = new RoyalSystem(this);
+    this.notables = new NotableSystem(this);
+    this.seasons = new SeasonSystem(this);
     this.ruins = new RuinSystem(this);
   }
 
@@ -489,6 +495,7 @@ export class Sim {
     this.updateBands();
     this.refreshLandFood(); // cheap, and picks up droughts starting or ending
     this.animals.monthly();
+    this.seasons.monthly();
     for (const v of [...this.villages]) this.updateVillage(v);
     this.outposts.monthly();
     if (this.tick % CONFIG.discovery.everyMonths === 0) this.lookAround();
@@ -511,6 +518,7 @@ export class Sim {
       this.abandonHardTowns();
       this.ruins.yearly();
       this.royals.yearly();
+      this.notables.yearly();
       this.outlawsYearly();
       this.buildings.yearly();
       this.plagueYear();
@@ -658,7 +666,7 @@ export class Sim {
     if (!this.plagueIn(v)) return;
     const W = CONFIG.works;
     const care = Math.max(0.1, 1 - W.apothecaryDeaths * Math.min(1, this.buildings.gain(v, 'apothecary')) - W.hospitalDeaths * Math.min(1, this.buildings.gain(v, 'hospital')));
-    const deaths = Math.min(v.population - 1, Math.round(v.population * W.plagueDeathsPerMonth * care));
+    const deaths = Math.min(v.population - 1, Math.round(v.population * W.plagueDeathsPerMonth * care * this.notables.plagueShare(v)));
     if (deaths <= 0) return;
     v.population -= deaths;
     v.deathsThisYear += deaths;
@@ -772,7 +780,7 @@ export class Sim {
     const done = v.stoneHouses ?? 0;
     if (done >= v.huts || hands <= 0 || !this.tech.knows(v.civId, 'masonry')) return;
     if (v.mood < h.stoneHouseMinMood || v.alarm > 0.2) return;
-    if (v.store.stone < h.stoneHouseStone + h.stoneHouseReserve || v.store.wood < h.stoneHouseWood) return;
+    if (v.store.stone < h.stoneHouseStone + h.stoneHouseReserve || v.store.wood - this.settlerWood(v) < h.stoneHouseWood) return;
     v.stoneWork = (v.stoneWork ?? 0) + hands;
     if (v.stoneWork < h.stoneHouseWork) return;
     v.stoneWork -= h.stoneHouseWork;
@@ -917,7 +925,7 @@ export class Sim {
     const stone = v.keepLevel === 1;
     if (stone ? v.huts < K.stoneHuts || !this.tech.knows(v.civId, 'castles') : v.huts < K.woodHuts) return;
     // The materials are gathered before work starts.
-    if (v.keepWork === 0 && (stone ? v.store.stone < K.stone || v.store.iron < K.iron : v.store.wood < K.wood)) return;
+    if (v.keepWork === 0 && (stone ? v.store.stone < K.stone || v.store.iron < K.iron : v.store.wood - this.settlerWood(v) < K.wood)) return;
     if (v.keepWork === 0) {
       if (stone) {
         v.store.stone -= K.stone;
@@ -944,6 +952,8 @@ export class Sim {
     const months = CONFIG.time.ticksPerYear;
 
     this.resources.monthly(v);
+    // Winter: every house burns firewood first; builders get what is left.
+    this.seasons.warm(v);
     this.buildings.monthly(v);
     this.makeFields(v);
     this.buildKeep(v);
@@ -955,7 +965,9 @@ export class Sim {
     v.surplus = produced - eaten;
     // Stores are capped, but a gift of food from the gods is never thrown away.
     const cap = v.population * e.foodEatenPerPerson * this.storedYears(v);
-    v.food = v.surplus > 0 ? Math.min(v.food + v.surplus / months, Math.max(cap, v.food)) : v.food + v.surplus / months;
+    // The land gives by the season: little in winter, most at harvest. Towns live through the winter on what they stored.
+    const seasonal = produced * this.seasons.foodFactor() - eaten;
+    v.food = seasonal > 0 ? Math.min(v.food + seasonal / months, Math.max(cap, v.food)) : v.food + seasonal / months;
 
     // Famine: when stores run out, some of the unfed die.
     if (v.food < 0) {
@@ -1005,7 +1017,7 @@ export class Sim {
       // Without wood for beams, building goes at half speed.
       // Sawn planks go further than hewn logs.
       const hutWood = h.woodPerHut * (1 - CONFIG.works.sawmillHut * Math.min(1, this.buildings.gain(v, 'sawmill')));
-      const wood = v.store.wood >= hutWood;
+      const wood = v.store.wood - this.settlerWood(v) >= hutWood;
       // Coins hire extra builders: the village purse, and for the capital the nation's treasury too.
       const civ = this.civ(v.civId);
       const purse = civ?.capitalId === v.id ? v.coins + civ.treasury : v.coins;
@@ -1019,7 +1031,7 @@ export class Sim {
         pay -= fromPurse;
         if (pay > 0 && civ) civ.treasury = Math.max(0, civ.treasury - pay);
       }
-      v.buildProgress += (Math.min(crew, spareHands) + hired) * (wood ? 1 : h.noWoodSpeed);
+      v.buildProgress += (Math.min(crew, spareHands) + hired) * (wood ? 1 : h.noWoodSpeed) * this.notables.buildGain(v);
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
         if (wood) v.store.wood -= hutWood;
@@ -1047,6 +1059,8 @@ export class Sim {
     // Chapels and churches, gardens and fountains, feasts and ale.
     target += this.buildings.mood(v);
     if (this.plagueIn(v)) target -= CONFIG.works.plagueMood;
+    target += this.notables.mood(v) - this.seasons.coldMood(v);
+    if (this.trade.crossroads.has(v.id)) target += CONFIG.trade.crossroadsMood;
     target += this.heroEffects(v.civId).mood;
     target += this.governors.effect(v).mood;
     // Money in hand makes for good times: coins per person (the capital also has the treasury).
@@ -1843,6 +1857,40 @@ export class Sim {
   }
 
   /** Drought: land in the brush gives half its food for a few years. */
+  private notableIds = 1;
+  /** Wood a capital keeps back for the settlers it will soon send out. */
+  settlerWood(v: Village): number {
+    const e = CONFIG.expansion;
+    const civ = this.civ(v.civId);
+    if (!civ || civ.capitalId !== v.id) return 0;
+    if (v.surplusYears < e.surplusYearsNeeded - 1 || v.population < e.minPopulationToSend * 0.8) return 0;
+    if (this.tick - v.lastSettlersTick < (e.cooldownYears - 1) * CONFIG.time.ticksPerYear) return 0;
+    if (this.villagesOf(civ.id).length >= e.maxVillagesPerCiv) return 0;
+    return e.costWood;
+  }
+
+  nextNotableId(): number {
+    return this.notableIds++;
+  }
+
+  /** A drought that comes by itself, not from the god: the rains fail over a stretch of farmland. */
+  naturalDrought(x: number, y: number, r: number, years: number): void {
+    const until = this.tick + years * CONFIG.time.ticksPerYear;
+    const { width, height } = this.world;
+    for (let ty = Math.floor(y - r); ty <= Math.ceil(y + r); ty++) {
+      for (let tx = Math.floor(x - r); tx <= Math.ceil(x + r); tx++) {
+        if (tx < 0 || ty < 0 || tx >= width || ty >= height || Math.hypot(tx + 0.5 - x, ty + 0.5 - y) > r) continue;
+        this.droughtUntil[ty * width + tx] = Math.max(this.droughtUntil[ty * width + tx], until);
+      }
+    }
+    this.refreshLandFood();
+    const w = this.world.width;
+    const hit = this.villages.filter((v) => (this.claims.get(v.id) ?? []).some((i) => this.droughtUntil[i] === until));
+    if (hit.length === 0) return;
+    this.emit({ kind: 'roadNews', tick: this.tick, text: `The rains failed over ${listNames(hit.map((v) => v.name))}. The crops withered in the fields${years > 1 ? `, and the dry years went on for ${years} summers` : ''}.` });
+    void w;
+  }
+
   drought(x: number, y: number, r: number = CONFIG.powers.brushRadius): Village[] {
     const until = this.tick + CONFIG.powers.droughtYears * CONFIG.time.ticksPerYear;
     const { width, height } = this.world;

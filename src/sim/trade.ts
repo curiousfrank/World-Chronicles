@@ -41,6 +41,8 @@ export interface Caravan {
   horse: boolean;
   /** Hired guards walking with it, paid by the village that sent it. */
   guards: number;
+  /** Towns it has passed through on this leg (each takes its toll and inn money once). */
+  passed?: number[];
 }
 
 export class TradeSystem {
@@ -63,6 +65,12 @@ export class TradeSystem {
   /** How wary each village is of the roads, from carts it has lost lately (0 to 1). */
   private wary = new Map<number, number>();
   private escortTold = -99;
+  /** This year: each town -> the towns whose carts passed through it. */
+  private passing = new Map<number, Map<number, number>>();
+  /** Towns the Chronicle has named as crossroads. */
+  private crossroadsTold = new Set<number>();
+  /** Towns that were crossroads last year: their inns and markets prosper. */
+  readonly crossroads = new Set<number>();
 
   constructor(private sim: Sim) {}
 
@@ -285,6 +293,19 @@ export class TradeSystem {
       if (left < 0.02) this.wary.delete(id);
       else this.wary.set(id, left);
     }
+    // Crossroads: towns many others' carts pass through grow rich on inns and markets.
+    this.crossroads.clear();
+    for (const [id, seen] of this.passing) {
+      const v = this.sim.village(id);
+      if (!v || seen.size < CONFIG.trade.crossroadsTowns) continue;
+      this.crossroads.add(id);
+      if (this.crossroadsTold.has(id)) continue;
+      this.crossroadsTold.add(id);
+      this.sim.emit({ kind: 'roadNews', tick: this.sim.tick, text: `${v.name} became a crossroads: carts from ${seen.size} towns passed through it in a year, and its inns and markets grew busy.` });
+    }
+    this.passing.clear();
+    // Famous merchants bring their towns rich.
+    for (const v of this.sim.villages) v.coins += this.sim.notables.trade(v);
     // Unused roads grow over.
     for (const [i, n] of this.wear) {
       const left = n * (1 - CONFIG.trade.roadFadePerYear);
@@ -421,11 +442,44 @@ export class TradeSystem {
         this.wear.set(i, now);
         if (was < CONFIG.trade.roadWear && now >= CONFIG.trade.roadWear) this.roadVersion++;
       }
+      this.passThrough(c);
       if (end) {
+        c.passed = undefined;
         if (this.arrive(c)) done.push(c);
       }
     }
     if (done.length) this.caravans = this.caravans.filter((c) => !done.includes(c));
+  }
+
+  /**
+   * A cart passing through a town on its way somewhere else: its inns earn a
+   * little, and a foreign trader pays a toll at the town's border.
+   */
+  private passThrough(c: Caravan): void {
+    const sim = this.sim;
+    const W = sim.world.width;
+    const id = sim.owner[Math.floor(c.y) * W + Math.floor(c.x)];
+    if (!id || id === c.fromId || id === c.toId || c.passed?.includes(id)) return;
+    const v = sim.village(id);
+    if (!v) return;
+    (c.passed ??= []).push(id);
+    const seen = this.passing.get(id) ?? new Map<number, number>();
+    this.passing.set(id, seen);
+    const home = c.leg === 'out' ? c.fromId : c.toId;
+    seen.set(home, (seen.get(home) ?? 0) + 1);
+    v.coins += CONFIG.trade.innCoinsPerCart;
+    if (c.kind !== 'trade' || v.civId === c.civId) return;
+    const T = CONFIG.trade;
+    const load = c.ware ? c.amount * (T.basePrice[c.ware] ?? 1) : 0;
+    let toll = T.tollShare * (load + c.coins);
+    // Paid from the takings, or by the town that sent it.
+    const fromPurse = Math.min(c.coins, toll);
+    c.coins -= fromPurse;
+    toll -= fromPurse;
+    const sender = sim.village(home);
+    const rest = sender ? Math.min(sender.coins, toll) : 0;
+    if (sender) sender.coins -= rest;
+    v.coins += fromPurse + rest;
   }
 
   /** Reached the end of the road. Returns true when the caravan is finished. */

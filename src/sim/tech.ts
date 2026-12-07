@@ -266,7 +266,7 @@ export class TechSystem {
     // Scholars in the libraries study far faster than ordinary folk pick things up.
     let scholars = 0;
     for (const v of this.sim.villagesOf(civ.id)) scholars += this.sim.scholarsIn(v);
-    return (people * t.pointsPerPerson + scholars * CONFIG.scholars.pointsEach) * factor;
+    return (people * t.pointsPerPerson + scholars * CONFIG.scholars.pointsEach) * factor * this.sim.notables.studyGain(civ.id);
   }
 
   /** Once a year: every nation studies, finishes what it was learning, and picks what is next. */

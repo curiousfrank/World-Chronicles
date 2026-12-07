@@ -265,7 +265,7 @@ export class BuildingSystem {
     // Bigger towns don't wait a year between works: they start the next as soon as one is done.
     if (!w.project && this.sim.tick % 3 === v.id % 3 && v.population >= CONFIG.buildings.busyFrom) this.startNext(v);
     if (!w.project) return;
-    w.project.progress += v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks * (1 - v.alarm);
+    w.project.progress += v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks * (1 - v.alarm) * this.sim.notables.buildGain(v);
     const t = buildingType(w.project.id);
     if (w.project.progress < this.workAt(t.id, w.project.level)) return;
     if (t.perDeposit) {
@@ -482,7 +482,7 @@ export class BuildingSystem {
     // A capital saving up for the nation's next age keeps that much back (camps and quarries that bring it in excepted).
     const civ = this.sim.civ(v.civId);
     const saving = civ?.capitalId === v.id && id !== 'camp' && id !== 'quarry' && id !== 'mine';
-    return Object.entries(this.costFor(v, id, level, depositId)).every(([g, n]) => v.store[g as Good] - (saving ? this.sim.tech.reserve(v.civId, g) : 0) >= n!);
+    return Object.entries(this.costFor(v, id, level, depositId)).every(([g, n]) => v.store[g as Good] - (saving ? this.sim.tech.reserve(v.civId, g) + (g === 'wood' ? this.sim.settlerWood(v) : 0) : 0) >= n!);
   }
 
   /** Is this building full or stretched, so that a bigger one would help? */
