@@ -12,14 +12,16 @@ import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
 
 export type Ore = 'stone' | 'iron' | 'gold' | 'silver';
-export type Good = 'wood' | Ore;
-export const GOODS: Good[] = ['wood', 'stone', 'iron', 'gold', 'silver'];
+/** Goods from the pastures: wool from sheep, leather from cattle, and horses broken in for riding and carrying. */
+export type HerdGood = 'wool' | 'leather' | 'horses';
+export type Good = 'wood' | Ore | HerdGood;
+export const GOODS: Good[] = ['wood', 'stone', 'iron', 'gold', 'silver', 'wool', 'leather', 'horses'];
 export const ORES: Ore[] = ['stone', 'iron', 'gold', 'silver'];
 
 export type Store = Record<Good, number>;
 
 export function emptyStore(): Store {
-  return { wood: 0, stone: 0, iron: 0, gold: 0, silver: 0 };
+  return { wood: 0, stone: 0, iron: 0, gold: 0, silver: 0, wool: 0, leather: 0, horses: 0 };
 }
 
 export interface Deposit {
@@ -172,7 +174,7 @@ export class ResourceSystem {
       left -= n;
     }
 
-    const camp = this.sim.buildings.has(v, 'camp') ? 1 + CONFIG.buildings.campBonus : 1;
+    const camp = 1 + CONFIG.buildings.campBonus * this.sim.buildings.gain(v, 'camp');
     v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + (crew.wood * r.yieldPerWorker.wood * camp) / months);
     for (const [id, n] of crew.sites) {
       const d = this.deposit(id)!;
@@ -191,7 +193,9 @@ export class ResourceSystem {
   /** Most of a good a village can keep. */
   cap(v: Village, g: Good): number {
     const r = CONFIG.resources;
-    return r.storeBase[g] + v.population * r.storePerPerson[g];
+    // A storehouse holds more of everything, and more again each time it is enlarged.
+    const house = 1 + CONFIG.buildings.storehouseExtraPerLevel * this.sim.buildings.level(v, 'storehouse');
+    return (r.storeBase[g] + v.population * r.storePerPerson[g]) * house;
   }
 
   /** Once a year: prospectors search the village's land for new deposits. */

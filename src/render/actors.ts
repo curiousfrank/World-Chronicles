@@ -11,7 +11,7 @@ import type { Sim, Village } from '../sim/sim';
 import { Tile } from '../sim/tiles';
 import { housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
 import { CONFIG } from '../config';
-import type { Good } from '../sim/resources';
+import type { Ore } from '../sim/resources';
 import { storeSpot, workSites, type WorkSite } from '../sim/sites';
 
 export type Job = 'farmer' | 'gatherer' | 'builder' | 'idle';
@@ -46,10 +46,10 @@ export interface Carrier {
   ty: number;
   /** The work site: 0 for the woodcutters' camp, else the deposit id. */
   site: number;
-  kind: Good | 'hunt';
+  kind: 'wood' | Ore | 'hunt';
   state: 'out' | 'work' | 'back' | 'home';
   timer: number;
-  carrying: Good | 'meat' | null;
+  carrying: 'wood' | Ore | 'meat' | null;
   phase: number;
   speed: number;
   moving: boolean;
@@ -112,7 +112,7 @@ export class ActorLayer {
     const list = this.carriersBy.get(v.id) ?? [];
     this.carriersBy.set(v.id, list);
     const sites = workSites(sim, v);
-    const want = new Map<number, { n: number; kind: Good | 'hunt'; x: number; y: number }>();
+    const want = new Map<number, { n: number; kind: 'wood' | Ore | 'hunt'; x: number; y: number }>();
     for (const s of sites) want.set(s.depositId, { n: Math.max(1, Math.round(s.workers / perFigure)), kind: s.kind, x: s.x, y: s.y });
     const have = new Map<number, number>();
     for (let i = list.length - 1; i >= 0; i--) {

@@ -18,7 +18,8 @@ import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
 import { addAnimal, addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
 import { civicSpots, fieldTiles, pastureSpot, resetSites, storeSpot, workSites } from '../sim/sites';
-import { buildingType, type BuildingId } from '../sim/buildings';
+import type { BuildingId } from '../sim/buildings';
+import type { Good } from '../sim/resources';
 import type { Carrier } from '../render/actors';
 
 const BAND_COLOR = '#f4efe2';
@@ -100,6 +101,9 @@ const WARE_COLOR: Record<string, [number, number, number]> = {
   iron: rgb('#8a4a32'),
   gold: rgb('#f2c230'),
   silver: rgb('#dfe6ec'),
+  wool: rgb('#f1ede2'),
+  leather: rgb('#8b5a35'),
+  horses: rgb('#6e4a2e'),
 };
 const TIMBER = rgb('#5b3a20');
 const SHUTTER = rgb('#4f6b3a');
@@ -1035,12 +1039,20 @@ export class Renderer3D {
         addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, yaw, s, color, { role: 'soldier', moving, phase: phase + 1.3 });
         continue;
       }
-      // The trader walks at the mule's head.
+      // The trader walks at the head of his packhorse, or carries a small pack himself on foot.
       const fx = x + Math.sin(yaw) * s * 0.35 + Math.cos(yaw) * s * 0.4;
       const fz = z + Math.cos(yaw) * s * 0.35 - Math.sin(yaw) * s * 0.4;
       addFigure(this.cubes, fx, this.groundAt(fx, fz), fz, yaw, s, color, { role: 'trader', moving, phase });
-      const load = c.leg === 'out' && c.ware ? WARE_COLOR[c.ware] : null;
-      addMule(this.cubes, x, g, z, yaw, s * 0.9, phase + 0.5, moving, load);
+      const load = c.leg === 'out' && c.ware && c.ware !== 'horses' ? WARE_COLOR[c.ware] : null;
+      if (c.horse) addMule(this.cubes, x, g, z, yaw, s * 0.9, phase + 0.5, moving, load);
+      // Horses for sale are led along behind.
+      if (c.leg === 'out' && c.ware === 'horses') {
+        for (let k = 0; k < Math.min(3, Math.ceil(c.amount)); k++) {
+          const bx = x - Math.sin(yaw) * s * (0.6 + k * 0.6);
+          const bz = z - Math.cos(yaw) * s * (0.6 + k * 0.6);
+          addAnimal(this.cubes, bx, this.groundAt(bx, bz), bz, yaw, s * 1.1, 'horse', phase + k, moving, false, c.id + k);
+        }
+      }
     }
   }
 
@@ -1128,9 +1140,9 @@ export class Renderer3D {
       if (!w) return null;
       return id === 'camp' ? [w.x + 0.25, w.y - 0.25] : [w.x - 0.55, w.y + 0.5];
     }
-    if (id === 'granary' || id === 'market') {
+    if (id === 'granary' || id === 'market' || id === 'storehouse') {
       const c = civicSpots(sim, vil);
-      const spot = c[id === 'granary' ? 0 : 1];
+      const spot = c[id === 'granary' ? 0 : id === 'market' ? 1 : 2];
       return spot ?? null;
     }
     return null;
@@ -1143,7 +1155,7 @@ export class Renderer3D {
     if (works.built.has('fields')) {
       fieldTiles(sim, vil).forEach((t, i) => this.addField((t % W) + 0.5, Math.floor(t / W) + 0.5, i));
     }
-    for (const id of ['windmill', 'lodge', 'pasture', 'granary', 'market'] as BuildingId[]) {
+    for (const id of ['windmill', 'lodge', 'pasture', 'granary', 'market', 'storehouse'] as BuildingId[]) {
       if (!works.built.has(id)) continue;
       const spot = this.buildingSpot(sim, vil, id, sites);
       if (!spot) continue;
@@ -1152,8 +1164,15 @@ export class Renderer3D {
       if (id === 'windmill') this.addWindmill(x, g, z);
       else if (id === 'lodge') this.addLodge(x, g, z);
       else if (id === 'pasture') this.addPasture(x, g, z);
-      else if (id === 'granary') this.addGranary(x, g, z);
-      else this.addMarket(x, g, z, vil);
+      else if (id === 'granary') {
+        // One granary for each size, side by side.
+        const n = sim.buildings.level(vil, 'granary');
+        for (let k = 0; k < n; k++) {
+          const ox = (k - (n - 1) / 2) * 0.4;
+          this.addGranary(x + ox, this.groundAt(x + ox, z), z, n > 1 ? 1 : 1.4);
+        }
+      } else if (id === 'storehouse') this.addStorehouse(x, g, z, sim.buildings.level(vil, 'storehouse'));
+      else this.addMarket(x, g, z, vil, sim.buildings.level(vil, 'market'));
     }
     // Something under construction: a timber frame and a heap of materials.
     const p = works.project;
@@ -1163,7 +1182,9 @@ export class Renderer3D {
         const d = sim.resources.deposit(p.depositId);
         if (d) spot = [d.x + 0.2, d.y + 0.78];
       } else spot = this.buildingSpot(sim, vil, p.id, sites);
-      if (spot) this.addScaffold(spot[0], this.groundAt(spot[0], spot[1]), spot[1], p.progress / Math.max(1, buildingType(p.id).work));
+      // An enlargement goes up beside what is already there.
+      if (spot && p.level > 1) spot = [spot[0] + 0.3, spot[1] + 0.3];
+      if (spot) this.addScaffold(spot[0], this.groundAt(spot[0], spot[1]), spot[1], p.progress / Math.max(1, sim.buildings.workAt(p.id, p.level)));
     }
   }
 
@@ -1279,29 +1300,33 @@ export class Renderer3D {
   }
 
   /** A granary on stone stilts, so rats can't get at the grain. */
-  private addGranary(x: number, g: number, z: number): void {
+  private addGranary(x0: number, g: number, z0: number, sc = 1): void {
     const b = this.cubes;
+    // Drawn at a scale about its own centre.
+    const x = x0;
+    const z = z0;
+    const B = { box: (px: number, py: number, pz: number, sx: number, sy: number, sz: number, c: [number, number, number]) => b.box(x + (px - x) * sc, g + (py - g) * sc, z + (pz - z) * sc, sx * sc, sy * sc, sz * sc, c) };
     for (const [ox, oz] of [[-0.13, -0.13], [0.13, -0.13], [-0.13, 0.13], [0.13, 0.13]]) {
-      b.box(x + ox, g + 0.05, z + oz, 0.06, 0.1, 0.06, STONE);
-      b.box(x + ox, g + 0.105, z + oz, 0.1, 0.02, 0.1, STONE_LIGHT);
+      B.box(x + ox, g + 0.05, z + oz, 0.06, 0.1, 0.06, STONE);
+      B.box(x + ox, g + 0.105, z + oz, 0.1, 0.02, 0.1, STONE_LIGHT);
     }
-    b.box(x, g + 0.125, z, 0.38, 0.03, 0.38, PLANK_DARK);
-    b.box(x, g + 0.26, z, 0.32, 0.24, 0.32, CLAY);
-    for (const oy of [0.18, 0.34]) b.box(x, g + oy, z, 0.33, 0.02, 0.33, TIMBER);
-    b.box(x, g + 0.25, z + 0.161, 0.08, 0.12, 0.01, DOOR);
-    b.box(x, g + 0.42, z, 0.4, 0.07, 0.4, THATCH);
-    b.box(x, g + 0.48, z, 0.28, 0.06, 0.28, THATCH_DARK);
-    b.box(x, g + 0.53, z, 0.14, 0.05, 0.14, THATCH);
+    B.box(x, g + 0.125, z, 0.38, 0.03, 0.38, PLANK_DARK);
+    B.box(x, g + 0.26, z, 0.32, 0.24, 0.32, CLAY);
+    for (const oy of [0.18, 0.34]) B.box(x, g + oy, z, 0.33, 0.02, 0.33, TIMBER);
+    B.box(x, g + 0.25, z + 0.161, 0.08, 0.12, 0.01, DOOR);
+    B.box(x, g + 0.42, z, 0.4, 0.07, 0.4, THATCH);
+    B.box(x, g + 0.48, z, 0.28, 0.06, 0.28, THATCH_DARK);
+    B.box(x, g + 0.53, z, 0.14, 0.05, 0.14, THATCH);
     // Sacks waiting by the steps.
-    b.box(x + 0.12, g + 0.04, z + 0.26, 0.08, 0.08, 0.07, ROPE);
-    b.box(x + 0.02, g + 0.035, z + 0.28, 0.07, 0.07, 0.07, LOG_END);
+    B.box(x + 0.12, g + 0.04, z + 0.26, 0.08, 0.08, 0.07, ROPE);
+    B.box(x + 0.02, g + 0.035, z + 0.28, 0.07, 0.07, 0.07, LOG_END);
   }
 
   /** Market stalls round the square: striped awnings over tables of goods. */
-  private addMarket(x: number, g: number, z: number, vil: Village): void {
+  private addMarket(x: number, g: number, z: number, vil: Village, level: number): void {
     const b = this.cubes;
     const goods = [CROP_GOLD, rgb('#c0392b'), LOG_END, STONE_LIGHT, rgb('#5d8a3a'), CLAY];
-    const stalls = vil.population > 300 ? 3 : 2;
+    const stalls = 1 + level;
     for (let k = 0; k < stalls; k++) {
       const sx = x - 0.28 + k * (0.56 / Math.max(1, stalls - 1));
       const sz = z + (k % 2 ? 0.12 : -0.12);
@@ -1310,6 +1335,22 @@ export class Renderer3D {
       for (let j = 0; j < 3; j++) b.box(sx - 0.06 + j * 0.06, g + 0.12, sz, 0.045, 0.035, 0.05, goods[(k * 3 + j + vil.id) % goods.length]);
       for (let j = 0; j < 4; j++) b.box(sx - 0.075 + j * 0.05, g + 0.235, sz, 0.05, 0.02, 0.2, j % 2 ? AWNING_B : AWNING_A);
     }
+  }
+
+  /** A storehouse: a long barn on a stone footing, one bay longer for each size. */
+  private addStorehouse(x: number, g: number, z: number, level: number): void {
+    const b = this.cubes;
+    const len = 0.3 + 0.18 * level;
+    b.box(x, g + 0.03, z, len + 0.04, 0.06, 0.36, STONE);
+    b.box(x, g + 0.17, z, len, 0.22, 0.32, PLANK);
+    for (let k = 0; k <= level; k++) b.box(x - len / 2 + (k * len) / level, g + 0.17, z + 0.161, 0.03, 0.22, 0.01, TIMBER);
+    b.box(x, g + 0.14, z + 0.162, 0.12, 0.16, 0.01, DOOR);
+    b.box(x, g + 0.31, z - 0.08, len + 0.06, 0.05, 0.22, SHINGLE);
+    b.box(x, g + 0.31, z + 0.08, len + 0.06, 0.05, 0.22, SHINGLE_DARK);
+    b.box(x, g + 0.36, z, len + 0.06, 0.04, 0.08, SHINGLE);
+    // Crates and a barrel by the door.
+    b.box(x + len / 2 - 0.05, g + 0.04, z + 0.25, 0.08, 0.08, 0.08, PLANK_DARK);
+    b.box(x - len / 2 + 0.06, g + 0.05, z + 0.25, 0.07, 0.1, 0.07, LOG);
   }
 
   /** A building going up: a timber frame that rises with the work done, and a heap of materials. */
@@ -1406,7 +1447,7 @@ export class Renderer3D {
     const b = this.cubes;
     const r = CONFIG.resources;
     const st = vil.store;
-    const fill = (k: 'wood' | 'stone' | 'iron' | 'gold' | 'silver') => Math.min(1, st[k] / Math.max(1, r.storeBase[k] + vil.population * r.storePerPerson[k]));
+    const fill = (k: Good) => Math.min(1, st[k] / Math.max(1, r.storeBase[k] + vil.population * r.storePerPerson[k]));
     // A low fence around the yard.
     for (const [ox, oz, w, d] of [[0, -0.42, 0.84, 0.03], [-0.42, 0, 0.03, 0.84], [0.42, 0, 0.03, 0.84]] as [number, number, number, number][]) b.box(x + ox, g + 0.07, z + oz, w, 0.05, d, POLE);
     // Wood: up to four rows of logs.
@@ -1415,6 +1456,11 @@ export class Renderer3D {
     // Stone: a stack of blocks.
     const stone = Math.ceil(fill('stone') * 6);
     for (let i = 0; i < stone; i++) b.box(x + 0.12 + (i % 2) * 0.13, g + 0.05 + Math.floor(i / 2) * 0.1, z - 0.2, 0.12, 0.1, 0.12, i % 3 ? STONE : STONE_LIGHT);
+    // Wool bales and a stack of hides at the back.
+    const wool = Math.ceil(fill('wool') * 4);
+    for (let i = 0; i < wool; i++) b.box(x - 0.3 + (i % 2) * 0.1, g + 0.045 + Math.floor(i / 2) * 0.08, z + 0.02, 0.09, 0.08, 0.12, WARE_COLOR.wool);
+    const hides = Math.ceil(fill('leather') * 5);
+    for (let i = 0; i < hides; i++) b.box(x + 0.28, g + 0.01 + i * 0.02, z + 0.02, 0.18, 0.018, 0.14, i % 2 ? WARE_COLOR.leather : LOG_END);
     // Metals: small heaps in a row along the front.
     (['iron', 'silver', 'gold'] as const).forEach((k, j) => {
       const f = fill(k);

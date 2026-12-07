@@ -305,7 +305,7 @@ function updateInfo(): void {
 function storeRows(v: Village): { label: string; value: string }[] {
   const st = v.store;
   const parts = [`wood ${Math.floor(st.wood)}`, `stone ${Math.floor(st.stone)}`];
-  for (const k of ['iron', 'silver', 'gold'] as const) if (st[k] >= 1) parts.push(`${k} ${Math.floor(st[k])}`);
+  for (const k of ['iron', 'silver', 'gold', 'wool', 'leather', 'horses'] as const) if (st[k] >= 1) parts.push(`${k} ${Math.floor(st[k])}`);
   const crew = sim.resources.crew(v);
   let diggers = 0;
   for (const n of crew.sites.values()) diggers += n;
@@ -321,14 +321,25 @@ function storeRows(v: Village): { label: string; value: string }[] {
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
     { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },
     buildingsRow(v),
+    pastureRow(v),
     huntRow(v),
   ];
+}
+
+/** The herds a village keeps, and whether its people have wool for clothes. */
+function pastureRow(v: Village): { label: string; value: string } {
+  const kept = sim.animals.tamedOf(v).map((h) => `${Math.round(h.count)} ${h.kind}`);
+  const clothes = v.clothed >= 0.95 ? 'everyone has wool clothes' : v.clothed > 0.05 ? `${Math.round(v.clothed * 100)}% have wool clothes` : 'no wool for clothes';
+  return { label: 'Herds kept', value: `${kept.length ? kept.join(', ') : 'none'}; ${clothes}` };
 }
 
 /** What the village has built, and what it is building now. */
 function buildingsRow(v: Village): { label: string; value: string } {
   const w = sim.buildings.of(v);
-  const names = BUILDINGS.filter((b) => w.built.has(b.id)).map((b) => b.name);
+  const names = BUILDINGS.filter((b) => w.built.has(b.id)).map((b) => {
+    const l = w.levels.get(b.id) ?? 1;
+    return l > 1 ? `${b.name} (size ${l})` : b.name;
+  });
   let quarries = 0;
   let mines = 0;
   for (const id of w.pits) (sim.resources.deposit(id)?.kind === 'stone' ? quarries++ : mines++);
@@ -337,7 +348,8 @@ function buildingsRow(v: Village): { label: string; value: string } {
   let text = names.length ? names.join(', ') : 'none yet';
   if (w.project) {
     const t = buildingType(w.project.id);
-    text += `; building a ${t.name} (${Math.min(99, Math.floor((w.project.progress / t.work) * 100))}%)`;
+    const pct = Math.min(99, Math.floor((w.project.progress / sim.buildings.workAt(t.id, w.project.level)) * 100));
+    text += w.project.level > 1 ? `; enlarging the ${t.name} to size ${w.project.level} (${pct}%)` : `; building a ${t.name} (${pct}%)`;
   }
   return { label: 'Buildings', value: text };
 }

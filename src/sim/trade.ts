@@ -15,7 +15,7 @@ import { walkable } from './world';
 import { pairKey } from './war';
 
 export type Ware = 'food' | Good;
-export const WARES: Ware[] = ['food', 'wood', 'stone', 'iron', 'gold', 'silver'];
+export const WARES: Ware[] = ['food', 'wood', 'stone', 'iron', 'gold', 'silver', 'wool', 'leather', 'horses'];
 
 export interface Caravan {
   id: number;
@@ -36,6 +36,8 @@ export interface Caravan {
   prevY: number;
   /** Going out with the load, or home with the takings. */
   leg: 'out' | 'home';
+  /** Riding and packing a horse from the village's stable (traders only). */
+  horse: boolean;
 }
 
 export class TradeSystem {
@@ -94,7 +96,7 @@ export class TradeSystem {
     const months = CONFIG.time.ticksPerYear;
     for (const v of this.sim.villages) {
       // Crafts and small trades in town.
-      const coined = this.sim.buildings.has(v, 'market') ? 1 + CONFIG.tech.currencyBonus : 1;
+      const coined = 1 + CONFIG.tech.currencyBonus * this.sim.buildings.gain(v, 'market');
       v.coins += (v.population * t.coinsPerPersonPerYear * coined) / months;
       // Gold and silver go to the mint a little at a time.
       for (const m of ['gold', 'silver'] as const) {
@@ -158,10 +160,13 @@ export class TradeSystem {
     const out = this.caravans.filter((c) => c.kind === 'trade' && c.fromId === v.id).length;
     if (out >= Math.min(t.maxTradersPerVillage, 1 + Math.floor(v.population / t.peoplePerTrader))) return;
     let best: { to: Village; ware: Ware; load: number; gain: number } | null = null;
+    // A trader with a horse carries a full load; on foot, much less. Horses for sale walk themselves.
+    const horse = v.store.horses >= 1;
     for (const w of WARES) {
       if (this.fill(v, w) < t.sellAboveFill) continue;
       const spare = this.stock(v, w) - this.keep(v, w);
-      const load = Math.min(t.maxLoad[w], spare);
+      const carry = horse || w === 'horses' ? 1 : t.footLoadShare;
+      const load = Math.min(t.maxLoad[w] * carry, spare);
       if (load < t.minLoad[w]) continue;
       const here = this.price(v, w);
       for (const o of this.sim.villages) {
@@ -182,7 +187,12 @@ export class TradeSystem {
     const path = this.route(v, best.to);
     if (!path) return;
     this.take(v, best.ware, best.load);
-    this.caravans.push(this.newCaravan('trade', v.civId, v, best.to, best.ware, best.load, 0, path));
+    const c = this.newCaravan('trade', v.civId, v, best.to, best.ware, best.load, 0, path);
+    if (best.ware !== 'horses' && v.store.horses >= 1) {
+      v.store.horses -= 1;
+      c.horse = true;
+    }
+    this.caravans.push(c);
   }
 
   /** What a village never sells: enough for itself. */
@@ -200,7 +210,7 @@ export class TradeSystem {
 
   private newCaravan(kind: Caravan['kind'], civId: number, from: Village, to: Village, ware: Ware | null, amount: number, coins: number, path: Point[]): Caravan {
     const p = path[0];
-    return { id: this.nextId++, kind, civId, fromId: from.id, toId: to.id, ware, amount, coins, path, along: 0, x: p.x, y: p.y, prevX: p.x, prevY: p.y, leg: 'out' };
+    return { id: this.nextId++, kind, civId, fromId: from.id, toId: to.id, ware, amount, coins, path, along: 0, x: p.x, y: p.y, prevX: p.x, prevY: p.y, leg: 'out', horse: false };
   }
 
   // ---------------------------------------------------------------- walking
@@ -263,8 +273,11 @@ export class TradeSystem {
       [c.fromId, c.toId] = [c.toId, c.fromId];
       return false;
     }
-    // Home again.
-    if (to) to.coins += c.coins;
+    // Home again, and the horse back in its stall.
+    if (to) {
+      to.coins += c.coins;
+      if (c.horse) to.store.horses += 1;
+    }
     return true;
   }
 
@@ -282,6 +295,7 @@ export class TradeSystem {
       if (home) {
         home.coins += c.coins;
         if (c.ware && c.amount > 0) this.give(home, c.ware, c.amount);
+        if (c.horse) home.store.horses += 1;
       }
       const victim = this.sim.civ(c.civId);
       const robber = this.sim.civ(enemy);

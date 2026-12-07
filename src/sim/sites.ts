@@ -6,13 +6,13 @@
 // the edge of the houses, quarries and mines on their deposits.
 
 import type { Sim, Village } from './sim';
-import type { Good } from './resources';
+import type { Ore } from './resources';
 import { Tile } from './tiles';
 import { walkable } from './world';
 import { townSpread } from './town';
 
 export interface WorkSite {
-  kind: Good | 'hunt';
+  kind: 'wood' | Ore | 'hunt';
   /** Tile centre. */
   x: number;
   y: number;
@@ -157,7 +157,7 @@ export function resetSites(): void {
   campCache.clear();
 }
 
-/** Spots by the square for the granary and the market: the street tiles next to it that the store yard doesn't use. */
+/** Spots by the square for the granary, the market and the storehouse: the street tiles next to it that the store yard doesn't use. */
 export function civicSpots(sim: Sim, v: Village): [number, number][] {
   const [sx, sy] = storeSpot(sim, v);
   const out: [number, number][] = [];
@@ -167,7 +167,7 @@ export function civicSpots(sim: Sim, v: Village): [number, number][] {
     if (x === sx && y === sy) continue;
     if (!walkable(sim.world, v.x + dx, v.y + dy)) continue;
     out.push([x, y]);
-    if (out.length === 2) break;
+    if (out.length === 3) break;
   }
   return out;
 }

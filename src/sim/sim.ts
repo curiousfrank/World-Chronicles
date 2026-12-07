@@ -118,6 +118,8 @@ export interface Village {
   claimRadius: number;
   /** Wood, stone and metals in the village store (food is kept in food). */
   store: Store;
+  /** Share of its people with wool for clothes this month (0 to 1). */
+  clothed: number;
   /** Coins in the village purse. */
   coins: number;
 }
@@ -427,7 +429,7 @@ export class Sim {
 
   /** Years of food a village can keep: more once it has pots to keep it in. */
   storedYears(v: Village): number {
-    return CONFIG.economy.maxStoredYears + (this.buildings.has(v, 'granary') ? CONFIG.tech.potteryStoredYears : 0);
+    return CONFIG.economy.maxStoredYears + CONFIG.tech.potteryStoredYears * this.buildings.level(v, 'granary');
   }
 
   /** Food a village makes per year right now. */
@@ -439,7 +441,7 @@ export class Sim {
     const t = CONFIG.tech;
     const b = CONFIG.buildings;
     // Fields (Farming) and a windmill (Milling) get more out of the land.
-    const farming = (this.buildings.has(v, 'fields') ? 1 + t.farmingBonus : 1) + (this.buildings.has(v, 'windmill') ? b.windmillBonus : 0);
+    const farming = 1 + t.farmingBonus * this.buildings.gain(v, 'fields') + b.windmillBonus * this.buildings.gain(v, 'windmill');
     // Fields and gathering, plus what the hunters and fishers bring in.
     const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, 2) ? v.population * t.fishersShare * t.fishPerFisher : 0;
     return Math.min(v.landFood * factor * farming, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food + this.animals.tameFood(v) + fish;
@@ -532,6 +534,12 @@ export class Sim {
     const civOf = this.civ(v.civId);
     const wealth = v.coins + (civOf?.capitalId === v.id ? civOf.treasury : 0);
     target += Math.min(m.wealthMoodMax, (wealth / Math.max(1, v.population)) * m.wealthMoodPerCoin);
+    // Wool from the pastures (or bought from traders) is spun into clothes; people dressed warm are happier.
+    const woolNeed = (v.population * CONFIG.animals.woolWornPerPerson) / CONFIG.time.ticksPerYear;
+    const woolUsed = Math.min(v.store.wool, woolNeed);
+    v.store.wool -= woolUsed;
+    v.clothed = woolNeed > 0 ? woolUsed / woolNeed : 0;
+    target += CONFIG.animals.clothedMood * v.clothed;
     // Heavy taxes sour people; light ones please them a little.
     const civ = this.civ(v.civId);
     if (civ) target -= (this.trade.taxRate(civ) - CONFIG.trade.taxRate) * CONFIG.trade.taxMoodPerShare;
@@ -802,6 +810,7 @@ export class Sim {
       lastSettlersTick: -Infinity,
       claimRadius: CONFIG.expansion.claimRadiusStart,
       store: emptyStore(),
+      clothed: 0,
       coins: 0,
     };
   }

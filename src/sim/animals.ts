@@ -41,6 +41,9 @@ export interface Hunt {
   food: number;
 }
 
+/** Where in the pasture each kind is penned, so herds don't stand on each other. */
+const PEN_OFFSET: Record<string, [number, number]> = { cattle: [-0.35, -0.3], sheep: [0.35, -0.3], horse: [0, 0.4] };
+
 export class AnimalSystem {
   herds: Herd[] = [];
   private hunts = new Map<number, Hunt>();
@@ -134,12 +137,13 @@ export class AnimalSystem {
         const owner = this.sim.village(h.tamedBy);
         const spot = owner ? pastureSpot(this.sim, owner) : null;
         if (spot) {
-          h.homeX = spot[0];
-          h.homeY = spot[1];
+          const [ox, oy] = PEN_OFFSET[h.kind] ?? [0, 0];
+          h.homeX = spot[0] + ox;
+          h.homeY = spot[1] + oy;
         }
         const a2 = this.rng.next() * Math.PI * 2;
-        h.x = h.homeX + Math.cos(a2) * 0.25;
-        h.y = h.homeY + Math.sin(a2) * 0.25;
+        h.x = h.homeX + Math.cos(a2) * 0.15;
+        h.y = h.homeY + Math.sin(a2) * 0.15;
         continue;
       }
       const fx = h.homeX - h.x;
@@ -178,7 +182,7 @@ export class AnimalSystem {
       if (hunters === 0) continue;
       // Hunters go after the biggest herds first.
       near.sort((p, q) => q.count - p.count || p.id - q.id);
-      const lodge = this.sim.buildings.has(v, 'lodge') ? 1 + CONFIG.buildings.lodgeBonus : 1;
+      const lodge = 1 + CONFIG.buildings.lodgeBonus * this.sim.buildings.gain(v, 'lodge');
       let catchLeft = (hunters * a.killsPerHunterPerYear * lodge) / months;
       const chief = this.sim.chiefOf(v);
       const careful = chief?.trait === 'wise';
@@ -210,10 +214,22 @@ export class AnimalSystem {
   /** Once a year: herds grow, and big ones split to find new ground away from people. */
   yearly(): void {
     const a = CONFIG.animals;
+    // Pastures: what the penned herds give, and perhaps another kind of herd penned.
+    for (const v of this.sim.villages) {
+      if (!this.sim.buildings.has(v, 'pasture')) continue;
+      for (const h of this.tamedOf(v)) {
+        if (h.kind === 'sheep') v.store.wool = Math.min(this.sim.resources.cap(v, 'wool'), v.store.wool + h.count * a.woolPerSheep);
+        if (h.kind === 'cattle') v.store.leather = Math.min(this.sim.resources.cap(v, 'leather'), v.store.leather + h.count * a.leatherPerCow);
+        if (h.kind === 'horse') v.store.horses = Math.min(this.sim.resources.cap(v, 'horses'), v.store.horses + h.count * a.horsesPerHorse);
+      }
+      if (this.rng.next() < a.tameMoreChancePerYear) this.tame(v);
+    }
     const born: Herd[] = [];
     for (const h of this.herds) {
       if (h.tamedBy) {
-        h.count = Math.min(CONFIG.buildings.pastureCapacity, h.count * (1 + CONFIG.buildings.tameGrowthPerYear));
+        const owner = this.sim.village(h.tamedBy);
+        const cap = owner ? this.sim.buildings.pastureCap(owner) : CONFIG.buildings.pastureCapacity;
+        h.count = Math.min(cap, h.count * (1 + CONFIG.buildings.tameGrowthPerYear));
         continue;
       }
       const max = a.herdSize[h.kind][1] * a.maxOverStart;
@@ -246,8 +262,9 @@ export class AnimalSystem {
   /** A wild herd near the village that could be penned and tamed (deer can't be). */
   tameable(v: Village): Herd | null {
     let best: Herd | null = null;
+    const kept = new Set(this.tamedOf(v).map((h) => h.kind));
     for (const h of this.herdsNear(v)) {
-      if (h.kind === 'deer' || h.count < CONFIG.animals.minTameHerd) continue;
+      if (h.kind === 'deer' || h.kind === 'boar' || kept.has(h.kind) || h.count < CONFIG.animals.minTameHerd) continue;
       // Cattle give the most; horses are kept for riding once a nation can.
       const score = CONFIG.animals.foodPerAnimal[h.kind] * h.count;
       if (!best || score > CONFIG.animals.foodPerAnimal[best.kind] * best.count) best = h;
@@ -260,7 +277,9 @@ export class AnimalSystem {
     const h = this.tameable(v);
     const spot = pastureSpot(this.sim, v);
     if (!h || !spot) return;
-    const [px, py] = spot;
+    const [ox, oy] = PEN_OFFSET[h.kind] ?? [0, 0];
+    const px = spot[0] + ox;
+    const py = spot[1] + oy;
     h.tamedBy = v.id;
     h.homeX = px;
     h.homeY = py;

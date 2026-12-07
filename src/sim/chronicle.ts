@@ -378,7 +378,7 @@ const HUNTED_OUT: Template<Ev<'herdHuntedOut'>>[] = [
   (e) => `The hunters of ${e.villageName} killed the last of the ${HERD_WORD[e.animal]} nearby, and none came back.`,
   (e) => `No more ${HERD_WORD[e.animal]} were seen near ${e.villageName}: they had been hunted out.`,
 ];
-const WARE_WORD: Record<string, string> = { food: 'grain', wood: 'timber', stone: 'stone', iron: 'iron', gold: 'gold', silver: 'silver' };
+const WARE_WORD: Record<string, string> = { food: 'grain', wood: 'timber', stone: 'stone', iron: 'iron', gold: 'gold', silver: 'silver', wool: 'wool', leather: 'hides', horses: 'horses' };
 const TRADE_BEGAN: Template<Ev<'tradeBegan'>>[] = [
   (e) => `Traders from ${e.fromName} began carrying ${WARE_WORD[e.ware]} to ${e.toName}.`,
   (e) => `${e.toName} bought ${WARE_WORD[e.ware]} from the traders of ${e.fromName}.`,

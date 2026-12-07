@@ -41,8 +41,8 @@ export const CONFIG = {
     woodcuttersPerForest: 2, // at most this many woodcutters per forest tile
     workersPerDeposit: 6, // at most this many people dig one deposit
     yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6 } as Record<string, number>, // per year
-    storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25 } as Record<string, number>,
-    storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25 } as Record<string, number>,
+    storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25, wool: 30, leather: 20, horses: 6 } as Record<string, number>,
+    storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25, wool: 0.3, leather: 0.15, horses: 0.03 } as Record<string, number>,
     prospectChancePer100People: 0.05, // yearly chance prospectors find something, per 100 people
     prospectMaxChance: 0.15,
     freshVeinShare: 0.3,
@@ -68,6 +68,13 @@ export const CONFIG = {
     splitTiles: [6, 14], // a split-off herd settles this far away...
     wildTilesFromVillage: 10, // ...and at least this far from any village
     minTameHerd: 4, // a herd must be at least this big to be worth penning
+    tameMoreChancePerYear: 0.25, // each year, a village with a pasture may pen another kind of herd it doesn't keep yet
+    // What penned herds give each year, per animal (cattle and sheep also give food).
+    woolPerSheep: 1.2,
+    leatherPerCow: 0.25,
+    horsesPerHorse: 0.08, // foals broken in to ride or carry packs
+    woolWornPerPerson: 0.02, // wool a year that one person turns into clothes
+    clothedMood: 4, // mood when everyone has wool for clothes (less when some go without)
     drawnPerHerd: 8, // most animals drawn for one herd (drawing only)
   },
 
@@ -99,7 +106,11 @@ export const CONFIG = {
     campBonus: 0.5, // woodcutters' camp: this much more wood
     lodgeBonus: 0.4, // hunting lodge: hunters catch this much more
     windmillBonus: 0.15, // windmill: this much more food from the fields
-    pastureCapacity: 30, // a pasture holds at most this many tamed animals
+    pastureCapacity: 30, // a pasture holds at most this many tamed animals of each kind (times its level)
+    maxLevel: 3, // buildings can be enlarged twice
+    peopleForLevel: [0, 0, 250, 600], // a village needs this many people to enlarge a building to level 2, 3
+    extraPerLevel: 0.5, // each level above the first gives half as much again of the building's bonus
+    storehouseExtraPerLevel: 0.5, // a storehouse holds this much more of every good per level
     tameFoodPerAnimal: 0.6, // food a year from each tamed animal (milk, wool, the odd one eaten)
     tameGrowthPerYear: 0.1,
   },
@@ -131,7 +142,7 @@ export const CONFIG = {
     taxMoodPerShare: 40,
     courtUpkeepShare: 0.1, // share of the treasury the chief's court spends each year (until armies and castles cost money) // mood lost for each whole share taxed above the usual rate
     // Price of one unit, before scarcity: a village pays up to maxPriceFactor times this when it has none, and down to minPriceFactor when full.
-    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5 } as Record<string, number>,
+    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5, wool: 2.5, leather: 3, horses: 15 } as Record<string, number>,
     minPriceFactor: 0.4,
     maxPriceFactor: 1.8,
     tradeEveryMonths: 2, // each village looks for a deal this often
@@ -141,8 +152,8 @@ export const CONFIG = {
     keepFoodYears: 0.6, // ...or this many years of food
     minMarkup: 1.1, // only worth it if the buyer pays this much more
     costPerTile: 0.05, // coins of trouble per tile walked
-    maxLoad: { food: 60, wood: 50, stone: 40, iron: 20, gold: 6, silver: 10 } as Record<string, number>,
-    minLoad: { food: 10, wood: 10, stone: 8, iron: 4, gold: 1, silver: 2 } as Record<string, number>,
+    maxLoad: { food: 60, wood: 50, stone: 40, iron: 20, gold: 6, silver: 10, wool: 30, leather: 20, horses: 4 } as Record<string, number>,
+    minLoad: { food: 10, wood: 10, stone: 8, iron: 4, gold: 1, silver: 2, wool: 5, leather: 4, horses: 1 } as Record<string, number>,
     maxTradeTiles: 32, // traders walk at most this far (straight line)
     maxTradersPerVillage: 3,
     peoplePerTrader: 120, // one more trader on the road per this many people
@@ -150,6 +161,7 @@ export const CONFIG = {
     roadWear: 12, // a tile walked over this often becomes a road
     roadFadePerYear: 0.15, // ...and grows back over if left unused
     robReachTiles: 1.2, // enemy soldiers this close rob a trader
+    footLoadShare: 0.5, // a trader with no horse to ride and pack carries only this share of a full load
   },
 
   bands: {
