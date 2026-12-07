@@ -41,13 +41,44 @@ export const CONFIG = {
     woodcuttersPerForest: 2, // at most this many woodcutters per forest tile
     workersPerDeposit: 6, // at most this many people dig one deposit
     yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6 } as Record<string, number>, // per year
-    storeBase: { wood: 150, stone: 150, iron: 60, gold: 40, silver: 40 } as Record<string, number>,
-    storePerPerson: { wood: 3, stone: 3, iron: 1, gold: 0.5, silver: 0.5 } as Record<string, number>,
+    storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25 } as Record<string, number>,
+    storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25 } as Record<string, number>,
     prospectChancePer100People: 0.05, // yearly chance prospectors find something, per 100 people
     prospectMaxChance: 0.15,
     freshVeinShare: 0.3,
     enoughDeposits: 3, // prospectors stop looking for fresh veins while a village works this many // when nothing hidden is left nearby, chance they turn up a fresh vein instead
     spentPitYears: 30, // a worked-out pit stays on the map this long
+  },
+
+  // Money and trade.
+  trade: {
+    coinsPerPersonPerYear: 0.4, // crafts and small trades in town
+    mintSharePerYear: 0.3, // share of its gold and silver a village turns into coins each year
+    mintValue: { gold: 6, silver: 2.5 } as Record<string, number>, // coins per unit minted
+    taxRate: 0.12, // share of each village's purse sent to the capital each year
+    taxByTrait: { kind: -0.05, cruel: 0.1, wise: 0, foolish: 0.04, brave: 0 } as Record<string, number>,
+    taxMoodPerShare: 40,
+    courtUpkeepShare: 0.1, // share of the treasury the chief's court spends each year (until armies and castles cost money) // mood lost for each whole share taxed above the usual rate
+    // Price of one unit, before scarcity: a village pays up to maxPriceFactor times this when it has none, and down to minPriceFactor when full.
+    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5 } as Record<string, number>,
+    minPriceFactor: 0.4,
+    maxPriceFactor: 1.8,
+    tradeEveryMonths: 2, // each village looks for a deal this often
+    sellAboveFill: 0.2, // a village sells a good when its store is at least this full
+    fillGap: 0.15, // ...to a village whose store is emptier by at least this much
+    keepShare: 0.15, // and always keeps this share of a full store for itself
+    keepFoodYears: 0.6, // ...or this many years of food
+    minMarkup: 1.1, // only worth it if the buyer pays this much more
+    costPerTile: 0.05, // coins of trouble per tile walked
+    maxLoad: { food: 60, wood: 50, stone: 40, iron: 20, gold: 6, silver: 10 } as Record<string, number>,
+    minLoad: { food: 10, wood: 10, stone: 8, iron: 4, gold: 1, silver: 2 } as Record<string, number>,
+    maxTradeTiles: 32, // traders walk at most this far (straight line)
+    maxTradersPerVillage: 3,
+    peoplePerTrader: 120, // one more trader on the road per this many people
+    tilesPerMonth: 3, // how fast traders and tax collectors walk
+    roadWear: 12, // a tile walked over this often becomes a road
+    roadFadePerYear: 0.15, // ...and grows back over if left unused
+    robReachTiles: 1.2, // enemy soldiers this close rob a trader
   },
 
   bands: {

@@ -299,7 +299,12 @@ function storeRows(v: Village): { label: string; value: string }[] {
   let diggers = 0;
   for (const n of crew.sites.values()) diggers += n;
   const deps = sim.resources.depositsOf(v).map((d) => `${d.kind} ${Math.round((d.amount / d.start) * 100)}% left`);
+  const civ = sim.civ(v.civId);
+  const traders = sim.trade.caravans.filter((c) => c.kind === 'trade' && (c.fromId === v.id || c.toId === v.id) && sim.village(c.leg === 'out' ? c.fromId : c.toId) === v).length;
   return [
+    { label: 'Purse', value: `${Math.floor(v.coins)} coins` },
+    { label: 'Nation', value: civ ? `treasury ${Math.floor(civ.treasury)}, taxed ${Math.round(sim.trade.taxRate(civ) * 100)}% a year` : '-' },
+    { label: 'Traders out', value: String(traders) },
     { label: 'Store', value: parts.join(', ') },
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
     { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },

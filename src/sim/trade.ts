@@ -1,0 +1,380 @@
+// Money and trade: village purses, the nation's treasury, prices, traders and tax collectors.
+//
+// Every village keeps its own coins. Coins come from the work of its people
+// (crafts, small trades), from gold and silver it mints, and from selling
+// goods to other villages. Traders load up what their village has too much
+// of and walk it to the village that will pay the most, at peace only. Once a
+// year each village sends a tax collector with part of its purse to the
+// capital, where it goes into the nation's treasury. Soldiers of an enemy at
+// war rob any trader or tax collector they catch.
+
+import { CONFIG } from '../config';
+import type { Civ, Point, Sim, Village } from './sim';
+import type { Good } from './resources';
+import { walkable } from './world';
+import { pairKey } from './war';
+
+export type Ware = 'food' | Good;
+export const WARES: Ware[] = ['food', 'wood', 'stone', 'iron', 'gold', 'silver'];
+
+export interface Caravan {
+  id: number;
+  kind: 'trade' | 'tax';
+  civId: number;
+  fromId: number;
+  toId: number;
+  ware: Ware | null;
+  amount: number;
+  /** Coins being carried (taxes, or a trader's takings on the way home). */
+  coins: number;
+  path: Point[];
+  /** How far along the path, in tiles. */
+  along: number;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  /** Going out with the load, or home with the takings. */
+  leg: 'out' | 'home';
+}
+
+export class TradeSystem {
+  caravans: Caravan[] = [];
+  private nextId = 1;
+  /** Village pairs that have traded, so the Chronicle tells only the first time. */
+  private told = new Set<string>();
+  private routes = new Map<string, Point[] | null>();
+  private lastRobTold = new Map<string, number>();
+  /** How worn each tile is by feet and hooves: well-used routes become roads. */
+  readonly wear = new Map<number, number>();
+  /** Goes up when the set of road tiles changes, so drawing knows. */
+  roadVersion = 0;
+
+  constructor(private sim: Sim) {}
+
+  // ---------------------------------------------------------------- prices
+
+  /** How full a village's store of a ware is (0 = empty, 1 = full). */
+  fill(v: Village, w: Ware): number {
+    if (w === 'food') {
+      const cap = v.population * CONFIG.economy.foodEatenPerPerson * CONFIG.economy.maxStoredYears;
+      return cap > 0 ? Math.min(1.5, v.food / cap) : 1;
+    }
+    return Math.min(1.5, v.store[w] / Math.max(1, this.sim.resources.cap(v, w)));
+  }
+
+  /** What a village pays for (or asks for) one unit: dear when it has little, cheap when it has plenty. */
+  price(v: Village, w: Ware): number {
+    const t = CONFIG.trade;
+    const f = this.fill(v, w);
+    // Hungry villages pay far more for food.
+    const want = w === 'food' && v.surplus < 0 ? 0.6 : 0;
+    return t.basePrice[w] * Math.max(t.minPriceFactor, Math.min(t.maxPriceFactor, t.maxPriceFactor - (t.maxPriceFactor - t.minPriceFactor) * f + want));
+  }
+
+  stock(v: Village, w: Ware): number {
+    return w === 'food' ? v.food : v.store[w];
+  }
+
+  private take(v: Village, w: Ware, n: number): void {
+    if (w === 'food') v.food -= n;
+    else v.store[w] -= n;
+  }
+
+  private give(v: Village, w: Ware, n: number): void {
+    if (w === 'food') v.food += n;
+    else v.store[w] += n;
+  }
+
+  // ---------------------------------------------------------------- the year and the month
+
+  /** Each month: villages earn, traders set out, caravans walk, robbers strike. */
+  monthly(): void {
+    const t = CONFIG.trade;
+    const months = CONFIG.time.ticksPerYear;
+    for (const v of this.sim.villages) {
+      // Crafts and small trades in town.
+      v.coins += (v.population * t.coinsPerPersonPerYear) / months;
+      // Gold and silver go to the mint a little at a time.
+      for (const m of ['gold', 'silver'] as const) {
+        const n = v.store[m] * (t.mintSharePerYear / months);
+        v.store[m] -= n;
+        v.coins += n * t.mintValue[m];
+      }
+      if (this.sim.tick % t.tradeEveryMonths === v.id % t.tradeEveryMonths) this.sendTrader(v);
+    }
+    this.walk();
+    this.robbers();
+  }
+
+  /** Once a year: the court spends part of the treasury, and tax collectors set out for the capital. */
+  yearly(): void {
+    for (const civ of this.sim.livingCivs()) {
+      civ.treasury *= 1 - CONFIG.trade.courtUpkeepShare;
+    }
+    // Unused roads grow over.
+    for (const [i, n] of this.wear) {
+      const left = n * (1 - CONFIG.trade.roadFadePerYear);
+      if (n >= CONFIG.trade.roadWear && left < CONFIG.trade.roadWear) this.roadVersion++;
+      if (left < 0.5) this.wear.delete(i);
+      else this.wear.set(i, left);
+    }
+    for (const civ of this.sim.livingCivs()) {
+      const capital = this.sim.village(civ.capitalId);
+      if (!capital) continue;
+      const rate = this.taxRate(civ);
+      for (const v of this.sim.villagesOf(civ.id)) {
+        const due = v.coins * rate;
+        if (due < 1) continue;
+        v.coins -= due;
+        if (v === capital) {
+          civ.treasury += due;
+          continue;
+        }
+        const path = this.route(v, capital);
+        if (!path) {
+          civ.treasury += due; // no road: sent by other means
+          continue;
+        }
+        this.caravans.push(this.newCaravan('tax', civ.id, v, capital, null, 0, due, path));
+      }
+    }
+  }
+
+  /** Share of each village's purse its chief takes each year. */
+  taxRate(civ: Civ): number {
+    const t = CONFIG.trade;
+    const chief = this.sim.characters.get(civ.chiefId);
+    return t.taxRate + (chief ? t.taxByTrait[chief.trait] : 0);
+  }
+
+  // ---------------------------------------------------------------- traders
+
+  private sendTrader(v: Village): void {
+    const t = CONFIG.trade;
+    const out = this.caravans.filter((c) => c.kind === 'trade' && c.fromId === v.id).length;
+    if (out >= Math.min(t.maxTradersPerVillage, 1 + Math.floor(v.population / t.peoplePerTrader))) return;
+    let best: { to: Village; ware: Ware; load: number; gain: number } | null = null;
+    for (const w of WARES) {
+      if (this.fill(v, w) < t.sellAboveFill) continue;
+      const spare = this.stock(v, w) - this.keep(v, w);
+      const load = Math.min(t.maxLoad[w], spare);
+      if (load < t.minLoad[w]) continue;
+      const here = this.price(v, w);
+      for (const o of this.sim.villages) {
+        if (o === v || this.fill(o, w) > this.fill(v, w) - t.fillGap) continue;
+        if (!this.canTrade(v, o)) continue;
+        const d = Math.hypot(o.x - v.x, o.y - v.y);
+        if (d > t.maxTradeTiles) continue;
+        const there = this.price(o, w);
+        if (there < here * t.minMarkup) continue;
+        // Worth the walk: profit per unit, less for long roads.
+        const affordable = Math.min(load, o.coins / there);
+        if (affordable < t.minLoad[w]) continue;
+        const gain = (there - here) * affordable - d * t.costPerTile;
+        if (gain > 0 && (!best || gain > best.gain)) best = { to: o, ware: w, load: affordable, gain };
+      }
+    }
+    if (!best) return;
+    const path = this.route(v, best.to);
+    if (!path) return;
+    this.take(v, best.ware, best.load);
+    this.caravans.push(this.newCaravan('trade', v.civId, v, best.to, best.ware, best.load, 0, path));
+  }
+
+  /** What a village never sells: enough for itself. */
+  private keep(v: Village, w: Ware): number {
+    if (w === 'food') return v.population * CONFIG.economy.foodEatenPerPerson * CONFIG.trade.keepFoodYears;
+    return this.sim.resources.cap(v, w) * CONFIG.trade.keepShare;
+  }
+
+  /** Same people, or two peoples at peace whose borders have met. */
+  canTrade(a: Village, b: Village): boolean {
+    if (a.civId === b.civId) return true;
+    if (this.sim.war.enemyOf(a.civId) === b.civId) return false;
+    return this.sim.metPairs.has(pairKey(a.civId, b.civId));
+  }
+
+  private newCaravan(kind: Caravan['kind'], civId: number, from: Village, to: Village, ware: Ware | null, amount: number, coins: number, path: Point[]): Caravan {
+    const p = path[0];
+    return { id: this.nextId++, kind, civId, fromId: from.id, toId: to.id, ware, amount, coins, path, along: 0, x: p.x, y: p.y, prevX: p.x, prevY: p.y, leg: 'out' };
+  }
+
+  // ---------------------------------------------------------------- walking
+
+  private walk(): void {
+    const speed = CONFIG.trade.tilesPerMonth;
+    const done: Caravan[] = [];
+    for (const c of this.caravans) {
+      c.prevX = c.x;
+      c.prevY = c.y;
+      c.along += speed;
+      const [x, y, end] = pointAlong(c.path, c.along);
+      c.x = x;
+      c.y = y;
+      // Wear the ground along the stretch walked this month.
+      const W = this.sim.world.width;
+      for (let k = 0; k <= 3; k++) {
+        const f = k / 3;
+        const i = Math.floor(c.prevY + (y - c.prevY) * f) * W + Math.floor(c.prevX + (x - c.prevX) * f);
+        const was = this.wear.get(i) ?? 0;
+        const now = was + 1;
+        this.wear.set(i, now);
+        if (was < CONFIG.trade.roadWear && now >= CONFIG.trade.roadWear) this.roadVersion++;
+      }
+      if (end) {
+        if (this.arrive(c)) done.push(c);
+      }
+    }
+    if (done.length) this.caravans = this.caravans.filter((c) => !done.includes(c));
+  }
+
+  /** Reached the end of the road. Returns true when the caravan is finished. */
+  private arrive(c: Caravan): boolean {
+    const to = this.sim.village(c.toId);
+    const from = this.sim.village(c.fromId);
+    if (c.kind === 'tax') {
+      const civ = this.sim.civ(c.civId);
+      // The capital may have fallen on the way: the coins go wherever the chief now sits.
+      if (civ && civ.alive) civ.treasury += c.coins;
+      return true;
+    }
+    if (c.leg === 'out') {
+      if (!to || !c.ware) return true;
+      const price = this.price(to, c.ware);
+      const pay = Math.min(to.coins, c.amount * price);
+      to.coins -= pay;
+      this.give(to, c.ware, c.amount);
+      c.coins = pay;
+      c.amount = 0;
+      // Told once for each pair of peoples, and once for each people's first trade at home.
+      const key = from ? (from.civId === to.civId ? `home-${from.civId}` : pairKey(from.civId, to.civId)) : '';
+      if (from && !this.told.has(key)) {
+        this.told.add(key);
+        this.sim.emit({ kind: 'tradeBegan', tick: this.sim.tick, fromName: from.name, toName: to.name, ware: c.ware, sameCiv: from.civId === to.civId });
+      }
+      // Turn round and walk home with the takings.
+      c.path = [...c.path].reverse();
+      c.along = 0;
+      c.leg = 'home';
+      [c.fromId, c.toId] = [c.toId, c.fromId];
+      return false;
+    }
+    // Home again.
+    if (to) to.coins += c.coins;
+    return true;
+  }
+
+  /** Enemy soldiers rob traders and tax collectors they catch. */
+  private robbers(): void {
+    const reach = CONFIG.trade.robReachTiles;
+    const robbed: Caravan[] = [];
+    for (const c of this.caravans) {
+      const enemy = this.sim.war.enemyOf(c.civId);
+      if (enemy === null) continue;
+      const thief = this.sim.war.soldiers.find((s) => s.civId === enemy && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
+      if (!thief) continue;
+      robbed.push(c);
+      const home = this.sim.village(thief.homeId);
+      if (home) {
+        home.coins += c.coins;
+        if (c.ware && c.amount > 0) this.give(home, c.ware, c.amount);
+      }
+      const victim = this.sim.civ(c.civId);
+      const robber = this.sim.civ(enemy);
+      // The Chronicle hears of it now and then, not every time.
+      const key = pairKey(c.civId, enemy);
+      const last = this.lastRobTold.get(key) ?? -Infinity;
+      if (victim && robber && this.sim.tick - last >= 24) {
+        this.lastRobTold.set(key, this.sim.tick);
+        this.sim.emit({ kind: 'caravanRobbed', tick: this.sim.tick, victim: victim.name, robber: robber.name, tax: c.kind === 'tax', coins: Math.round(c.coins), ware: c.ware, amount: Math.round(c.amount) });
+      }
+    }
+    if (robbed.length) this.caravans = this.caravans.filter((c) => !robbed.includes(c));
+  }
+
+  // ---------------------------------------------------------------- roads
+
+  /** A walking route between two villages over land, or null if there is none. */
+  route(a: Village, b: Village): Point[] | null {
+    const key = `${a.id}-${b.id}`;
+    if (this.routes.has(key)) return this.routes.get(key)!;
+    const rev = this.routes.get(`${b.id}-${a.id}`);
+    if (rev !== undefined) return rev ? [...rev].reverse() : null;
+    const path = this.search(a, b);
+    this.routes.set(key, path);
+    return path;
+  }
+
+  /** Breadth-first search over walkable tiles, then thinned to the corners. */
+  private search(a: Village, b: Village): Point[] | null {
+    const { width: W, height: H } = this.sim.world;
+    const limit = CONFIG.trade.maxTradeTiles * 2;
+    const start = a.y * W + a.x;
+    const goal = b.y * W + b.x;
+    const prev = new Map<number, number>([[start, -1]]);
+    const queue = [start];
+    for (let qi = 0; qi < queue.length; qi++) {
+      const i = queue[qi];
+      if (i === goal) break;
+      const x = i % W;
+      const y = Math.floor(i / W);
+      if (Math.abs(x - a.x) + Math.abs(y - a.y) > limit) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const ni = ny * W + nx;
+        if (prev.has(ni) || !walkable(this.sim.world, nx, ny)) continue;
+        // No cutting corners past mountains or water.
+        if (dx && dy && (!walkable(this.sim.world, x + dx, y) || !walkable(this.sim.world, x, y + dy))) continue;
+        prev.set(ni, i);
+        queue.push(ni);
+      }
+    }
+    if (!prev.has(goal)) return null;
+    const tiles: number[] = [];
+    for (let i = goal; i !== -1; i = prev.get(i)!) tiles.push(i);
+    tiles.reverse();
+    return tiles.map((i) => ({ x: (i % W) + 0.5, y: Math.floor(i / W) + 0.5 }));
+  }
+
+  /** Forget cached roads when villages appear or go (their squares may change hands). */
+  forgetVillage(id: number): void {
+    for (const k of [...this.routes.keys()]) {
+      const [a, b] = k.split('-').map(Number);
+      if (a === id || b === id) this.routes.delete(k);
+    }
+    // Caravans heading to a village that is gone just vanish with their load.
+    this.caravans = this.caravans.filter((c) => c.toId !== id || c.kind === 'tax');
+  }
+
+  /** Is this tile worn into a road? */
+  isRoad(i: number): boolean {
+    return (this.wear.get(i) ?? 0) >= CONFIG.trade.roadWear;
+  }
+
+  /** Coins a nation holds: its treasury plus every village purse. */
+  wealth(civId: number): number {
+    let n = this.sim.civ(civId)?.treasury ?? 0;
+    for (const v of this.sim.villagesOf(civId)) n += v.coins;
+    return n;
+  }
+}
+
+/** The point a given distance along a path, and whether that is the end. */
+export function pointAlong(path: Point[], d: number): [number, number, boolean] {
+  let left = d;
+  for (let i = 1; i < path.length; i++) {
+    const a = path[i - 1];
+    const b = path[i];
+    const seg = Math.hypot(b.x - a.x, b.y - a.y);
+    if (left <= seg) {
+      const f = seg > 0 ? left / seg : 1;
+      return [a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f, false];
+    }
+    left -= seg;
+  }
+  const last = path[path.length - 1];
+  return [last.x, last.y, true];
+}

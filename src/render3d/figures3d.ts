@@ -4,7 +4,7 @@
 import type { CubeBatch } from './cubes';
 import { rgb } from './cubes';
 
-export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'wanderer' | 'warchief' | 'hero';
+export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'wanderer' | 'warchief' | 'hero';
 
 export interface Figure3DOpts {
   role: Role3D;
@@ -121,6 +121,36 @@ export function figureScale(role: Role3D): number {
   }
 }
 
+/**
+ * A pack mule, s units tall at the shoulder-ish, walking (legs swing with phase),
+ * with packs on its back in the load colour (or empty sacks).
+ */
+export function addMule(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, phase: number, moving: boolean, load: [number, number, number] | null): void {
+  const hide = rgb('#7a6250');
+  const dark = rgb('#4a3a2e');
+  const sw = moving ? Math.sin(phase) * 0.5 : 0;
+  // Legs, front and back pairs swinging opposite.
+  for (const [lx, lz, a] of [[-0.1, 0.22, sw], [0.1, 0.22, -sw], [-0.1, -0.22, -sw], [0.1, -0.22, sw]] as [number, number, number][]) {
+    b.part(x, y, z, yaw, s, lx, 0.18, lz, a, 0.36, lz, 0, 0.08, 0.36, 0.08, dark);
+  }
+  b.part(x, y, z, yaw, s, 0, 0.46, 0, 0, 0, 0, 0, 0.3, 0.24, 0.62, hide);
+  // Neck, head, long ears.
+  b.part(x, y, z, yaw, s, 0, 0.6, 0.34, 0, 0, 0, 0, 0.14, 0.2, 0.14, hide);
+  b.part(x, y, z, yaw, s, 0, 0.66, 0.48, 0, 0, 0, 0, 0.14, 0.14, 0.24, hide);
+  b.part(x, y, z, yaw, s, 0, 0.62, 0.6, 0, 0, 0, 0, 0.1, 0.08, 0.06, dark);
+  b.part(x, y, z, yaw, s, -0.05, 0.8, 0.42, 0, 0, 0, 0, 0.04, 0.16, 0.04, hide);
+  b.part(x, y, z, yaw, s, 0.05, 0.8, 0.42, 0, 0, 0, 0, 0.04, 0.16, 0.04, hide);
+  // Tail.
+  b.part(x, y, z, yaw, s, 0, 0.42, -0.34, 0, 0, 0, 0, 0.04, 0.2, 0.04, dark);
+  // Pack frame and loads hanging either side.
+  b.part(x, y, z, yaw, s, 0, 0.6, 0, 0, 0, 0, 0, 0.34, 0.04, 0.3, rgb('#8a5a2c'));
+  const sack = load ?? rgb('#c9b48a');
+  const h = load ? 0.22 : 0.12;
+  b.part(x, y, z, yaw, s, -0.21, 0.56 - h / 2 + 0.06, 0, 0, 0, 0, 0, 0.12, h, 0.26, sack);
+  b.part(x, y, z, yaw, s, 0.21, 0.56 - h / 2 + 0.06, 0, 0, 0, 0, 0, 0.12, h, 0.26, sack);
+  if (load) b.part(x, y, z, yaw, s, 0, 0.68, 0, 0, 0, 0, 0, 0.22, 0.12, 0.22, load);
+}
+
 /** Add one figure standing at (x, y, z) facing yaw, s units tall. */
 export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, tunicHex: string, o: Figure3DOpts): void {
   const tunic = rgb(tunicHex);
@@ -174,6 +204,16 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     case 'builder':
       b.part(x, y, z, yaw, s, 0, 1.03, 0.02, 0, 0, 0, 0, 0.3, 0.07, 0.34, CAP);
       break;
+    case 'trader':
+      // A broad travelling hat.
+      b.part(x, y, z, yaw, s, 0, 1.02, 0, 0, 0, 0, 0, 0.5, 0.04, 0.5, rgb('#6b4a2a'));
+      b.part(x, y, z, yaw, s, 0, 1.08, 0, 0, 0, 0, 0, 0.28, 0.1, 0.28, rgb('#6b4a2a'));
+      break;
+    case 'taxman':
+      // A tall black hat with a gold band.
+      b.part(x, y, z, yaw, s, 0, 1.1, 0, 0, 0, 0, 0, 0.26, 0.2, 0.26, rgb('#1e1b1a'));
+      b.part(x, y, z, yaw, s, 0, 1.03, 0, 0, 0, 0, 0, 0.27, 0.04, 0.27, GOLD);
+      break;
     case 'woodcutter':
       // A red knitted cap.
       b.part(x, y, z, yaw, s, 0, 1.03, -0.02, 0, 0, 0, 0, 0.3, 0.1, 0.3, rgb('#a8392c'));
@@ -225,6 +265,17 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     case 'builder':
       hand(0.5, 0.05, 0.4, 0.05, WOOD);
       hand(0.72, 0.14, 0.12, 0.2, CAP, 0.12);
+      break;
+    case 'trader':
+      b.part(x, y, z, yaw, s, 0.32, 0.5, 0.12, 0, 0, 0, 0, 0.05, 1.0, 0.05, STAFF);
+      // A purse at the belt.
+      b.part(x, y, z, yaw, s, -0.18, 0.42, 0.12, 0, 0, 0, 0, 0.1, 0.12, 0.08, rgb('#8a5a2c'));
+      break;
+    case 'taxman':
+      // The strongbox, carried in both arms.
+      b.part(x, y, z, yaw, s, 0, 0.58, 0.22, 0, 0, 0, 0, 0.3, 0.2, 0.2, rgb('#6b4423'));
+      b.part(x, y, z, yaw, s, 0, 0.68, 0.22, 0, 0, 0, 0, 0.32, 0.03, 0.22, GOLD);
+      b.part(x, y, z, yaw, s, 0, 0.6, 0.325, 0, 0, 0, 0, 0.06, 0.06, 0.01, GOLD);
       break;
     case 'woodcutter':
       // An axe: long haft, broad head.

@@ -120,14 +120,21 @@ function runWorld(seed: number): Sim {
       if (b.ticksWalked > limit) fail(`Band ${b.id} walked longer than allowed without settling.`);
     }
     for (const v of sim.villages) {
-      for (const [k, val] of Object.entries({ population: v.population, food: v.food, huts: v.huts, mood: v.mood, landFood: v.landFood })) {
+      for (const [k, val] of Object.entries({ population: v.population, food: v.food, huts: v.huts, mood: v.mood, landFood: v.landFood, coins: v.coins, ...v.store })) {
         checkNumber(`Seed ${seed}: village ${v.name} ${k}`, val);
       }
       if (!Number.isInteger(v.population)) fail(`Village ${v.name} has a fractional population (${v.population}).`);
       if (v.mood > 100) fail(`Village ${v.name} mood is above 100.`);
       if (!isWalkable(sim.world.tiles[v.y * sim.world.width + v.x] as Tile)) fail(`Village ${v.name} sits on water or mountains.`);
     }
+    for (const c of sim.trade.caravans) {
+      checkNumber(`Seed ${seed}: caravan ${c.id} coins`, c.coins);
+      checkNumber(`Seed ${seed}: caravan ${c.id} load`, c.amount);
+      if (!isWalkable(sim.world.tiles[Math.floor(c.y) * sim.world.width + Math.floor(c.x)] as Tile)) fail(`Seed ${seed}: a trader is walking on water or a mountain.`);
+    }
+    for (const d of sim.resources.deposits) checkNumber(`Seed ${seed}: deposit ${d.id} amount`, d.amount);
     for (const civ of sim.livingCivs()) {
+      checkNumber(`Seed ${seed}: ${civ.name} treasury`, civ.treasury);
       const chief = sim.characters.get(civ.chiefId);
       if (!chief || !chief.alive) fail(`Seed ${seed}: living civilization ${civ.name} has no living chief.`);
       if (civ.heirIds.length > CONFIG.chiefs.maxHeirs) fail(`Civilization ${civ.name} has too many heirs.`);

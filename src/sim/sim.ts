@@ -9,6 +9,7 @@ import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { WarSystem } from './war';
 import { FortSystem } from './forts';
+import { TradeSystem } from './trade';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
 export interface Point {
@@ -71,6 +72,8 @@ export interface Civ {
   villagesFounded: number;
   /** Living heroes of this people. */
   heroIds: number[];
+  /** Coins in the nation's treasury at the capital, filled by taxes. */
+  treasury: number;
 }
 
 export interface Village {
@@ -111,6 +114,8 @@ export interface Village {
   claimRadius: number;
   /** Wood, stone and metals in the village store (food is kept in food). */
   store: Store;
+  /** Coins in the village purse. */
+  coins: number;
 }
 
 /** A copy of a character at the moment of an event, so history keeps it. */
@@ -156,6 +161,8 @@ export type SimEvent =
   | { kind: 'heroFell'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
   | { kind: 'depositFound'; tick: number; villageName: string; ore: Ore; fresh: boolean }
   | { kind: 'depositSpent'; tick: number; villageName: string; ore: Ore }
+  | { kind: 'tradeBegan'; tick: number; fromName: string; toName: string; ware: string; sameCiv: boolean }
+  | { kind: 'caravanRobbed'; tick: number; victim: string; robber: string; tax: boolean; coins: number; ware: string | null; amount: number }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
 
 export function snap(c: Character): CharSnap {
@@ -175,6 +182,7 @@ export class Sim {
   readonly war: WarSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
+  readonly trade: TradeSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -200,6 +208,7 @@ export class Sim {
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
     this.resources = new ResourceSystem(this, seed);
+    this.trade = new TradeSystem(this);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -278,6 +287,7 @@ export class Sim {
     this.refreshLandFood(); // cheap, and picks up droughts starting or ending
     for (const v of [...this.villages]) this.updateVillage(v);
     this.war.monthly();
+    this.trade.monthly();
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
     this.tick++;
@@ -287,6 +297,7 @@ export class Sim {
       this.yearlyCharacters();
       this.yearlyExpansion();
       this.resources.yearly();
+      this.trade.yearly();
       this.forts.yearly();
       this.war.yearly();
       this.flushChronicle();
@@ -432,6 +443,9 @@ export class Sim {
     const chief = this.chiefOf(v);
     if (chief) target += CONFIG.traits[chief.trait].moodBonus;
     target += this.heroEffects(v.civId).mood;
+    // Heavy taxes sour people; light ones please them a little.
+    const civ = this.civ(v.civId);
+    if (civ) target -= (this.trade.taxRate(civ) - CONFIG.trade.taxRate) * CONFIG.trade.taxMoodPerShare;
     target = Math.max(0, Math.min(100, target));
     v.mood += (target - v.mood) * m.changePerMonth;
     v.mood = Math.max(0, Math.min(100, v.mood));
@@ -449,6 +463,7 @@ export class Sim {
     this.releaseClaims(v.id);
     this.war.forgetVillage(v.id);
     this.resources.forgetVillage(v.id);
+    this.trade.forgetVillage(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;
@@ -647,6 +662,7 @@ export class Sim {
       chiefCount: 1,
       villagesFounded: 1,
       heroIds: [],
+      treasury: 0,
     };
     const village = this.makeVillage(civ, name, tx, ty, band.population);
     civ.capitalId = village.id;
@@ -694,6 +710,7 @@ export class Sim {
       lastSettlersTick: -Infinity,
       claimRadius: CONFIG.expansion.claimRadiusStart,
       store: emptyStore(),
+      coins: 0,
     };
   }
 

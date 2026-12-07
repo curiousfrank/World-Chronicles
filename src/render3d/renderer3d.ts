@@ -16,7 +16,7 @@ import { housesDrawn, houseSpot, townLots, townSpread, townStreets } from '../si
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
-import { addFigure, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
+import { addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
 import { resetSites, storeSpot, workSites } from '../sim/sites';
 import type { Carrier } from '../render/actors';
 
@@ -82,6 +82,14 @@ const PLANK_DARK = rgb('#7f552c');
 const LOG_END = rgb('#d9b27a');
 const ROPE = rgb('#d8c79a');
 const FOOTING = rgb('#8d877c');
+const WARE_COLOR: Record<string, [number, number, number]> = {
+  food: rgb('#e8c34e'),
+  wood: rgb('#8a5c30'),
+  stone: rgb('#b5aea2'),
+  iron: rgb('#8a4a32'),
+  gold: rgb('#f2c230'),
+  silver: rgb('#dfe6ec'),
+};
 const TIMBER = rgb('#5b3a20');
 const SHUTTER = rgb('#4f6b3a');
 const SHINGLE = rgb('#8a5236');
@@ -127,6 +135,9 @@ export class Renderer3D {
   private leaderTags: { x: number; y: number; h: number; text: string }[] = [];
   brush: { x: number; y: number; r: number; color: string } | null = null;
   tickFraction = 0;
+  private roadVersion = -1;
+  private roadSim: Sim | null = null;
+  private roadTiles: number[] = [];
   walkSpeed = 1;
   peoplePerCircle = 10;
   circlesDrawn = 0;
@@ -235,7 +246,7 @@ export class Renderer3D {
       let c = rgb(list[Math.floor(hash(x, y) * list.length)]);
       if (t === Tile.Water) c = mix(c, rgb('#1f4f8a'), Math.min(1, depth[i] / 5));
       if (t === Tile.Water && depth[i] === 1) c = mix(c, rgb('#7cc6e8'), 0.35);
-      if (t === Tile.Mountains && top > v.landHeight + 2.1) c = mix(c, rgb('#f2f4f6'), 0.6);
+      if (t === Tile.Mountains && top > v.landHeight + 2.6) c = mix(c, rgb('#f2f4f6'), 0.5);
       this.baseColors.set(c, i * 3);
     }
     terrain.instanceColor.array.set(this.baseColors);
@@ -334,16 +345,16 @@ export class Renderer3D {
         const abs = top + h;
         const c = mix(rock, rgb(hash(sx + x, sy + y) > 0.5 ? '#625c54' : '#a8a092'), 0.4);
         const w = 0.3 + hash(x + sx * 7, y + sy * 3) * 0.06;
-        put(px, top + h / 2, pz, w, h, w, abs > v.landHeight + 2.35 ? mix(c, SNOW, 0.75) : c);
+        put(px, top + h / 2, pz, w, h, w, abs > v.landHeight + 2.8 ? mix(c, SNOW, 0.75) : c);
         // Snow caps on the high peaks, loose rocks lower down.
-        if (abs > v.landHeight + 2.0) put(px, abs + 0.035, pz, w * 0.8, 0.07, w * 0.8, SNOW);
+        if (abs > v.landHeight + 2.55) put(px, abs + 0.035, pz, w * 0.8, 0.07, w * 0.8, SNOW);
         else if (hash(x + sx, y * 7 + sy) > 0.7) put(px + 0.06, abs + 0.04, pz - 0.05, 0.1, 0.08, 0.1, c);
       }
       // A rocky spire now and then.
       if (hash(x * 31, y * 17) > 0.6) {
         const h = 0.3 + hash(x, y + 9) * 0.35;
         const base = top + 0.08 + (top - v.landHeight) * 0.25 + 0.5;
-        put(x + 0.5, base + h / 2, y + 0.5, 0.18, h, 0.18, base + h > v.landHeight + 2.4 ? SNOW : rock);
+        put(x + 0.5, base + h / 2, y + 0.5, 0.18, h, 0.18, base + h > v.landHeight + 3.2 ? SNOW : rock);
       }
     }
     // Grassland and desert: stones, bushes, flowers, tufts of grass; cacti and dunes in the desert.
@@ -562,6 +573,8 @@ export class Renderer3D {
     this.glow.begin();
     this.fortsDrawn.clear();
     this.addDeposits(sim);
+    this.addRoads(sim);
+    this.addCaravans(sim);
     for (const vil of visibleVillages) this.addHuts(sim, vil, night);
     for (const vil of visibleVillages) this.addWorkSites(sim, vil);
     for (const vil of visibleVillages) this.addVillagers(vil);
@@ -922,6 +935,67 @@ export class Renderer3D {
       const p = (t * 0.35 + j / 3 + seed * 0.13) % 1;
       const s = (0.26 - p * 0.14) * k;
       this.cubes.box(x + Math.sin(p * 3 + seed) * 0.15 * k, y + (0.45 + p * 1.6) * k, z + p * 0.2 * k, s, s, s, SMOKE);
+    }
+  }
+
+  /** Tiles worn into roads by traders: a dirt patch joined to each neighbouring road tile. */
+  private addRoads(sim: Sim): void {
+    const tr = sim.trade;
+    const W = sim.world.width;
+    if (tr.roadVersion !== this.roadVersion || this.roadSim !== sim) {
+      this.roadVersion = tr.roadVersion;
+      this.roadSim = sim;
+      this.roadTiles = [];
+      for (const [i] of tr.wear) if (tr.isRoad(i)) this.roadTiles.push(i);
+    }
+    const b = this.cubes;
+    const dirs: [number, number][] = [[1, 0], [0, 1], [1, 1], [1, -1]];
+    for (const i of this.roadTiles) {
+      const x = (i % W) + 0.5;
+      const z = Math.floor(i / W) + 0.5;
+      if (!this.onScreen(x, z, 30)) continue;
+      const g = this.groundAt(x, z) + 0.011;
+      b.box(x, g, z, 0.36, 0.02, 0.36, TRACK);
+      // Join to road neighbours (each pair drawn once, from this side).
+      for (const [dx, dy] of dirs) {
+        const j = i + dy * W + dx;
+        if (!tr.isRoad(j)) continue;
+        const len = Math.hypot(dx, dy);
+        b.box(x + dx / 2, g, z + dy / 2, 0.3, 0.02, len, TRACK, Math.atan2(dx, dy));
+      }
+      // A few pebbles at the edge.
+      if (hash(i, 3) > 0.6) b.box(x + (hash(i, 5) - 0.5) * 0.4, g + 0.02, z + (hash(i, 7) - 0.5) * 0.4, 0.05, 0.04, 0.05, STONE);
+    }
+  }
+
+  /** Traders with their pack mules, and tax collectors carrying the strongbox to the capital. */
+  private addCaravans(sim: Sim): void {
+    const fr = this.tickFraction;
+    const t = performance.now() / 1000;
+    for (const c of sim.trade.caravans) {
+      const x = c.prevX + (c.x - c.prevX) * fr;
+      const z = c.prevY + (c.y - c.prevY) * fr;
+      if (!this.onScreen(x, z, 40)) continue;
+      const color = sim.civ(c.civId)?.color ?? BAND_COLOR;
+      const moving = Math.abs(c.x - c.prevX) + Math.abs(c.y - c.prevY) > 0.01 && this.walkSpeed > 0;
+      const yaw = this.yawFor(c, c.x - c.prevX, c.y - c.prevY);
+      const s = this.figSize('trader');
+      const phase = t * 7 + c.id;
+      const g = this.groundAt(x, z);
+      if (c.kind === 'tax') {
+        addFigure(this.cubes, x, g, z, yaw, s, color, { role: 'taxman', moving, phase });
+        // A guard walks alongside with a spear.
+        const gx = x + Math.cos(yaw) * s * 0.55;
+        const gz = z - Math.sin(yaw) * s * 0.55;
+        addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, yaw, s, color, { role: 'soldier', moving, phase: phase + 1.3 });
+        continue;
+      }
+      // The trader walks at the mule's head.
+      const fx = x + Math.sin(yaw) * s * 0.35 + Math.cos(yaw) * s * 0.4;
+      const fz = z + Math.cos(yaw) * s * 0.35 - Math.sin(yaw) * s * 0.4;
+      addFigure(this.cubes, fx, this.groundAt(fx, fz), fz, yaw, s, color, { role: 'trader', moving, phase });
+      const load = c.leg === 'out' && c.ware ? WARE_COLOR[c.ware] : null;
+      addMule(this.cubes, x, g, z, yaw, s * 0.9, phase + 0.5, moving, load);
     }
   }
 

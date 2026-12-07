@@ -153,6 +153,12 @@ export class Chronicle {
         case 'depositSpent':
           if (e.ore !== 'stone') this.add(year, e.kind, this.pick(DEPOSIT_SPENT, e));
           break;
+        case 'tradeBegan':
+          this.add(year, e.kind, this.pick(TRADE_BEGAN, e));
+          break;
+        case 'caravanRobbed':
+          this.add(year, e.kind, this.pick(e.tax ? TAX_ROBBED : TRADER_ROBBED, e));
+          break;
         case 'capitalMoved':
           this.add(year, e.kind, `With ${e.oldName} gone, the people of ${e.civName} made ${e.newName} their capital, and Chief ${e.chiefName} moved there.`);
           break;
@@ -340,6 +346,19 @@ const DEPOSIT_FOUND: Template<Ev<'depositFound'>>[] = [
 const DEPOSIT_SPENT: Template<Ev<'depositSpent'>>[] = [
   (e) => `The ${e.ore} mine of ${e.villageName} ran dry.`,
   (e) => `The miners of ${e.villageName} dug out the last of their ${e.ore}.`,
+];
+
+const WARE_WORD: Record<string, string> = { food: 'grain', wood: 'timber', stone: 'stone', iron: 'iron', gold: 'gold', silver: 'silver' };
+const TRADE_BEGAN: Template<Ev<'tradeBegan'>>[] = [
+  (e) => `Traders from ${e.fromName} began carrying ${WARE_WORD[e.ware]} to ${e.toName}.`,
+  (e) => `${e.toName} bought ${WARE_WORD[e.ware]} from the traders of ${e.fromName}.`,
+];
+const TRADER_ROBBED: Template<Ev<'caravanRobbed'>>[] = [
+  (e) => `Soldiers of ${e.robber} fell on a trader of ${e.victim} and took ${e.ware && e.amount > 0 ? `the ${WARE_WORD[e.ware]}` : `${e.coins} coins`}.`,
+  (e) => `A trader of ${e.victim} was robbed on the road by the army of ${e.robber}.`,
+];
+const TAX_ROBBED: Template<Ev<'caravanRobbed'>>[] = [
+  (e) => `The army of ${e.robber} seized ${e.coins} coins of ${e.victim}'s taxes on the road to the capital.`,
 ];
 
 const FORT_BUILT: Record<Ev<'fortBuilt'>['what'], Template<Ev<'fortBuilt'>>[]> = {
