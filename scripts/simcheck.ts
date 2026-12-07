@@ -101,7 +101,7 @@ function runWorld(seed: number): Sim {
       const huts = v.huts;
       const chiefsBefore = sim.civ(v.civId)!.chiefCount;
       sim.lightning(v.x + 0.5, v.y + 0.5);
-      if (!(v.huts < huts) && huts > 0) fail('Lightning did not burn any huts.');
+      if (huts > 0 && !(sim.fire.burning(v) > 0 || (sim.fire.damaged(v)?.size ?? 0) > 0)) fail('Lightning did not damage or set fire to any houses.');
       const godEntries = sim.chronicle.entries.slice(before).filter((e) => e.kind === 'godPower');
       if (godEntries.length !== 3) fail(`God powers wrote ${godEntries.length} Chronicle entries, expected 3.`);
       if (sim.civ(v.civId)!.chiefCount > chiefsBefore && !sim.chronicle.entries.slice(before).some((e) => /lightning/.test(e.text) && e.kind === 'chiefDied')) {

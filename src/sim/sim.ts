@@ -9,6 +9,7 @@ import { generateWorld, tileAt, walkable, type World } from './world';
 import { TILE_NAMES, Tile } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
+import { FireSystem } from './fire';
 import { WarSystem, pairKey } from './war';
 import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
@@ -193,6 +194,7 @@ export type SimEvent =
   | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
   | { kind: 'outpostSpent'; tick: number; villageName: string }
+  | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string }
   | { kind: 'fleetSailed'; tick: number; civName: string; port: string; target: string; transports: number; warships: number }
   | { kind: 'warshipsOut'; tick: number; civName: string; port: string; count: number }
   | { kind: 'armyLanded'; tick: number; civName: string; target: string; soldiers: number }
@@ -227,6 +229,7 @@ export class Sim {
   events: SimEvent[] = [];
   readonly chronicle: Chronicle;
   readonly war: WarSystem;
+  readonly fire: FireSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
   readonly outposts: OutpostSystem;
@@ -324,6 +327,7 @@ export class Sim {
     this.governors = new GovernorSystem(this);
     this.loyalty = new LoyaltySystem(this);
     this.buildings = new BuildingSystem(this);
+    this.fire = new FireSystem(this);
   }
 
   /**
@@ -603,7 +607,7 @@ export class Sim {
 
   /** People who can live in a village's huts. */
   housing(v: Village): number {
-    return v.huts * CONFIG.huts.peoplePerHut;
+    return Math.max(0, v.huts - this.fire.unfit(v)) * CONFIG.huts.peoplePerHut;
   }
 
   chiefOf(v: Village): Character | null {
@@ -686,6 +690,9 @@ export class Sim {
     // Building: a new hut when nearly full and there is food to spare,
     // or whenever people have no roof at all.
     const h = CONFIG.huts;
+    // Fires burn and are fought; the town's own builders mend damaged houses before building new ones.
+    const ownHands = Math.min(h.buildersBase + v.population / h.peoplePerExtraBuilder, v.population * h.builderShare);
+    const spareHands = this.fire.monthly(v, ownHands);
     const crowded = v.population > this.housing(v);
     const nearlyFull = v.population >= this.housing(v) * h.buildWhenFullAbove;
     // A town can only build on the lots it has: hemmed in by water, rock or neighbours, it fills up.
@@ -706,7 +713,7 @@ export class Sim {
         pay -= fromPurse;
         if (pay > 0 && civ) civ.treasury = Math.max(0, civ.treasury - pay);
       }
-      v.buildProgress += (Math.min(crew, v.population * h.builderShare) + hired) * (wood ? 1 : h.noWoodSpeed);
+      v.buildProgress += (Math.min(crew, spareHands) + hired) * (wood ? 1 : h.noWoodSpeed);
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
         if (wood) v.store.wood -= h.woodPerHut;
@@ -767,6 +774,7 @@ export class Sim {
     this.governors.forgetVillage(v.id);
     this.loyalty.forgetVillage(v.id);
     this.buildings.forgetVillage(v.id);
+    this.fire.forget(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;
@@ -1460,8 +1468,9 @@ export class Sim {
     const results: { village: Village; burned: number }[] = [];
     const parts: string[] = [];
     for (const v of hit) {
+      // The bolt smashes a few roofs and sets them alight; the fire may spread.
       const burned = Math.min(v.huts, this.rng.int(p.lightningHuts[0], p.lightningHuts[1]));
-      v.huts -= burned;
+      for (let k = 0; k < burned; k++) this.fire.strike(v, this.rng.int(0, v.huts - 1), 40, 0.8, 'lightning');
       results.push({ village: v, burned });
       parts.push(burned > 0 ? `${burned} hut${burned > 1 ? 's' : ''} burned in ${v.name}` : `${v.name} was spared`);
     }

@@ -67,6 +67,8 @@ function makeElevation(seed: number, width: number, height: number, tiles: Uint8
     const r = 1 - Math.abs(vales(x / e.valleyScale, y / e.valleyScale));
     if (r > e.valleyFrom) h -= ((r - e.valleyFrom) / (1 - e.valleyFrom)) * e.valleyDepth;
     h = Math.max(0, Math.min(e.maxLand, h)) * Math.min(1, coast[i] / 3);
+    // Most land is flat: only real hills and mounds rise, in clear steps.
+    h = h < e.flatBelow ? 0 : Math.round(h / e.step) * e.step;
     if (t === Tile.Mountains) h = e.maxLand + 0.5;
     elev[i] = h;
   }

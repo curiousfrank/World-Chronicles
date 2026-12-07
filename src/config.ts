@@ -279,13 +279,13 @@ export const CONFIG = {
   },
 
   huts: {
-    woodPerHut: 6, // wood a new hut uses; without it, only poor mud huts go up, slowly
+    woodPerHut: 9, // wood a new hut uses; without it, only poor mud huts go up, slowly
     wagePerMonth: 0.5, // coins a hired builder is paid a month
     spendSharePerMonth: 0.03, // a village spends at most this share of its purse a month on hired builders
     maxHiredShare: 1, // and with coins hires up to this many builders again for each of its own
-    peoplePerHut: 5,
+    peoplePerHut: 8, // a house holds four grown-ups and four children
     builderShare: 0.25, // share of people who build
-    workMonthsPerHut: 20, // builder-months to put up one hut
+    workMonthsPerHut: 28, // builder-months to put up one hut
     buildersBase: 5, // at most this many builders work on a house at once...
     peoplePerExtraBuilder: 100, // ...plus one for every this many people in town
     noWoodSpeed: 0.3, // how fast huts go up with no wood for beams
@@ -439,7 +439,7 @@ export const CONFIG = {
     formationBreakTiles: 9, // ranks break up this close to the town they are marching on // the leader waits when soldiers are this far from their places, on average
 
     // Archers. For now a people has bows once its capital is this big; later it will take the Archery technology.
-    archersFromHuts: 20,
+    archersFromHuts: 13,
     archerShare: 0.3, // share of soldiers who are archers
     archerRange: 4.5, // tiles an archer can shoot
     archerMinRange: 0.9, // closer than this, an archer has to fight hand to hand
@@ -605,20 +605,41 @@ export const CONFIG = {
   // The sea: shipyards, boats and ships.
   /** Hills, mounds and valleys: the height of the land, in tiles above the plain. */
   terrain: {
-    inlandRise: 0.35, // land rises this much from the shore toward the mountains
+    inlandRise: 0, // land rises this much from the shore toward the mountains
     hillScale: 26,
-    hillFrom: 0.5,
-    hillHeight: 2.4,
+    hillFrom: 0.6,
+    hillHeight: 3.2,
     moundScale: 5,
-    moundFrom: 0.64,
-    moundHeight: 2.2,
+    moundFrom: 0.78,
+    moundHeight: 3,
     valleyScale: 40,
-    valleyFrom: 0.88,
+    valleyFrom: 0.93,
     valleyDepth: 0.5,
     maxLand: 1.1,
+    flatBelow: 0.25, // gentler rises than this are left flat: most land is plain, with hills here and there
+    step: 0.3, // heights come in steps this tall
     climbCost: 0.6, // walking uphill: each tile of rise slows a step by this share
   },
-    /** Fleets for wars over the sea. */
+    /** Houses burn, fire spreads, people put it out, builders mend the damage. */
+  fire: {
+    burnPerMonth: 30, // hit points a house loses each month while fully ablaze (a house has 100)
+    growPerMonth: 0.25, // an untended fire grows this much a month
+    dousePerPerson: 0.03, // each person carrying water puts this much of a fire out a month
+    maxDousePerMonth: 0.9,
+    fightShare: 0.3, // share of a town's people who fight fires (fewer when hiding from soldiers)
+    spreadChance: 0.25, // chance a month a fully ablaze house sets the one next door alight
+    spreadTiles: 1.2, // houses this close are next door
+    neighbourLook: 40, // houses checked for spreading, either side in lot order
+    spreadFire: 0.3,
+    torchFire: 0.7, // how hard a house set alight by soldiers burns at first
+    sparkFire: 0.25, // ...and one caught by a stray spark from the hearth
+    sparkChancePerHouseYear: 0.002,
+    liveAbove: 50, // houses this badly damaged can't be lived in
+    repairSpeed: 1.6, // mending goes this much faster than building new
+    noRepairAlarm: 0.3, // no mending while people are hiding from soldiers
+    tellFromHouses: 3, // fires this big make the Chronicle
+  },
+  /** Fleets for wars over the sea. */
   navy: {
     buildMonths: 6, // the army waits at the port this long while the fleet is built
     buildWaitMonths: 24, // no timber for ships in this long: the war is called off
@@ -654,11 +675,11 @@ export const CONFIG = {
 
   // Town walls. For now towns fortify by size and age; later this will need technology.
   forts: {
-    palisadeHuts: 12, // a town this big raises a wooden palisade
-    towerHuts: 28, // ...and watch towers at its corners
-    stoneHuts: 60, // ...and replaces it with stone walls, once also this old:
+    palisadeHuts: 8, // a town this big raises a wooden palisade
+    towerHuts: 18, // ...and watch towers at its corners
+    stoneHuts: 38, // ...and replaces it with stone walls, once also this old:
     stoneAgeYears: 50,
-    keepHuts: 90, // a capital this big builds a stone keep
+    keepHuts: 56, // a capital this big builds a stone keep
     palisadeWoodPerTile: 1.5, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
     stoneWallPerTile: 2, // stone for each stretch when stone walls move out round a growing town
     towerWood: 30, // watch towers on a palisade cost wood...
@@ -666,6 +687,12 @@ export const CONFIG = {
     stoneWallStone: 80, // stone a town uses to build its stone walls (needs Stone Walls)
     keepStone: 120, // ...and a keep (needs Castles)
     keepIron: 20,
+    footingShare: 0.25, // a new stretch of wall starts this high (a ditch and footing), and is raised over time
+    wallBuilderShare: 0.04, // share of a town's people at work on its walls
+    palisadeHpPerBuilder: 8, // hit points of palisade one builder raises a month
+    stoneHpPerBuilder: 3, // ...and of stone wall
+    maxHpPerTileMonth: 12, // only so many can work on one stretch
+    repairAfterMonths: 8, // battle damage is left this long after the last blow before anyone mends it
     palisadeHp: 40, // blows a stretch of palisade can take
     stoneHp: 160, // ...and of stone wall
     gateShare: 0.6, // gates are weaker than walls
@@ -690,9 +717,9 @@ export const CONFIG = {
 
   // How towns are laid out on the map (drawing only).
   town: {
-    hutsPerHouse: 4, // one house is drawn for this many of the sim's huts
+    hutsPerHouse: 1, // one house is drawn for each of the sim's huts
     blockLots: 2, // houses per side of a block; a street runs between blocks
-    maxRadius: 7, // a town never spreads further than this many tiles from its square
+    maxRadius: 14, // a town never spreads further than this many tiles from its square
     ruinMonths: 36, // burned houses leave ruins on the map this long
   },
 

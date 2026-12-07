@@ -12,7 +12,8 @@ import { PeopleLayer } from '../render/people';
 import { Effects } from '../render/effects';
 import { ActorLayer, type Actor } from '../render/actors';
 import type { Fort } from '../sim/forts';
-import { housesDrawn, houseSpot, townLots, townSpread, townStreets } from '../sim/town';
+import { housesDrawn, houseSpot, townSpread, townStreets } from '../sim/town';
+import { stageOf, type DamageStage } from '../sim/fire';
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
@@ -295,7 +296,7 @@ export class Renderer3D {
       else if (t === Tile.Desert) h = v.landHeight - 0.1;
       if (t !== Tile.Water && t !== Tile.Mountains) {
         // Hills, mounds and valleys, in low steps like terraces.
-        h += Math.round((world.elev?.[i] ?? 0) / 0.15) * 0.15;
+        h += world.elev?.[i] ?? 0;
       } else if (t === Tile.Mountains) {
         let n = 0;
         for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
@@ -797,30 +798,16 @@ export class Renderer3D {
       const ox = x - cx;
       const oz = z - cy;
       const yaw = Math.abs(ox) > Math.abs(oz) ? (ox > 0 ? Math.PI / 2 : -Math.PI / 2) : oz > 0 ? 0 : Math.PI;
-      this.addHouse(x, g, z, yaw, k, peak, night, i, vil.population);
-    }
-    // Fire: troops have set the outer houses alight, and burned-out ruins stand beyond them.
-    const burning = vil.burnUntil >= sim.tick;
-    const showRuins = vil.burnedHuts > 0 && sim.tick - vil.burnUntil < CONFIG.town.ruinMonths;
-    if (burning || showRuins) {
-      const t = performance.now() / 1000;
-      const lots = townLots(sim, vil).length;
-      const ruins = Math.min(Math.ceil(vil.burnedHuts / CONFIG.town.hutsPerHouse), lots - houses);
-      for (let i = houses; i < houses + ruins; i++) {
-        const [x, z] = houseSpot(sim, vil, i);
-        const g = this.groundAt(x, z);
+      const st = sim.fire.stateOf(vil, i);
+      const stage = st ? stageOf(st.hp) : 0;
+      if (stage === 4) {
+        // Burned to the ground: ash and a few charred posts.
         b.box(x, g + 0.03 * k, z, 0.56 * k, 0.06 * k, 0.5 * k, ASH);
         b.box(x - 0.18 * k, g + 0.15 * k, z - 0.15 * k, 0.07 * k, 0.3 * k, 0.07 * k, CHAR);
         b.box(x + 0.2 * k, g + 0.1 * k, z + 0.12 * k, 0.07 * k, 0.2 * k, 0.07 * k, CHAR);
         b.box(x, g + 0.1 * k, z, 0.46 * k, 0.06 * k, 0.06 * k, CHAR, 0.6);
-        if (burning) this.addFire(x, g + 0.08 * k, z, k * 0.8, t, i);
-      }
-      if (burning) {
-        for (let i = Math.max(0, houses - 2); i < houses; i++) {
-          const [x, z] = houseSpot(sim, vil, i);
-          this.addFire(x, this.groundAt(x, z) + 0.5 * k, z, k, t, i);
-        }
-      }
+      } else this.addHouse(x, g, z, yaw, k, peak, night, i, vil.population, stage);
+      if (st && st.fire > 0) this.addFire(x, g + (stage >= 3 ? 0.1 : 0.45) * k, z, k * (0.5 + st.fire * 0.6), performance.now() / 1000, i);
     }
     // The hut being built: corner posts, and a roof that grows.
     if (vil.buildProgress > 0) {
@@ -857,10 +844,23 @@ export class Renderer3D {
    * by the lot: a thatched cottage, a plank longhouse, and (in big towns) a
    * two-storey house. Front faces +z before turning by yaw.
    */
-  private addHouse(x: number, g: number, z: number, yaw: number, k: number, peak: [number, number, number], night: number, lot: number, population: number): void {
+  private addHouse(x: number, g: number, z: number, yaw: number, k: number, peak: [number, number, number], night: number, lot: number, population: number, stage: DamageStage = 0): void {
     const b = this.cubes;
+    // Damage: scorch marks on a lightly hurt house, soot over a badly hurt one.
+    const sooty = (c: [number, number, number], n: number): [number, number, number] =>
+      stage === 0 ? c : mix(c, CHAR, stage === 1 ? (n % 3 === 0 ? 0.55 : 0) : stage === 2 ? 0.45 : 0.7);
+    let part = 0;
     const P = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, c: [number, number, number]) =>
-      b.part(x, g, z, yaw, k, cx, cy, cz, 0, 0, 0, 0, sx, sy, sz, c);
+      b.part(x, g, z, yaw, k, cx, cy, cz, 0, 0, 0, 0, sx, sy, sz, sooty(c, part++));
+    if (stage === 3) {
+      // A bare, blackened frame: the footing, the corner posts and a stub of wall.
+      P(0, 0.02, 0, 0.52, 0.04, 0.46, FOOTING);
+      for (const [px, pz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) P(px * 0.24, 0.2, pz * 0.21, 0.035, 0.36, 0.035, TIMBER);
+      P(0, 0.1, 0.21, 0.48, 0.12, 0.02, WALL);
+      P(0.24, 0.08, 0, 0.02, 0.08, 0.42, WALL);
+      P(0, 0.37, 0.21, 0.48, 0.03, 0.03, TIMBER);
+      return;
+    }
     // Far away the fine work can't be seen: a plain block house will do.
     if (this.camera.tilePx < CONFIG.voxel.detailFromTilePx) {
       P(0, 0.19, 0, 0.5, 0.34, 0.44, WALL);
@@ -933,7 +933,9 @@ export class Renderer3D {
     const layers = kind === 2 ? 6 : 5;
     const lh = kind === 2 ? 0.06 : 0.055;
     const rw = fw + 0.1;
-    for (let j = 0; j < layers; j++) {
+    // Half wrecked: the upper roof has fallen in.
+    const roofLayers = stage >= 2 ? 2 : layers;
+    for (let j = 0; j < roofLayers; j++) {
       const depth = (fd + 0.14) * (1 - j / layers);
       P(0, top + lh / 2 + j * lh, 0, rw, lh, depth, j % 2 ? roofDark : roof);
     }
@@ -943,6 +945,7 @@ export class Renderer3D {
       P(fw / 2 - 0.01, top + lh / 2 + j * lh, 0, 0.02, lh, depth, kind === 1 ? PLANK_DARK : WALL);
       P(-fw / 2 + 0.01, top + lh / 2 + j * lh, 0, 0.02, lh, depth, kind === 1 ? PLANK_DARK : WALL);
     }
+    if (stage >= 2) return;
     // Ridge in the village colour.
     P(0, top + layers * lh + 0.015, 0, rw + 0.02, 0.03, 0.06, peak);
     // Chimney at one end.
@@ -1120,7 +1123,36 @@ export class Renderer3D {
         b.box(ax, g + 0.2, az, 0.22, 0.18, 0.22, stone ? STONE : LOG, yaw + 0.4);
         continue;
       }
-      const hurt = t.hp < t.maxHp * 0.5;
+      const ratio = t.hp / t.maxHp;
+      if (ratio < 0.85) {
+        // Still going up, or battered half down: only part of it stands, ragged at the top.
+        const full = stone ? WALL_TOP[2] : 1.0;
+        const h = Math.max(0.12, full * ratio * (corner && fort.towers ? 1.5 : 1));
+        if (stone) {
+          b.box(x, g + h / 2, z, corner ? 0.8 : 1.0, h, corner ? 0.8 : 0.62, ratio < 0.5 ? STONE_DARK : STONE, yaw);
+          const [ax, az] = at(((t.x * 7 + t.y * 3) % 3) * 0.25 - 0.25);
+          b.box(ax, g + h + 0.05, az, 0.32, 0.1, 0.5, STONE, yaw);
+        } else {
+          const logs = Math.max(1, Math.ceil(4 * ratio));
+          for (let j = 0; j < logs; j++) {
+            const [lx, lz] = at(-0.375 + j * 0.25);
+            const lh = 0.95 * Math.min(1, ratio * 1.4) - ((j * 5 + t.x) % 3) * 0.08;
+            b.box(lx, g + Math.max(0.1, lh) / 2, lz, 0.2, Math.max(0.1, lh), 0.2, j % 2 === 0 ? LOG : LOG_DARK, yaw);
+          }
+        }
+        if (t.rising) {
+          // Scaffolding and a pile of material beside the work.
+          for (const u of [-0.42, 0.42]) {
+            const [px, pz] = at(u);
+            b.box(px + (alongZ ? t.inX * 0.4 : 0), g + (h + 0.35) / 2, pz + (alongZ ? 0 : t.inY * 0.4), 0.05, h + 0.35, 0.05, POLE);
+          }
+          const [px, pz] = at(0);
+          b.box(px + (alongZ ? t.inX * 0.4 : 0), g + h + 0.1, pz + (alongZ ? 0 : t.inY * 0.4), 0.9, 0.03, 0.12, LOG_DARK, yaw);
+          b.box(px - (alongZ ? t.inX * 0.55 : 0), g + 0.06, pz - (alongZ ? 0 : t.inY * 0.55), 0.3, 0.12, 0.2, stone ? STONE : LOG, yaw);
+        }
+        continue;
+      }
+      const hurt = t.hp < t.maxHp * 0.95;
       if (corner) {
         if (fort.towers && stone) {
           b.box(x, g + 1.05, z, 0.9, 2.1, 0.9, STONE);

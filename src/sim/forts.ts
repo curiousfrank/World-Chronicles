@@ -39,6 +39,10 @@ export interface WallTile {
   open: number;
   /** How open it was at the start of the month, for smooth drawing. */
   openPrev: number;
+  /** Still going up: its builders raise it a little each month (the timber or stone is paid for). */
+  rising?: boolean;
+  /** When it was last struck, so nobody mends it while the fighting may come back. */
+  hitTick?: number;
 }
 
 /** One walled area: a town, or several towns of a nation behind shared walls. */
@@ -106,6 +110,50 @@ export class FortSystem {
   /** Remember how open each gate is at the start of a month (for drawing). */
   monthly(): void {
     for (const f of this.forts.values()) for (const t of f.tiles) if (t.gate) t.openPrev = t.open;
+    this.build();
+  }
+
+  /**
+   * Builders raise new walls a stretch at a time, over months or years, and
+   * mend damaged ones, but not under siege nor soon after a fight: they wait
+   * until it is safe. Mending takes fresh timber or stone.
+   */
+  private build(): void {
+    const sim = this.sim;
+    const f = CONFIG.forts;
+    for (const fort of this.forts.values()) {
+      const towns = fort.villageIds.map((id) => sim.village(id)).filter((v): v is Village => !!v);
+      if (towns.length === 0) continue;
+      if (towns.some((v) => sim.war.besieged(v) || v.alarm > 0.3)) continue;
+      const lastHit = Math.max(-1e9, ...fort.tiles.map((t) => t.hitTick ?? -1e9));
+      const people = towns.reduce((n, v) => n + v.population, 0);
+      const stone = fort.level === 2;
+      let work = people * f.wallBuilderShare * (stone ? f.stoneHpPerBuilder : f.palisadeHpPerBuilder);
+      const store = [...towns].sort((a, b) => b.population - a.population)[0].store;
+      const good = stone ? 'stone' : 'wood';
+      const perHp = (stone ? f.stoneWallPerTile : f.palisadeWoodPerTile) / (stone ? f.stoneHp : f.palisadeHp);
+      // Gates and the lowest stretches first.
+      const todo = fort.tiles.filter((t) => t.hp < t.maxHp).sort((a, b) => Number(b.gate) - Number(a.gate) || a.hp / a.maxHp - b.hp / b.maxHp);
+      for (const t of todo) {
+        if (work <= 0) break;
+        // Battle damage waits until the fighting is well over.
+        if (!t.rising && sim.tick - lastHit < f.repairAfterMonths) continue;
+        let add = Math.min(work, t.maxHp - t.hp, f.maxHpPerTileMonth);
+        if (!t.rising) {
+          add = Math.min(add, store[good] / perHp);
+          if (add <= 0) continue;
+          store[good] -= add * perHp;
+        }
+        const was = t.hp;
+        t.hp += add;
+        work -= add;
+        if (t.hp >= t.maxHp - 0.01) {
+          t.hp = t.maxHp;
+          t.rising = false;
+        }
+        if (was <= 0 && t.hp > 0) this.version++;
+      }
+    }
   }
 
   /**
@@ -141,6 +189,7 @@ export class FortSystem {
   damage(tile: WallTile, amount: number): boolean {
     if (tile.hp <= 0) return false;
     tile.hp -= amount;
+    tile.hitTick = this.sim.tick;
     if (tile.hp > 0) return false;
     tile.hp = 0;
     this.version++;
@@ -222,18 +271,6 @@ export class FortSystem {
       if (what && worthTelling && civ) sim.emit({ kind: 'fortBuilt', tick: sim.tick, villageName: v.name, civName: civ.name, what });
     }
     if (changed) this.rebuild();
-    // Mend the walls of towns at peace.
-    for (const fort of this.forts.values()) {
-      const atWar = fort.villageIds.some((id) => {
-        const v = sim.village(id);
-        return !!v && sim.war.besieged(v);
-      });
-      if (atWar) continue;
-      for (const t of fort.tiles) if (t.hp < t.maxHp) {
-        if (t.hp <= 0) this.version++;
-        t.hp = t.maxHp;
-      }
-    }
   }
 
   /** A town changed hands: walls are redrawn for both nations. */
@@ -411,8 +448,12 @@ export class FortSystem {
               const old = before.get(k);
               const t: WallTile = {
                 x, y, corner, alongZ, inX, inY, gate, tower,
-                hp: old && old.maxHp === max ? old.hp : max,
+                // A new stretch starts as a footing and is raised over the months; stone replacing
+                // a palisade keeps what stands until the masons build it up.
+                hp: old ? Math.min(old.hp, max) : max * f.footingShare,
                 maxHp: max,
+                rising: old ? old.rising || old.maxHp < max : true,
+                hitTick: old?.hitTick,
                 open: old?.gate && gate ? old.open : 0,
                 openPrev: old?.gate && gate ? old.openPrev : 0,
               };
@@ -443,7 +484,7 @@ export class FortSystem {
               const old = before.get(t.y * W + t.x);
               t.gate = true;
               t.maxHp = hp * f.gateShare;
-              t.hp = old?.gate ? Math.min(old.hp, t.maxHp) : t.maxHp;
+              t.hp = Math.min(t.hp, t.maxHp);
               t.open = old?.gate ? old.open : 0;
               t.openPrev = old?.gate ? old.openPrev : 0;
             }

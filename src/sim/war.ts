@@ -1913,7 +1913,7 @@ export class WarSystem {
       // Besiegers set roofs alight. A cruel chief burns more readily.
       const atkCiv = sim.civ(war.attackerId);
       const cruel = atkCiv && sim.char(atkCiv.chiefId).trait === 'cruel';
-      if (target.huts > 1 && sim.rng.chance(w.burnChancePerMonth + (cruel ? w.cruelBurnBonus : 0))) {
+      if (target.huts > 0 && sim.rng.chance(w.burnChancePerMonth + (cruel ? w.cruelBurnBonus : 0))) {
         this.burn(target, 1, war);
       }
       const work = (this.siege.get(target.id) ?? 0) + attackers;
@@ -1999,10 +1999,11 @@ export class WarSystem {
 
   /** Troops burn some of a village's huts. */
   private burn(v: Village, huts: number, war: War): void {
-    const n = Math.min(huts, v.huts - 1);
-    if (n <= 0) return;
+    if (huts <= 0) return;
     const sim = this.sim;
-    v.huts -= n;
+    // Torches to the thatch: the outer houses go up first, and the fire may spread.
+    const n = sim.fire.igniteOuter(v, huts, 'war');
+    if (n <= 0) return;
     if (v.burnUntil < sim.tick) v.burnedHuts = 0;
     v.burnedHuts += n;
     v.burnUntil = sim.tick + CONFIG.war.fireMonths;
