@@ -81,6 +81,11 @@ const PLANK = rgb('#9b6b3a');
 const PLANK_DARK = rgb('#7f552c');
 const LOG_END = rgb('#d9b27a');
 const ROPE = rgb('#d8c79a');
+const FOOTING = rgb('#8d877c');
+const TIMBER = rgb('#5b3a20');
+const SHUTTER = rgb('#4f6b3a');
+const SHINGLE = rgb('#8a5236');
+const SHINGLE_DARK = rgb('#6f3f2a');
 const HIT_RED = rgb('#ff2a1a');
 
 export class Renderer3D {
@@ -230,7 +235,7 @@ export class Renderer3D {
       let c = rgb(list[Math.floor(hash(x, y) * list.length)]);
       if (t === Tile.Water) c = mix(c, rgb('#1f4f8a'), Math.min(1, depth[i] / 5));
       if (t === Tile.Water && depth[i] === 1) c = mix(c, rgb('#7cc6e8'), 0.35);
-      if (t === Tile.Mountains && top > v.landHeight + 1.5) c = mix(c, rgb('#f2f4f6'), 0.7);
+      if (t === Tile.Mountains && top > v.landHeight + 2.1) c = mix(c, rgb('#f2f4f6'), 0.6);
       this.baseColors.set(c, i * 3);
     }
     terrain.instanceColor.array.set(this.baseColors);
@@ -240,51 +245,144 @@ export class Renderer3D {
     this.terrain = terrain;
     this.scene.add(terrain);
 
-    // Trees on forest tiles: a trunk and one or two leafy blocks.
+    // Trees, rocks and plants, each built from many small blocks.
     const parts: { x: number; y: number; z: number; sx: number; sy: number; sz: number; c: [number, number, number] }[] = [];
+    const put = (x: number, y: number, z: number, sx: number, sy: number, sz: number, c: [number, number, number]) => parts.push({ x, y, z, sx, sy, sz, c });
+    const BARK = rgb('#6b4527');
+    const BARK_DARK = rgb('#523319');
+    const BIRCH = rgb('#e8e4d8');
+    const LEAF_A = rgb('#3f7f3a');
+    const LEAF_B = rgb('#5aa34e');
+    const LEAF_LIGHT = rgb('#8fd06c');
+    const PINE_A = rgb('#2f6337');
+    const PINE_B = rgb('#3d7a44');
+    // A leafy tree: trunk with a fork, and a crown of overlapping clumps.
+    const oak = (tx: number, top: number, tz: number, sz: number, seed: number) => {
+      const th = (0.2 + hash(seed, 3) * 0.12) * sz;
+      put(tx, top + th / 2, tz, 0.07 * sz, th, 0.07 * sz, BARK);
+      put(tx + 0.03 * sz, top + th * 0.95, tz, 0.04 * sz, 0.08 * sz, 0.04 * sz, BARK_DARK);
+      put(tx, top + 0.015, tz, 0.11 * sz, 0.03, 0.11 * sz, BARK_DARK);
+      const cy = top + th + 0.12 * sz;
+      const base = mix(LEAF_A, LEAF_B, hash(seed, 7));
+      const clumps: [number, number, number, number][] = [
+        [0, 0, 0, 0.3], [0.12, -0.04, 0.05, 0.2], [-0.12, -0.03, -0.04, 0.21], [0.03, -0.05, 0.13, 0.19], [-0.04, -0.04, -0.13, 0.2], [0.02, 0.13, 0, 0.18], [0.07, 0.09, -0.06, 0.12], [-0.08, 0.08, 0.07, 0.12],
+      ];
+      clumps.forEach(([ox, oy, oz, w], j) => {
+        const c = j >= 5 ? mix(base, LEAF_LIGHT, 0.35) : mix(base, LEAF_A, hash(seed + j, 11) * 0.4);
+        put(tx + ox * sz, cy + oy * sz, tz + oz * sz, w * sz, w * 0.85 * sz, w * sz, c);
+      });
+    };
+    // A pine: thin trunk and tiers of needles narrowing to a point.
+    const pine = (tx: number, top: number, tz: number, sz: number, seed: number) => {
+      put(tx, top + 0.08 * sz, tz, 0.06 * sz, 0.16 * sz, 0.06 * sz, BARK_DARK);
+      const tiers = [0.36, 0.29, 0.22, 0.15, 0.08];
+      const col = mix(PINE_A, PINE_B, hash(seed, 5));
+      tiers.forEach((w, j) => {
+        const y = top + (0.18 + j * 0.1) * sz;
+        put(tx, y, tz, w * sz, 0.11 * sz, w * sz, j % 2 ? col : mix(col, PINE_A, 0.5));
+        // Ragged edges: a few twigs sticking out of the lower tiers.
+        if (j < 3) put(tx + (hash(seed, j) - 0.5) * w * sz * 0.9, y - 0.03 * sz, tz + (hash(j, seed) - 0.5) * w * sz * 0.9, 0.08 * sz, 0.05 * sz, 0.08 * sz, col);
+      });
+      put(tx, top + 0.72 * sz, tz, 0.04 * sz, 0.08 * sz, 0.04 * sz, col);
+    };
+    // A birch: pale trunk with dark marks, and a small light crown.
+    const birch = (tx: number, top: number, tz: number, sz: number, seed: number) => {
+      const th = 0.42 * sz;
+      put(tx, top + th / 2, tz, 0.05 * sz, th, 0.05 * sz, BIRCH);
+      put(tx, top + th * 0.3, tz, 0.055 * sz, 0.02 * sz, 0.055 * sz, BARK_DARK);
+      put(tx, top + th * 0.62, tz, 0.055 * sz, 0.02 * sz, 0.055 * sz, BARK_DARK);
+      const c = mix(LEAF_B, LEAF_LIGHT, 0.4 + hash(seed, 2) * 0.3);
+      put(tx, top + th + 0.06 * sz, tz, 0.2 * sz, 0.18 * sz, 0.2 * sz, c);
+      put(tx + 0.07 * sz, top + th - 0.02 * sz, tz + 0.04 * sz, 0.13 * sz, 0.12 * sz, 0.13 * sz, mix(c, LEAF_B, 0.4));
+      put(tx - 0.06 * sz, top + th + 0.0 * sz, tz - 0.05 * sz, 0.12 * sz, 0.12 * sz, 0.12 * sz, c);
+      put(tx, top + th + 0.17 * sz, tz, 0.1 * sz, 0.08 * sz, 0.1 * sz, mix(c, LEAF_LIGHT, 0.5));
+    };
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x;
       if (tiles[i] !== Tile.Forest) continue;
-      const n = 1 + Math.floor(hash(x + 7, y) * 2.2);
+      const top = this.tops[i];
+      // Forests near mountains are mostly pine; elsewhere mostly broadleaf with some birch.
+      let nearRock = false;
+      for (let dy = -2; dy <= 2 && !nearRock; dy++) for (let dx = -2; dx <= 2; dx++) if (tiles[Math.min(W * H - 1, Math.max(0, (y + dy) * W + x + dx))] === Tile.Mountains) nearRock = true;
+      const n = 2 + Math.floor(hash(x + 7, y) * 2);
       for (let k = 0; k < n; k++) {
-        const tx = x + 0.25 + hash(x, y + k * 13) * 0.5;
-        const tz = y + 0.25 + hash(x + k * 17, y) * 0.5;
-        const top = this.tops[i];
-        const th = 0.25 + hash(x * 3, y + k) * 0.2;
-        const leaf = 0.42 + hash(x, y * 5 + k) * 0.2;
-        const g = mix(rgb('#3f7f3a'), rgb('#5aa34e'), hash(x + k, y * 7));
-        parts.push({ x: tx, y: top + th / 2, z: tz, sx: 0.12, sy: th, sz: 0.12, c: rgb('#6b4527') });
-        parts.push({ x: tx, y: top + th + leaf / 2, z: tz, sx: leaf, sy: leaf, sz: leaf, c: g });
-        if (hash(x * 11, y + k) > 0.4) parts.push({ x: tx, y: top + th + leaf + leaf * 0.25, z: tz, sx: leaf * 0.55, sy: leaf * 0.5, sz: leaf * 0.55, c: mix(g, rgb('#8fd06c'), 0.35) });
+        const tx = x + 0.18 + hash(x, y + k * 13) * 0.64;
+        const tz = y + 0.18 + hash(x + k * 17, y) * 0.64;
+        const sz = 0.8 + hash(x * 3, y + k) * 0.45;
+        const seed = x * 131 + y * 17 + k;
+        const r = hash(x * 5 + k, y * 3);
+        if (r < (nearRock ? 0.7 : 0.15)) pine(tx, top, tz, sz, seed);
+        else if (r < (nearRock ? 0.8 : 0.32)) birch(tx, top, tz, sz, seed);
+        else oak(tx, top, tz, sz, seed);
+      }
+      // Undergrowth: ferns and fallen twigs.
+      if (hash(x * 13, y * 7) > 0.4) put(x + 0.2 + hash(x, y * 9) * 0.6, top + 0.04, y + 0.2 + hash(x * 9, y) * 0.6, 0.14, 0.08, 0.14, mix(LEAF_A, LEAF_LIGHT, 0.3));
+      if (hash(x * 17, y * 3) > 0.7) put(x + 0.2 + hash(x, y * 4) * 0.6, top + 0.02, y + 0.2 + hash(x * 4, y) * 0.6, 0.22, 0.03, 0.04, BARK);
+    }
+    // Mountains: each square is a cluster of rock columns, stepped toward the peak, snow on the high ones.
+    const SNOW = rgb('#f2f4f6');
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (tiles[i] !== Tile.Mountains) continue;
+      const top = this.tops[i];
+      const rock = mix(rgb('#7d766c'), rgb('#9a9286'), hash(x, y * 3));
+      for (let sy = 0; sy < 3; sy++) for (let sx = 0; sx < 3; sx++) {
+        const px = x + 0.18 + sx * 0.32;
+        const pz = y + 0.18 + sy * 0.32;
+        const centre = sx === 1 && sy === 1 ? 0.25 : 0;
+        const h = 0.08 + hash(x * 3 + sx, y * 5 + sy) * 0.45 + centre + (top - v.landHeight) * 0.25;
+        const abs = top + h;
+        const c = mix(rock, rgb(hash(sx + x, sy + y) > 0.5 ? '#625c54' : '#a8a092'), 0.4);
+        const w = 0.3 + hash(x + sx * 7, y + sy * 3) * 0.06;
+        put(px, top + h / 2, pz, w, h, w, abs > v.landHeight + 2.35 ? mix(c, SNOW, 0.75) : c);
+        // Snow caps on the high peaks, loose rocks lower down.
+        if (abs > v.landHeight + 2.0) put(px, abs + 0.035, pz, w * 0.8, 0.07, w * 0.8, SNOW);
+        else if (hash(x + sx, y * 7 + sy) > 0.7) put(px + 0.06, abs + 0.04, pz - 0.05, 0.1, 0.08, 0.1, c);
+      }
+      // A rocky spire now and then.
+      if (hash(x * 31, y * 17) > 0.6) {
+        const h = 0.3 + hash(x, y + 9) * 0.35;
+        const base = top + 0.08 + (top - v.landHeight) * 0.25 + 0.5;
+        put(x + 0.5, base + h / 2, y + 0.5, 0.18, h, 0.18, base + h > v.landHeight + 2.4 ? SNOW : rock);
       }
     }
-    // Small details: stepped mountain peaks, rocks and bushes on grass, cacti in the desert.
+    // Grassland and desert: stones, bushes, flowers, tufts of grass; cacti and dunes in the desert.
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x;
       const t = tiles[i] as Tile;
       const top = this.tops[i];
       const r = hash(x * 31, y * 17);
-      if (t === Tile.Mountains) {
-        const snow = top > v.landHeight + 1.5;
-        const rock = mix(rgb('#8f8a84'), rgb('#a39d95'), hash(x, y * 3));
-        const c1 = snow ? mix(rock, rgb('#f2f4f6'), 0.8) : rock;
-        const s1 = 0.55 + r * 0.2;
-        const h1 = 0.3 + hash(x + 3, y) * 0.35;
-        const ox = (hash(x, y + 9) - 0.5) * 0.25;
-        const oz = (hash(x + 9, y) - 0.5) * 0.25;
-        parts.push({ x: x + 0.5 + ox, y: top + h1 / 2, z: y + 0.5 + oz, sx: s1, sy: h1, sz: s1, c: c1 });
-        if (r > 0.45) parts.push({ x: x + 0.5 + ox, y: top + h1 + 0.12, z: y + 0.5 + oz, sx: s1 * 0.5, sy: 0.24, sz: s1 * 0.5, c: snow || top > v.landHeight + 1.2 ? rgb('#f4f6f8') : c1 });
-      } else if (t === Tile.Grassland) {
-        if (r < 0.06) parts.push({ x: x + 0.3 + hash(x, y + 1) * 0.4, y: top + 0.06, z: y + 0.3 + hash(x + 1, y) * 0.4, sx: 0.16, sy: 0.12, sz: 0.13, c: rgb('#9a9a92') });
-        else if (r < 0.14) parts.push({ x: x + 0.3 + hash(x, y + 2) * 0.4, y: top + 0.09, z: y + 0.3 + hash(x + 2, y) * 0.4, sx: 0.22, sy: 0.18, sz: 0.22, c: rgb('#5f9e45') });
-        else if (r < 0.2) for (let k = 0; k < 3; k++) parts.push({ x: x + 0.2 + hash(x + k, y + 5) * 0.6, y: top + 0.03, z: y + 0.2 + hash(x + 5, y + k) * 0.6, sx: 0.06, sy: 0.06, sz: 0.06, c: rgb(['#f2e25a', '#f4f0e8', '#e88aa8'][k]) });
+      if (t === Tile.Grassland) {
+        // Tufts of taller grass.
+        for (let k = 0; k < 2; k++) if (hash(x + k * 5, y * 11) > 0.45) put(x + 0.15 + hash(x * 7 + k, y) * 0.7, top + 0.035, y + 0.15 + hash(x, y * 7 + k) * 0.7, 0.05, 0.07, 0.05, rgb(k ? '#6aa84a' : '#8cc663'));
+        if (r < 0.06) {
+          const bx = x + 0.3 + hash(x, y + 1) * 0.4;
+          const bz = y + 0.3 + hash(x + 1, y) * 0.4;
+          put(bx, top + 0.05, bz, 0.16, 0.1, 0.13, rgb('#9a9a92'));
+          put(bx + 0.09, top + 0.03, bz + 0.05, 0.08, 0.06, 0.08, rgb('#85857d'));
+        } else if (r < 0.14) {
+          const bx = x + 0.3 + hash(x, y + 2) * 0.4;
+          const bz = y + 0.3 + hash(x + 2, y) * 0.4;
+          put(bx, top + 0.08, bz, 0.2, 0.16, 0.2, rgb('#5f9e45'));
+          put(bx + 0.07, top + 0.13, bz - 0.04, 0.12, 0.1, 0.12, rgb('#73b354'));
+          if (r < 0.1) put(bx - 0.06, top + 0.15, bz + 0.05, 0.04, 0.04, 0.04, rgb('#c8303a'));
+        } else if (r < 0.2) for (let k = 0; k < 4; k++) put(x + 0.2 + hash(x + k, y + 5) * 0.6, top + 0.03, y + 0.2 + hash(x + 5, y + k) * 0.6, 0.05, 0.06, 0.05, rgb(['#f2e25a', '#f4f0e8', '#e88aa8', '#b08ee8'][k]));
       } else if (t === Tile.Desert) {
         if (r < 0.05) {
           const cx = x + 0.3 + hash(x, y + 4) * 0.4;
           const cz = y + 0.3 + hash(x + 4, y) * 0.4;
-          parts.push({ x: cx, y: top + 0.22, z: cz, sx: 0.1, sy: 0.44, sz: 0.1, c: rgb('#4f9a4a') });
-          parts.push({ x: cx + 0.08, y: top + 0.26, z: cz, sx: 0.07, sy: 0.16, sz: 0.07, c: rgb('#4f9a4a') });
-        } else if (r < 0.1) parts.push({ x: x + 0.3 + hash(x, y + 6) * 0.4, y: top + 0.05, z: y + 0.3 + hash(x + 6, y) * 0.4, sx: 0.18, sy: 0.1, sz: 0.14, c: rgb('#c9a46a') });
+          put(cx, top + 0.22, cz, 0.1, 0.44, 0.1, rgb('#4f9a4a'));
+          put(cx + 0.09, top + 0.24, cz, 0.08, 0.05, 0.06, rgb('#4f9a4a'));
+          put(cx + 0.12, top + 0.3, cz, 0.06, 0.14, 0.06, rgb('#4f9a4a'));
+          put(cx - 0.08, top + 0.3, cz, 0.06, 0.05, 0.06, rgb('#4f9a4a'));
+          put(cx - 0.1, top + 0.36, cz, 0.05, 0.12, 0.05, rgb('#4f9a4a'));
+          if (r < 0.02) put(cx, top + 0.46, cz, 0.05, 0.04, 0.05, rgb('#f07aa0'));
+        } else if (r < 0.12) {
+          const dx = x + 0.3 + hash(x, y + 6) * 0.4;
+          const dz = y + 0.3 + hash(x + 6, y) * 0.4;
+          put(dx, top + 0.03, dz, 0.34, 0.06, 0.22, rgb('#d9bf80'));
+          put(dx + 0.04, top + 0.07, dz, 0.18, 0.04, 0.14, rgb('#e6d394'));
+        } else if (r < 0.15) put(x + 0.3 + hash(x, y + 8) * 0.4, top + 0.04, y + 0.3 + hash(x + 8, y) * 0.4, 0.14, 0.08, 0.12, rgb('#b89a6a'));
       }
     }
     const trees = new THREE.InstancedMesh(box, this.material, Math.max(1, parts.length));
@@ -557,19 +655,7 @@ export class Renderer3D {
       const ox = x - cx;
       const oz = z - cy;
       const yaw = Math.abs(ox) > Math.abs(oz) ? (ox > 0 ? Math.PI / 2 : -Math.PI / 2) : oz > 0 ? 0 : Math.PI;
-      b.box(x, g + 0.17 * k, z, 0.5 * k, 0.34 * k, 0.44 * k, WALL, yaw);
-      // Door on the front; it glows at night when people are home.
-      const dx = Math.sin(yaw) * 0.225 * k;
-      const dz = Math.cos(yaw) * 0.225 * k;
-      const dw = (Math.abs(Math.cos(yaw)) * 0.12 + 0.02) * k;
-      const dd = (Math.abs(Math.sin(yaw)) * 0.12 + 0.02) * k;
-      if (night > 0.3) this.glow.box(x + dx, g + 0.11 * k, z + dz, dw, 0.2 * k, dd, LIT_DOOR);
-      else b.box(x + dx, g + 0.11 * k, z + dz, dw, 0.2 * k, dd, DOOR);
-      // A stepped thatch roof with a peak in the village colour.
-      b.box(x, g + 0.39 * k, z, 0.62 * k, 0.1 * k, 0.56 * k, THATCH, yaw);
-      b.box(x, g + 0.49 * k, z, 0.46 * k, 0.1 * k, 0.42 * k, THATCH_DARK, yaw);
-      b.box(x, g + 0.59 * k, z, 0.28 * k, 0.1 * k, 0.26 * k, THATCH, yaw);
-      b.box(x, g + 0.68 * k, z, 0.1 * k, 0.1 * k, 0.1 * k, peak, yaw);
+      this.addHouse(x, g, z, yaw, k, peak, night, i, vil.population);
     }
     // Fire: troops have set the outer houses alight, and burned-out ruins stand beyond them.
     const burning = vil.burnUntil >= sim.tick;
@@ -621,6 +707,114 @@ export class Renderer3D {
     b.box(cx, g + 0.8, cy, 0.07, 1.6, 0.07, POLE);
     b.box(cx + 0.24, g + 1.4, cy, 0.44, 0.3, 0.05, peak);
     b.box(cx, g + 1.64, cy, 0.12, 0.12, 0.12, GOLD);
+  }
+
+  /**
+   * One house, built from many small blocks: a stone footing, timber-framed walls,
+   * a door, shuttered windows, a gabled roof and a chimney. Three kinds, picked
+   * by the lot: a thatched cottage, a plank longhouse, and (in big towns) a
+   * two-storey house. Front faces +z before turning by yaw.
+   */
+  private addHouse(x: number, g: number, z: number, yaw: number, k: number, peak: [number, number, number], night: number, lot: number, population: number): void {
+    const b = this.cubes;
+    const P = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, c: [number, number, number]) =>
+      b.part(x, g, z, yaw, k, cx, cy, cz, 0, 0, 0, 0, sx, sy, sz, c);
+    // Far away the fine work can't be seen: a plain block house will do.
+    if (this.camera.tilePx < CONFIG.voxel.detailFromTilePx) {
+      P(0, 0.19, 0, 0.5, 0.34, 0.44, WALL);
+      P(0, 0.41, 0, 0.6, 0.1, 0.52, THATCH);
+      P(0, 0.51, 0, 0.6, 0.1, 0.3, THATCH_DARK);
+      P(0, 0.58, 0, 0.62, 0.04, 0.08, peak);
+      return;
+    }
+    const r = hash(lot * 7 + 3, Math.round(x * 13 + z * 7));
+    const kind = population > 150 && r < 0.35 ? 2 : r < 0.62 ? 0 : 1;
+    const W = kind === 1 ? 0.58 : 0.48;
+    const D = kind === 1 ? 0.38 : 0.42;
+    const H = kind === 2 ? 0.5 : kind === 1 ? 0.26 : 0.3;
+    const lit = night > 0.3;
+    // Footing.
+    P(0, 0.02, 0, W + 0.04, 0.04, D + 0.04, FOOTING);
+    // Walls: plaster for cottages, planks for longhouses, stone below and plaster above for tall houses.
+    if (kind === 2) {
+      P(0, 0.04 + 0.12, 0, W, 0.24, D, STONE);
+      P(0, 0.28 + 0.13, 0, W + 0.04, 0.26, D + 0.04, WALL);
+      P(0, 0.28, 0, W + 0.06, 0.03, D + 0.06, TIMBER);
+    } else {
+      P(0, 0.04 + H / 2, 0, W, H, D, kind === 1 ? PLANK : WALL);
+    }
+    // Timber frame: corner posts and a beam round the top (and the middle on cottages).
+    const top = 0.04 + H;
+    const fw = kind === 2 ? W + 0.04 : W;
+    const fd = kind === 2 ? D + 0.04 : D;
+    const y0 = kind === 2 ? 0.28 : 0.04;
+    for (const [px, pz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) P((px * fw) / 2, (y0 + top) / 2, (pz * fd) / 2, 0.035, top - y0, 0.035, TIMBER);
+    P(0, top - 0.015, fd / 2, fw, 0.03, 0.02, TIMBER);
+    P(0, top - 0.015, -fd / 2, fw, 0.03, 0.02, TIMBER);
+    if (kind === 0) {
+      P(0, 0.04 + H * 0.55, D / 2, W, 0.02, 0.02, TIMBER);
+      P(-W / 4, 0.04 + H / 2, D / 2 + 0.005, 0.02, H, 0.015, TIMBER);
+      P(W / 4, 0.04 + H / 2, D / 2 + 0.005, 0.02, H, 0.015, TIMBER);
+    }
+    if (kind === 1) for (let j = 1; j < 4; j++) P(0, 0.04 + j * (H / 4), D / 2 + 0.003, W, 0.008, 0.01, PLANK_DARK);
+    // Door with a frame, a step, and light through it at night.
+    const dx = kind === 1 ? -W * 0.25 : 0;
+    P(dx, 0.13, D / 2 + 0.01, 0.13, 0.2, 0.015, TIMBER);
+    P(dx, 0.12, D / 2 + 0.016, 0.1, 0.17, 0.012, lit ? LIT_DOOR : DOOR);
+    P(dx, 0.02, D / 2 + 0.05, 0.14, 0.03, 0.06, FOOTING);
+    // Windows with shutters: on the front beside the door, and on each side.
+    const win = (wx: number, wy: number, wz: number, side: boolean) => {
+      const sx = side ? 0.012 : 0.08;
+      const sz = side ? 0.08 : 0.012;
+      if (lit) {
+        const [lx, ly, lz] = this.local(x, g, z, yaw, k, wx, wy, wz);
+        this.glow.box(lx, ly, lz, sx * k, 0.07 * k, sz * k, LIT_DOOR, yaw);
+      }
+      else P(wx, wy, wz, sx, 0.07, sz, WINDOW);
+      // Shutters, open to either side.
+      const ox = side ? 0 : 0.055;
+      const oz = side ? 0.055 : 0;
+      P(wx - ox, wy, wz - oz, side ? 0.016 : 0.03, 0.08, side ? 0.03 : 0.016, SHUTTER);
+      P(wx + ox, wy, wz + oz, side ? 0.016 : 0.03, 0.08, side ? 0.03 : 0.016, SHUTTER);
+    };
+    const wy = kind === 2 ? 0.42 : 0.04 + H * 0.6;
+    if (kind === 1) win(W * 0.18, wy, D / 2 + 0.008, false);
+    else {
+      win(-W * 0.3, wy, D / 2 + (kind === 2 ? 0.028 : 0.008), false);
+      win(W * 0.3, wy, D / 2 + (kind === 2 ? 0.028 : 0.008), false);
+    }
+    win(fw / 2 + 0.008, wy, 0, true);
+    win(-fw / 2 - 0.008, wy, 0, true);
+    // Gabled roof: layers along the ridge, narrowing front to back, with overhanging eaves.
+    const roof = kind === 1 ? SHINGLE : THATCH;
+    const roofDark = kind === 1 ? SHINGLE_DARK : THATCH_DARK;
+    const layers = kind === 2 ? 6 : 5;
+    const lh = kind === 2 ? 0.06 : 0.055;
+    const rw = fw + 0.1;
+    for (let j = 0; j < layers; j++) {
+      const depth = (fd + 0.14) * (1 - j / layers);
+      P(0, top + lh / 2 + j * lh, 0, rw, lh, depth, j % 2 ? roofDark : roof);
+    }
+    // Gable ends filled in under the roof.
+    for (let j = 0; j < layers - 1; j++) {
+      const depth = fd * (1 - (j + 1) / layers);
+      P(fw / 2 - 0.01, top + lh / 2 + j * lh, 0, 0.02, lh, depth, kind === 1 ? PLANK_DARK : WALL);
+      P(-fw / 2 + 0.01, top + lh / 2 + j * lh, 0, 0.02, lh, depth, kind === 1 ? PLANK_DARK : WALL);
+    }
+    // Ridge in the village colour.
+    P(0, top + layers * lh + 0.015, 0, rw + 0.02, 0.03, 0.06, peak);
+    // Chimney at one end.
+    const cx = (fw / 2 - 0.08) * (r > 0.5 ? 1 : -1);
+    const ch = top + layers * lh * 0.8;
+    P(cx, ch, -fd * 0.15, 0.08, layers * lh * 0.9, 0.08, FOOTING);
+    P(cx, ch + layers * lh * 0.45 + 0.015, -fd * 0.15, 0.1, 0.03, 0.1, STONE_DARK);
+  }
+
+  /** A point in a building's own space, turned and scaled into the world. */
+  private local(x: number, g: number, z: number, yaw: number, k: number, cx: number, cy: number, cz: number): [number, number, number] {
+    const ct = Math.cos(yaw);
+    const st = Math.sin(yaw);
+    return [x + k * (ct * cx + st * cz), g + k * cy, z + k * (-st * cx + ct * cz)];
   }
 
   /** A town's palisade or stone walls, gates and towers. */

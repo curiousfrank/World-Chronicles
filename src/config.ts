@@ -342,7 +342,8 @@ export const CONFIG = {
     landHeight: 1, // height of ordinary land, in tiles
     mountainExtra: 1.1, // mountains rise up to this much higher
     waterHeight: 0.55,
-    maxCubes: 90000, // limit on blocks drawn for huts and people each frame
+    maxCubes: 200000, // limit on blocks drawn for huts and people each frame
+    detailFromTilePx: 9, // closer than this, houses are drawn in full detail
   },
 
   battles: {
