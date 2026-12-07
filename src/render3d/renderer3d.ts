@@ -1,0 +1,653 @@
+// Draws the world in 3D blocks (voxels), seen from a tilted camera that can
+// turn. Reads the simulation, never changes it. Flat things that must stay
+// readable (names, battle badges, god-power effects) are drawn on a 2D layer
+// on top.
+
+import * as THREE from 'three';
+import type { World } from '../sim/world';
+import type { Sim, Village } from '../sim/sim';
+import { CONFIG } from '../config';
+import { Tile } from '../sim/tiles';
+import { PeopleLayer } from '../render/people';
+import { Effects } from '../render/effects';
+import { ActorLayer, hutOffset, type Actor } from '../render/actors';
+import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
+import { villageSpread } from '../render/renderer';
+import { Camera3D } from './camera3d';
+import { CubeBatch, rgb } from './cubes';
+import { addFigure, figureScale, type Role3D } from './figures3d';
+
+const BAND_COLOR = '#f4efe2';
+const BAND_SPREAD = 0.9;
+
+// Block colours for each kind of land.
+const TILE_COLORS: Record<Tile, string[]> = {
+  [Tile.Water]: ['#3f86c9', '#4690d2', '#3a7fc0'],
+  [Tile.Grassland]: ['#79b453', '#72ad4d', '#7fba58', '#6ea849'],
+  [Tile.Forest]: ['#4e8f42', '#4a893f', '#53954a'],
+  [Tile.Desert]: ['#e2cf8e', '#dcc784', '#e8d69a'],
+  [Tile.Mountains]: ['#8f8a84', '#878079', '#99938c'],
+};
+
+function hash(x: number, y: number): number {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+function mix(a: [number, number, number], b: [number, number, number], t: number): [number, number, number] {
+  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+}
+
+function shadeHex(hex: string, amt: number): string {
+  const n = parseInt(hex.slice(1), 16);
+  const c = (v: number) => Math.max(0, Math.min(255, v + amt));
+  return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`;
+}
+
+const WALL = rgb('#d8b98a');
+const DOOR = rgb('#5a3a22');
+const LIT_DOOR = rgb('#ffcf6a');
+const THATCH = rgb('#d39a48');
+const THATCH_DARK = rgb('#b8802f');
+const POLE = rgb('#7a5230');
+const GOLD = rgb('#f2c230');
+const DROUGHT = rgb('#b07028');
+
+export class Renderer3D {
+  private overlay: CanvasRenderingContext2D;
+  private gl: THREE.WebGLRenderer;
+  private glCanvas: HTMLCanvasElement;
+  private scene = new THREE.Scene();
+  private hemi = new THREE.HemisphereLight('#fff6e0', '#4a5a70', 1.5);
+  private sun = new THREE.DirectionalLight('#ffffff', 1.9);
+  private material = new THREE.MeshLambertMaterial({ color: '#ffffff' });
+  private glowMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+  private cubes: CubeBatch;
+  private glow: CubeBatch;
+
+  // The land, built once per world.
+  private mapWorld: World | null = null;
+  private terrain: THREE.InstancedMesh | null = null;
+  private trees: THREE.InstancedMesh | null = null;
+  private baseColors: Float32Array = new Float32Array(0);
+  /** Top of the land at each tile. */
+  private tops: Float32Array = new Float32Array(0);
+  private borderLines: THREE.LineSegments | null = null;
+  private colorSig = '';
+
+  readonly people = new PeopleLayer();
+  readonly actors = new ActorLayer();
+  readonly effects = new Effects();
+  readonly battles = new BattleTracker();
+  readonly battleSpots: { battle: Battle; x: number; y: number; r: number }[] = [];
+  /** Where each chief was drawn, in world tiles, for clicking. */
+  readonly chiefSpots = new Map<number, { x: number; y: number }>();
+  brush: { x: number; y: number; r: number; color: string } | null = null;
+  tickFraction = 0;
+  walkSpeed = 1;
+  peoplePerCircle = 10;
+  circlesDrawn = 0;
+  private pulseClock = 0;
+  private yaws = new WeakMap<object, number>();
+
+  constructor(private canvas: HTMLCanvasElement, public camera: Camera3D) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D is not available in this browser.');
+    this.overlay = ctx;
+    this.glCanvas = document.createElement('canvas');
+    this.glCanvas.className = 'gl-view';
+    canvas.parentElement!.insertBefore(this.glCanvas, canvas);
+    this.gl = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: false });
+    this.gl.setClearColor('#1b2a44');
+    this.scene.add(this.hemi, this.sun, this.sun.target);
+    this.cubes = new CubeBatch(CONFIG.voxel.maxCubes, this.material);
+    this.glow = new CubeBatch(6000, this.glowMaterial);
+    this.scene.add(this.cubes.mesh, this.glow.mesh);
+  }
+
+  /** Height of the land top at a world point. */
+  groundAt(wx: number, wy: number): number {
+    const w = this.mapWorld;
+    if (!w) return CONFIG.voxel.landHeight;
+    const x = Math.max(0, Math.min(w.width - 1, Math.floor(wx)));
+    const y = Math.max(0, Math.min(w.height - 1, Math.floor(wy)));
+    return this.tops[y * w.width + x];
+  }
+
+  // ---------------------------------------------------------------- the land
+
+  private buildLand(world: World): void {
+    const v = CONFIG.voxel;
+    const { width: W, height: H, tiles } = world;
+    for (const m of [this.terrain, this.trees]) {
+      if (m) {
+        this.scene.remove(m);
+        m.geometry.dispose();
+        m.dispose();
+      }
+    }
+    // How far each water tile is from land, for deeper colours out at sea.
+    const depth = new Int8Array(W * H).fill(9);
+    for (let i = 0; i < W * H; i++) if (tiles[i] !== Tile.Water) depth[i] = 0;
+    for (let pass = 1; pass < 5; pass++) {
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const i = y * W + x;
+        if (depth[i] !== 9) continue;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx, ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H && depth[ny * W + nx] === pass - 1) {
+            depth[i] = pass;
+            break;
+          }
+        }
+      }
+    }
+    // Mountains rise higher the deeper they sit inside a range.
+    this.tops = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const t = tiles[i] as Tile;
+      let h = v.landHeight;
+      if (t === Tile.Water) h = v.waterHeight - Math.min(4, depth[i]) * 0.06;
+      else if (t === Tile.Desert) h = v.landHeight - 0.1;
+      else if (t === Tile.Mountains) {
+        let n = 0;
+        for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if (nx >= 0 && ny >= 0 && nx < W && ny < H && tiles[ny * W + nx] === Tile.Mountains) n++;
+        }
+        h = v.landHeight + 0.35 + Math.round(((n / 25) * v.mountainExtra + hash(x, y) * 0.5) * 4) / 4;
+      }
+      this.tops[i] = h;
+    }
+
+    const box = new THREE.BoxGeometry(1, 1, 1);
+    const terrain = new THREE.InstancedMesh(box, this.material, W * H);
+    terrain.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(W * H * 3), 3);
+    this.baseColors = new Float32Array(W * H * 3);
+    const m = new THREE.Matrix4();
+    const bottom = -0.8;
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const t = tiles[i] as Tile;
+      const top = this.tops[i];
+      m.makeScale(1, top - bottom, 1).setPosition(x + 0.5, (top + bottom) / 2, y + 0.5);
+      terrain.setMatrixAt(i, m);
+      const list = TILE_COLORS[t];
+      let c = rgb(list[Math.floor(hash(x, y) * list.length)]);
+      if (t === Tile.Water) c = mix(c, rgb('#1f4f8a'), Math.min(1, depth[i] / 5));
+      if (t === Tile.Water && depth[i] === 1) c = mix(c, rgb('#7cc6e8'), 0.35);
+      if (t === Tile.Mountains && top > v.landHeight + 1.9) c = mix(c, rgb('#f2f4f6'), 0.7);
+      this.baseColors.set(c, i * 3);
+    }
+    terrain.instanceColor.array.set(this.baseColors);
+    terrain.instanceColor.needsUpdate = true;
+    this.terrain = terrain;
+    this.scene.add(terrain);
+
+    // Trees on forest tiles: a trunk and one or two leafy blocks.
+    const parts: { x: number; y: number; z: number; sx: number; sy: number; sz: number; c: [number, number, number] }[] = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (tiles[i] !== Tile.Forest) continue;
+      const n = 1 + Math.floor(hash(x + 7, y) * 2.2);
+      for (let k = 0; k < n; k++) {
+        const tx = x + 0.25 + hash(x, y + k * 13) * 0.5;
+        const tz = y + 0.25 + hash(x + k * 17, y) * 0.5;
+        const top = this.tops[i];
+        const th = 0.25 + hash(x * 3, y + k) * 0.2;
+        const leaf = 0.42 + hash(x, y * 5 + k) * 0.2;
+        const g = mix(rgb('#3f7f3a'), rgb('#5aa34e'), hash(x + k, y * 7));
+        parts.push({ x: tx, y: top + th / 2, z: tz, sx: 0.12, sy: th, sz: 0.12, c: rgb('#6b4527') });
+        parts.push({ x: tx, y: top + th + leaf / 2, z: tz, sx: leaf, sy: leaf, sz: leaf, c: g });
+        if (hash(x * 11, y + k) > 0.4) parts.push({ x: tx, y: top + th + leaf + leaf * 0.25, z: tz, sx: leaf * 0.55, sy: leaf * 0.5, sz: leaf * 0.55, c: mix(g, rgb('#8fd06c'), 0.35) });
+      }
+    }
+    const trees = new THREE.InstancedMesh(box, this.material, Math.max(1, parts.length));
+    trees.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, parts.length) * 3), 3);
+    parts.forEach((p, i) => {
+      m.makeScale(p.sx, p.sy, p.sz).setPosition(p.x, p.y, p.z);
+      trees.setMatrixAt(i, m);
+      trees.instanceColor!.array.set(p.c, i * 3);
+    });
+    trees.count = parts.length;
+    this.trees = trees;
+    this.scene.add(trees);
+    this.colorSig = '';
+    this.camera.groundY = v.landHeight;
+  }
+
+  /** Tint claimed land in its people's colour, and dry land in a drought. */
+  private recolorLand(sim: Sim): void {
+    let droughtCount = 0;
+    let droughtSum = 0;
+    const { width: W, height: H } = sim.world;
+    for (let i = 0; i < W * H; i++) if (sim.droughtUntil[i] > sim.tick) {
+      droughtCount++;
+      droughtSum += i;
+    }
+    const sig = `${sim.claimVersion}|${droughtCount}|${droughtSum}`;
+    if (sig === this.colorSig || !this.terrain) return;
+    const claimsChanged = !this.colorSig.startsWith(`${sim.claimVersion}|`);
+    this.colorSig = sig;
+    const colorOf = new Map<number, [number, number, number]>();
+    for (const v of sim.villages) colorOf.set(v.id, rgb(v.color));
+    const out = this.terrain.instanceColor!.array as Float32Array;
+    for (let i = 0; i < W * H; i++) {
+      let c: [number, number, number] = [this.baseColors[i * 3], this.baseColors[i * 3 + 1], this.baseColors[i * 3 + 2]];
+      const o = sim.owner[i];
+      const vc = o ? colorOf.get(o) : undefined;
+      if (vc && sim.world.tiles[i] !== Tile.Water) c = mix(c, vc, 0.28);
+      if (sim.droughtUntil[i] > sim.tick) c = mix(c, DROUGHT, 0.5);
+      out[i * 3] = c[0];
+      out[i * 3 + 1] = c[1];
+      out[i * 3 + 2] = c[2];
+    }
+    this.terrain.instanceColor!.needsUpdate = true;
+    if (claimsChanged) this.buildBorderLines(sim);
+  }
+
+  /** Lines along the edges between different peoples' land. */
+  private buildBorderLines(sim: Sim): void {
+    if (this.borderLines) {
+      this.scene.remove(this.borderLines);
+      this.borderLines.geometry.dispose();
+    }
+    const { width: W, height: H } = sim.world;
+    const civOf = new Map<number, number>();
+    const colorOf = new Map<number, string>();
+    for (const v of sim.villages) {
+      civOf.set(v.id, v.civId);
+      colorOf.set(v.id, v.color);
+    }
+    const civAt = (x: number, y: number) => {
+      if (x < 0 || y < 0 || x >= W || y >= H) return -1;
+      const o = sim.owner[y * W + x];
+      return o ? civOf.get(o) ?? -1 : -1;
+    };
+    const top = (x: number, y: number) => (x < 0 || y < 0 || x >= W || y >= H ? 0 : this.tops[y * W + x]);
+    const pos: number[] = [];
+    const col: number[] = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const o = sim.owner[y * W + x];
+      if (!o) continue;
+      const civ = civAt(x, y);
+      const c = rgb(shadeHex(colorOf.get(o) ?? '#888888', -60).replace(/^rgb\((\d+),(\d+),(\d+)\)$/, (_s, r, g, b) => '#' + [r, g, b].map((n) => Number(n).toString(16).padStart(2, '0')).join('')));
+      const add = (x1: number, z1: number, x2: number, z2: number, h: number) => {
+        pos.push(x1, h + 0.03, z1, x2, h + 0.03, z2);
+        col.push(...c, ...c);
+      };
+      const h = top(x, y);
+      if (civAt(x - 1, y) !== civ) add(x, y, x, y + 1, Math.max(h, top(x - 1, y)));
+      if (civAt(x + 1, y) !== civ) add(x + 1, y, x + 1, y + 1, Math.max(h, top(x + 1, y)));
+      if (civAt(x, y - 1) !== civ) add(x, y, x + 1, y, Math.max(h, top(x, y - 1)));
+      if (civAt(x, y + 1) !== civ) add(x, y + 1, x + 1, y + 1, Math.max(h, top(x, y + 1)));
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    this.borderLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true }));
+    this.scene.add(this.borderLines);
+  }
+
+  // ---------------------------------------------------------------- each frame
+
+  private syncSize(): void {
+    const w = this.canvas.clientWidth;
+    const h = this.canvas.clientHeight;
+    const ps = CONFIG.voxel.pixelSize;
+    const want = `${w}x${h}`;
+    if (this.glCanvas.dataset.size !== want) {
+      this.glCanvas.dataset.size = want;
+      this.gl.setPixelRatio(1 / ps);
+      this.gl.setSize(w, h, false);
+      this.glCanvas.style.width = `${w}px`;
+      this.glCanvas.style.height = `${h}px`;
+    }
+    this.glCanvas.style.left = `${this.canvas.offsetLeft}px`;
+    this.glCanvas.style.top = `${this.canvas.offsetTop}px`;
+    this.camera.setViewport(this.canvas.width, this.canvas.height);
+  }
+
+  private onScreen(x: number, y: number, margin = 60): boolean {
+    const p = this.camera.worldToScreen(x, y, this.groundAt(x, y));
+    return p.x > -margin && p.y > -margin * 1.5 && p.x < this.canvas.width + margin && p.y < this.canvas.height + margin * 2;
+  }
+
+  /** How tall a figure is drawn: real size close up, never too small far out. */
+  private figSize(role: Role3D): number {
+    return Math.max(CONFIG.voxel.figureTiles, CONFIG.people.minFigurePx / this.camera.tilePx) * figureScale(role);
+  }
+
+  private yawFor(key: object, dx: number, dz: number): number {
+    if (Math.abs(dx) + Math.abs(dz) > 0.001) {
+      const y = Math.atan2(dx, dz);
+      this.yaws.set(key, y);
+      return y;
+    }
+    return this.yaws.get(key) ?? 0;
+  }
+
+  draw(sim: Sim, dtSeconds: number): void {
+    const world = sim.world;
+    if (world !== this.mapWorld) {
+      this.mapWorld = world;
+      this.buildLand(world);
+      this.people.clear();
+      this.actors.clear();
+      this.effects.clear();
+      this.battles.clear();
+    }
+    this.syncSize();
+    this.recolorLand(sim);
+    const { camera } = this;
+
+    // People: how many each figure stands for (the same zoom rule as before).
+    const alive = new Set<string>();
+    for (const b of sim.bands) {
+      alive.add('b' + b.id);
+      alive.add('bc' + b.id);
+    }
+    for (const c of sim.civs) if (c.alive) alive.add('c' + c.id);
+    this.people.prune(alive);
+    const spreads = new Map<string, number>();
+    for (const c of sim.livingCivs()) {
+      const cap = sim.village(c.capitalId);
+      if (cap) spreads.set('c' + c.id, villageSpread(cap.huts) * 0.5);
+    }
+    this.people.update(dtSeconds * this.walkSpeed, (key) => spreads.get(key) ?? (key.startsWith('bc') ? 0.3 : BAND_SPREAD));
+
+    const v = CONFIG.view;
+    let perCircle = camera.tilePx >= v.zoomedInTilePx ? 1 : v.peoplePerCircleZoomedOut;
+    const visibleVillages = sim.villages.filter((vil) => this.onScreen(vil.x + 0.5, vil.y + 0.5, 120));
+    const figuresAt = (per: number) => {
+      let n = 0;
+      for (const vil of visibleVillages) n += Math.max(v.minCirclesPerVillage, Math.ceil(vil.population / per));
+      for (const b of sim.bands) if (this.onScreen(b.x, b.y)) n += Math.max(v.minCirclesPerVillage, Math.ceil(b.population / per));
+      return n;
+    };
+    while (figuresAt(perCircle) > v.maxCircles) perCircle *= 1.5;
+    this.peoplePerCircle = perCircle;
+    this.circlesDrawn = 0;
+    const visibleSet = new Set(visibleVillages);
+    this.actors.update(sim, dtSeconds * this.walkSpeed, perCircle, (vil) => visibleSet.has(vil));
+
+    const night = this.actors.darkness;
+    this.cubes.begin();
+    this.glow.begin();
+    for (const vil of visibleVillages) this.addHuts(sim, vil, night);
+    for (const vil of visibleVillages) this.addVillagers(vil);
+    for (const b of sim.bands) {
+      if (!this.onScreen(b.x, b.y)) continue;
+      const color = b.civId !== null ? sim.civ(b.civId)?.color ?? BAND_COLOR : BAND_COLOR;
+      const count = b.population <= 0 ? 0 : Math.max(v.minCirclesPerVillage, Math.ceil(b.population / perCircle));
+      const t = performance.now() / 150;
+      this.people.walkers('b' + b.id, count, BAND_SPREAD).forEach((w, i) => {
+        const x = b.x + w.ox;
+        const y = b.y + w.oy;
+        const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
+        addFigure(this.cubes, x, this.groundAt(x, y), y, yaw, this.figSize('wanderer'), color, { role: 'wanderer', moving: this.walkSpeed > 0, phase: t + i });
+      });
+    }
+    this.addWar(sim);
+    this.addChiefs(sim);
+    this.cubes.end();
+    this.glow.end();
+
+    // Light: warm by day, dim and blue at night; the sun turns with the camera.
+    const dark = night * CONFIG.view.nightDarkness * 1.8;
+    this.hemi.intensity = 1.5 * (1 - dark * 0.7);
+    this.hemi.color.set('#fff6e0').lerp(new THREE.Color('#7088c8'), Math.min(1, dark));
+    this.sun.intensity = 1.9 * (1 - dark * 0.85);
+    camera.apply();
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.three.quaternion);
+    const toCam = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.three.quaternion);
+    const center = new THREE.Vector3(camera.cx, camera.groundY, camera.cy);
+    this.sun.target.position.copy(center);
+    this.sun.position.copy(center).addScaledVector(right, -40).addScaledVector(toCam, 25).add(new THREE.Vector3(0, 70, 0));
+    this.gl.render(this.scene, camera.three);
+
+    this.drawOverlay(sim, dtSeconds);
+  }
+
+  private addHuts(_sim: Sim, vil: Village, night: number): void {
+    const b = this.cubes;
+    const cx = vil.x + 0.5;
+    const cy = vil.y + 0.5;
+    const peak = rgb(vil.color);
+    for (let i = 0; i < vil.huts; i++) {
+      const [ox, oy] = hutOffset(i);
+      const x = cx + ox;
+      const z = cy + oy;
+      const g = this.groundAt(x, z);
+      const yaw = (Math.floor(hash(vil.id, i) * 4) * Math.PI) / 2;
+      b.box(x, g + 0.17, z, 0.5, 0.34, 0.44, WALL, yaw);
+      // Door on the front; it glows at night when people are home.
+      const dx = Math.sin(yaw) * 0.225;
+      const dz = Math.cos(yaw) * 0.225;
+      if (night > 0.3) this.glow.box(x + dx, g + 0.11, z + dz, Math.abs(Math.cos(yaw)) * 0.12 + 0.02, 0.2, Math.abs(Math.sin(yaw)) * 0.12 + 0.02, LIT_DOOR);
+      else b.box(x + dx, g + 0.11, z + dz, Math.abs(Math.cos(yaw)) * 0.12 + 0.02, 0.2, Math.abs(Math.sin(yaw)) * 0.12 + 0.02, DOOR);
+      // A stepped thatch roof with a peak in the village colour.
+      b.box(x, g + 0.39, z, 0.62, 0.1, 0.56, THATCH, yaw);
+      b.box(x, g + 0.49, z, 0.46, 0.1, 0.42, THATCH_DARK, yaw);
+      b.box(x, g + 0.59, z, 0.28, 0.1, 0.26, THATCH, yaw);
+      b.box(x, g + 0.68, z, 0.1, 0.1, 0.1, peak, yaw);
+    }
+    // The hut being built: corner posts, and a roof that grows.
+    if (vil.buildProgress > 0) {
+      const [sx, sz] = this.actors.siteSpot(vil);
+      const g = this.groundAt(sx, sz);
+      const done = Math.min(1, vil.buildProgress / CONFIG.huts.workMonthsPerHut);
+      for (const [px, pz] of [[-0.22, -0.19], [0.22, -0.19], [-0.22, 0.19], [0.22, 0.19]]) b.box(sx + px, g + 0.2, sz + pz, 0.05, 0.4, 0.05, POLE);
+      if (done > 0.15) b.box(sx, g + 0.17 * done, sz, 0.5, 0.34 * done, 0.44, WALL);
+      if (done > 0.6) b.box(sx, g + 0.39, sz, 0.62 * done, 0.08, 0.56 * done, THATCH_DARK);
+    }
+    // A flag pole in the middle of the village.
+    const g = this.groundAt(cx, cy);
+    b.box(cx, g + 0.6, cy, 0.06, 1.2, 0.06, POLE);
+    b.box(cx + 0.2, g + 1.05, cy, 0.36, 0.24, 0.04, peak);
+    b.box(cx, g + 1.24, cy, 0.1, 0.1, 0.1, GOLD);
+  }
+
+  private addVillagers(vil: Village): void {
+    const actors = this.actors.actors(vil.id);
+    this.circlesDrawn += actors.length;
+    for (const a of actors) {
+      if (a.state === 'atHome') continue;
+      this.addActor(a, vil.color);
+    }
+  }
+
+  private addActor(a: Actor, color: string): void {
+    const role: Role3D = a.child ? 'child' : a.job;
+    const yaw = this.yawFor(a, a.moving ? a.tx - a.x : 0, a.moving ? a.ty - a.y : 0);
+    addFigure(this.cubes, a.x, this.groundAt(a.x, a.y), a.y, yaw, this.figSize(role), color, {
+      role,
+      moving: a.moving,
+      phase: a.phase,
+      working: a.state === 'working' && a.timer > 0,
+      carrying: a.carrying,
+    });
+  }
+
+  private addChiefs(sim: Sim): void {
+    this.chiefSpots.clear();
+    const add = (key: string, cx: number, cy: number, color: string, spread: number, chiefId: number) => {
+      const [w] = this.people.walkers(key, 1, spread);
+      const x = cx + w.ox;
+      const y = cy + w.oy;
+      this.chiefSpots.set(chiefId, { x, y });
+      if (!this.onScreen(x, y)) return;
+      const g = this.groundAt(x, y);
+      const s = this.figSize('chief');
+      const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
+      addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160 });
+      // A gold square at the chief's feet, to find them in a crowd.
+      const r = s * 0.45;
+      const t = s * 0.07;
+      this.glow.box(x, g + 0.02, y - r, r * 2, 0.03, t, GOLD);
+      this.glow.box(x, g + 0.02, y + r, r * 2, 0.03, t, GOLD);
+      this.glow.box(x - r, g + 0.02, y, t, 0.03, r * 2, GOLD);
+      this.glow.box(x + r, g + 0.02, y, t, 0.03, r * 2, GOLD);
+    };
+    for (const civ of sim.livingCivs()) {
+      const cap = sim.village(civ.capitalId);
+      if (cap) add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, villageSpread(cap.huts) * 0.5, civ.chiefId);
+    }
+    for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
+  }
+
+  private hits: { x: number; y: number; h: number }[] = [];
+
+  private addWar(sim: Sim): void {
+    const ws = sim.war;
+    for (const f of ws.fallen) {
+      if (sim.tick - f.tick > 36 || !this.onScreen(f.x, f.y)) continue;
+      addFigure(this.cubes, f.x, this.groundAt(f.x, f.y), f.y, (f.x * 7 + f.y * 3) % 6, this.figSize('soldier'), sim.civ(f.civId)?.color ?? '#888888', { role: 'soldier', moving: false, phase: 0, fallen: true });
+    }
+    this.hits.length = 0;
+    const fr = this.tickFraction;
+    const byId = new Map(ws.soldiers.map((s) => [s.id, s]));
+    for (const so of ws.soldiers) {
+      const x = so.prevX + (so.x - so.prevX) * fr;
+      const y = so.prevY + (so.y - so.prevY) * fr;
+      if (!this.onScreen(x, y)) continue;
+      const foe = so.foeId !== null ? byId.get(so.foeId) : undefined;
+      const yaw = foe ? this.yawFor(so, foe.x - so.x, foe.y - so.y) : this.yawFor(so, so.x - so.prevX, so.y - so.prevY);
+      const moving = Math.abs(so.x - so.prevX) + Math.abs(so.y - so.prevY) > 0.01;
+      const striking = ws.substep - so.lastStrike <= 2;
+      const g = this.groundAt(x, y);
+      const s = this.figSize('soldier');
+      addFigure(this.cubes, x, g, y, yaw, s, sim.civ(so.civId)?.color ?? '#888888', {
+        role: 'soldier',
+        moving: moving && this.walkSpeed > 0,
+        phase: performance.now() / 110 + so.id,
+        working: striking && this.walkSpeed > 0,
+      });
+      if (ws.substep - so.lastHit <= 1) this.hits.push({ x, y, h: g + s * 0.7 });
+    }
+  }
+
+  // ---------------------------------------------------------------- 2D layer on top
+
+  private drawOverlay(sim: Sim, dt: number): void {
+    const ctx = this.overlay;
+    const { camera, canvas } = this;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Red flashes on soldiers being hit.
+    ctx.fillStyle = 'rgba(255, 60, 40, 0.85)';
+    for (const h of this.hits) {
+      const p = camera.worldToScreen(h.x, h.y, h.h);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, Math.max(3, camera.tilePx * 0.12), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Villages under siege: a red ring that fills as the village is about to fall.
+    for (const war of sim.war.wars) {
+      if (war.over) continue;
+      const v = sim.village(war.targetId);
+      if (!v) continue;
+      const prog = sim.war.siegeProgress(v);
+      if (prog <= 0) continue;
+      const c = camera.worldToScreen(v.x + 0.5, v.y + 0.5, this.groundAt(v.x, v.y));
+      const r = Math.max(14, camera.tilePx * 1.6);
+      const ry = r * Math.sin(camera.pitch);
+      ctx.lineWidth = Math.max(3, camera.tilePx * 0.18);
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, r, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = '#ff3b30';
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, r, ry, 0, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Village names.
+    for (const vil of sim.villages) {
+      const isCapital = sim.civ(vil.civId)?.capitalId === vil.id;
+      if (!isCapital && camera.tilePx < CONFIG.view.allLabelsTilePx) continue;
+      const c = camera.worldToScreen(vil.x + 0.5, vil.y + 0.5, this.groundAt(vil.x, vil.y) + 1.5);
+      if (c.x < -100 || c.y < -20 || c.x > canvas.width + 100 || c.y > canvas.height + 20) continue;
+      const fontPx = Math.max(11, Math.min(16, camera.tilePx * 0.9));
+      ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      const text = `${vil.name} (${vil.population})`;
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+      ctx.strokeText(text, c.x, c.y - 4);
+      ctx.fillStyle = '#fff';
+      ctx.fillText(text, c.x, c.y - 4);
+    }
+
+    this.battles.update(sim, dt);
+    this.drawBattleBadges(dt);
+    this.effects.draw(ctx, camera, dt);
+
+    if (this.brush) {
+      const b = this.brush;
+      const c = camera.worldToScreen(b.x, b.y);
+      ctx.setLineDash([6, 5]);
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = b.color;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, b.r * camera.tilePx, b.r * camera.tilePx * Math.sin(camera.pitch), 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+
+  private drawBattleBadges(dt: number): void {
+    const ctx = this.overlay;
+    const { canvas, camera } = this;
+    this.pulseClock = (this.pulseClock + dt / 1.3) % 1;
+    this.battleSpots.length = 0;
+    const r = CONFIG.battles.badgePx;
+    const pad = r + 10;
+    for (const b of this.battles.shown()) {
+      const quiet = b.fighters === 0;
+      const c = camera.worldToScreen(b.x, b.y, this.groundAt(b.x, b.y) + Math.max(1.6, this.figSize('soldier') * 1.9));
+      const inside = c.x >= pad && c.y >= pad && c.x <= canvas.width - pad && c.y <= canvas.height - pad;
+      let x = c.x;
+      let y = c.y;
+      if (!inside) {
+        x = Math.max(pad, Math.min(canvas.width - pad, c.x));
+        y = Math.max(pad, Math.min(canvas.height - pad, c.y));
+        const a = Math.atan2(c.y - y, c.x - x);
+        ctx.save();
+        ctx.translate(x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4));
+        ctx.rotate(a);
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(-2, -7);
+        ctx.lineTo(-2, 7);
+        ctx.closePath();
+        ctx.fillStyle = '#f5d27a';
+        ctx.fill();
+        ctx.restore();
+      }
+      const scale = inside ? 1 : 0.8;
+      paintSwordsBadge(ctx, x, y, r * scale, this.pulseClock, quiet);
+      if (b.age < 4 && !quiet) {
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.strokeText('BATTLE', x, y + r * scale + 5);
+        ctx.fillStyle = '#ffd34d';
+        ctx.fillText('BATTLE', x, y + r * scale + 5);
+      }
+      this.battleSpots.push({ battle: b, x, y, r: r * scale + 6 });
+    }
+  }
+
+  battleAt(sx: number, sy: number): Battle | null {
+    for (const s of this.battleSpots) if (Math.hypot(s.x - sx, s.y - sy) <= s.r) return s.battle;
+    return null;
+  }
+}

@@ -185,15 +185,26 @@ export const CONFIG = {
     minCirclesPerVillage: 2,
     maxCircles: 2000,
     minTilePx: 3,
-    maxTilePx: 48,
+    maxTilePx: 90,
     zoomStep: 1.15,
+    keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
+  },
+
+  voxel: {
+    pitchDeg: 38, // how steeply the camera looks down (35 = classic isometric)
+    pixelSize: 2, // 3D view drawn this many screen pixels per pixel, for a crisp pixel-art look (1 = smooth)
+    figureTiles: 0.7, // height of a grown-up figure, in tiles, when zoomed in
+    landHeight: 1, // height of ordinary land, in tiles
+    mountainExtra: 1.6, // mountains rise up to this much higher
+    waterHeight: 0.55,
+    maxCubes: 90000, // limit on blocks drawn for huts and people each frame
   },
 
   battles: {
     groupTiles: 8, // fighters closer than this to each other count as one battle
     lingerMonths: 4, // a battle's icon stays this long after the last blow
     badgePx: 17, // radius of the crossed-swords badge on screen
-    watchTilePx: 30, // how close "Watch" zooms in
+    watchTilePx: 44, // how close "Watch" zooms in
     flySeconds: 1.1, // how long the camera takes to fly there
   },
 };

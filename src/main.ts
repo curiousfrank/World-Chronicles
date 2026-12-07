@@ -3,8 +3,9 @@
 import './style.css';
 import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
-import { Camera } from './render/camera';
-import { Renderer, villageSpread } from './render/renderer';
+import { villageSpread } from './render/renderer';
+import { Camera3D } from './render3d/camera3d';
+import { Renderer3D } from './render3d/renderer3d';
 import { Toolbar, type Speed, type Tool } from './ui/toolbar';
 import { InfoPanel, type InfoRow } from './ui/infoPanel';
 import { ChroniclePanel } from './ui/chroniclePanel';
@@ -13,8 +14,8 @@ import type { Battle } from './render/battles';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const mainEl = document.getElementById('main')!;
-const camera = new Camera();
-const renderer = new Renderer(canvas, camera);
+const camera = new Camera3D();
+const renderer = new Renderer3D(canvas, camera);
 const info = new InfoPanel(mainEl);
 const chroniclePanel = new ChroniclePanel(mainEl);
 const battleAlerts = new BattleAlerts(mainEl);
@@ -52,6 +53,7 @@ const toolbar = new Toolbar(document.getElementById('toolbar')!, {
     chroniclePanel.setVisible(visible);
     resize();
   },
+  onTurn: (dir: number) => camera.turn(dir),
   onSpeed: (speed: Speed) => {
     ticksPerSecond = speed === 'pause' ? 0 : speed === 'fast' ? CONFIG.time.fastTicksPerSecond : CONFIG.time.normalTicksPerSecond;
     renderer.walkSpeed = speed === 'pause' ? 0 : speed === 'fast' ? 2.5 : 1;
@@ -250,12 +252,16 @@ function chiefRow(v: Village): InfoRow {
 // --- Pan by dragging, zoom with the mouse wheel ---
 // A press that barely moves counts as a click.
 let dragging = false;
+/** Dragging with the right (or middle) mouse button turns the view instead. */
+let turning = false;
 let lastX = 0;
 let lastY = 0;
 let downX = 0;
 let downY = 0;
+canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   dragging = true;
+  turning = e.button === 1 || e.button === 2;
   lastX = downX = e.clientX;
   lastY = downY = e.clientY;
   canvas.setPointerCapture(e.pointerId);
@@ -269,13 +275,14 @@ canvas.addEventListener('pointermove', (e) => {
     renderer.brush = { x: p.x, y: p.y, r: CONFIG.powers.brushRadius, color };
   }
   if (!dragging) return;
-  camera.panByPixels(e.clientX - lastX, e.clientY - lastY);
+  if (turning) camera.turnBy((e.clientX - lastX) * 0.008);
+  else camera.panByPixels(e.clientX - lastX, e.clientY - lastY);
   lastX = e.clientX;
   lastY = e.clientY;
 });
 canvas.addEventListener('pointerup', (e) => {
   dragging = false;
-  if (Math.hypot(e.clientX - downX, e.clientY - downY) < 5) {
+  if (!turning && Math.hypot(e.clientX - downX, e.clientY - downY) < 5) {
     const rect = canvas.getBoundingClientRect();
     handleClick(e.clientX - rect.left, e.clientY - rect.top);
   }
@@ -293,8 +300,24 @@ canvas.addEventListener(
   { passive: false },
 );
 
+// Arrow keys or WASD move the map while held; Q and E turn it.
+const PAN_KEYS: Record<string, [number, number]> = {
+  arrowup: [0, -1], w: [0, -1], arrowdown: [0, 1], s: [0, 1],
+  arrowleft: [-1, 0], a: [-1, 0], arrowright: [1, 0], d: [1, 0],
+};
+const held = new Set<string>();
+window.addEventListener('keyup', (e) => held.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => held.clear());
+
 window.addEventListener('keydown', (e) => {
   if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  const k = e.key.toLowerCase();
+  if (PAN_KEYS[k] && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    e.preventDefault();
+    held.add(k);
+  }
+  if (k === 'q' && !e.repeat) camera.turn(-1);
+  if (k === 'e' && !e.repeat) camera.turn(1);
   if (e.key === 'Escape' && toolbar.tool !== 'none') toolbar.setTool('none');
   if (e.key === ' ') {
     e.preventDefault();
@@ -320,6 +343,19 @@ function frame(now: number): void {
     tickAccumulator -= 1;
   }
   toolbar.setYear(sim.year);
+  let kx = 0;
+  let ky = 0;
+  for (const k of held) {
+    const d = PAN_KEYS[k];
+    if (d) {
+      kx += d[0];
+      ky += d[1];
+    }
+  }
+  if (kx || ky) {
+    const speed = CONFIG.view.keyPanPxPerSecond * dt;
+    camera.panByPixels(-kx * speed, -ky * speed);
+  }
   camera.update(dt, canvas.width, canvas.height);
   renderer.tickFraction = ticksPerSecond > 0 ? Math.min(1, tickAccumulator) : 1;
   renderer.draw(sim, dt);

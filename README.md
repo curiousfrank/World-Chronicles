@@ -6,7 +6,8 @@ chiefs, send out settlers, push their coloured borders outward and go to war
 with their neighbours, while the Chronicle writes the history down. Bless or
 punish them with three god powers.
 
-Every person is drawn as a little figurine with a look for their role
+The world is drawn in 3D blocks (voxels) with a crisp pixel finish, seen
+from a tilted camera you can turn (three.js). Every person is drawn as a little block figurine with a look for their role
 (farmers in straw hats, gatherers in green hoods, builders, children, chiefs
 with crowns and capes, soldiers with helmets, spears and shields). Everyday
 people act out their village's numbers; soldiers are fully simulated
@@ -35,7 +36,8 @@ Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
   founds a village.
 - **Spawn Food**, **Drought**, **Lightning**: pick one, then click. The dashed
   circle shows where it lands.
-- **Pause / Normal / Fast** (Space pauses). Drag to pan, mouse wheel to zoom.
+- **Pause / Normal / Fast** (Space pauses). Drag, arrow keys or WASD to move
+  the map; mouse wheel to zoom; Q / E, the turn buttons, or right-drag to turn it.
 - Click a village (or its land) for its panel; click the gold-ringed chief, or
   the chief's name in the panel, for the chief's panel.
 - **Chronicle** shows or hides the history; **Copy history** copies it.
@@ -48,7 +50,10 @@ Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
 - `src/sim/` — simulation only (no drawing, no browser code): world
   generation, villages, chiefs, expansion, war (`war.ts`), god powers, the
   Chronicle.
-- `src/render/` — drawing only; reads the sim, never changes it.
+- `src/render3d/` — the 3D block view (camera, land, huts, figures) and a 2D
+  layer on top for names, battle badges and effects.
+- `src/render/` — shared drawing helpers (people's movements, battles,
+  effects) and the old flat 2D renderer. Drawing never changes the sim.
 - `src/ui/` — buttons and panels.
 - `src/config.ts` — every tuning number.
 - `src/main.ts` — game loop.

@@ -1,6 +1,6 @@
 // Short visual effects for god powers. Drawing only.
 
-import type { Camera } from './camera';
+import type { Projector } from '../render3d/camera3d';
 
 type Effect =
   | { kind: 'food'; x: number; y: number; r: number; age: number; bits: { ox: number; oy: number; vy: number }[] }
@@ -47,7 +47,7 @@ export class Effects {
     this.list = [];
   }
 
-  draw(ctx: CanvasRenderingContext2D, camera: Camera, dt: number): void {
+  draw(ctx: CanvasRenderingContext2D, camera: Projector, dt: number): void {
     const keep: Effect[] = [];
     for (const e of this.list) {
       e.age += dt;
@@ -57,7 +57,7 @@ export class Effects {
     this.list = keep;
   }
 
-  private drawOne(ctx: CanvasRenderingContext2D, camera: Camera, e: Effect): boolean {
+  private drawOne(ctx: CanvasRenderingContext2D, camera: Projector, e: Effect): boolean {
     const c = camera.worldToScreen(e.x, e.y);
     const px = camera.tilePx;
     switch (e.kind) {

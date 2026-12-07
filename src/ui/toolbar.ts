@@ -16,6 +16,7 @@ export interface ToolbarHandlers {
   onTool: (tool: Tool) => void;
   onSpeed: (speed: Speed) => void;
   onChronicleToggle: (visible: boolean) => void;
+  onTurn: (dir: number) => void;
 }
 
 export class Toolbar {
@@ -45,6 +46,11 @@ export class Toolbar {
         <button id="btn-normal" title="Normal speed">▶ Normal</button>
         <button id="btn-fast" title="Fast speed">▶▶ Fast</button>
       </span>
+      <span class="sep"></span>
+      <span class="group">
+        <button id="btn-turn-left" title="Turn the view left (Q)">↺</button>
+        <button id="btn-turn-right" title="Turn the view right (E)">↻</button>
+      </span>
       <span class="spacer"></span>
       <button id="btn-chronicle" class="active" title="Show or hide the Chronicle">Chronicle</button>
       <span class="label">Year <b id="year-label">0</b></span>
@@ -68,6 +74,8 @@ export class Toolbar {
       lightning: root.querySelector('#btn-lightning')!,
     };
     root.querySelector('#btn-regenerate')!.addEventListener('click', handlers.onRegenerate);
+    root.querySelector('#btn-turn-left')!.addEventListener('click', () => handlers.onTurn(-1));
+    root.querySelector('#btn-turn-right')!.addEventListener('click', () => handlers.onTurn(1));
     for (const t of Object.keys(this.toolBtns) as Tool[]) {
       this.toolBtns[t]!.addEventListener('click', () => this.setTool(this.tool === t ? 'none' : t));
     }

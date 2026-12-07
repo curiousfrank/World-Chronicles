@@ -1,0 +1,131 @@
+// Little block people: legs, body, head, and a hat and tool for each role.
+// Drawing only. A figure is 1 unit tall in its own space, then scaled.
+
+import type { CubeBatch } from './cubes';
+import { rgb } from './cubes';
+
+export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'idle' | 'child' | 'chief' | 'soldier' | 'wanderer';
+
+export interface Figure3DOpts {
+  role: Role3D;
+  moving: boolean;
+  phase: number;
+  working?: boolean;
+  carrying?: 'food' | 'wood' | null;
+  /** Lying down (the fallen). */
+  fallen?: boolean;
+}
+
+const SKIN = rgb('#f0c08a');
+const LEGS = rgb('#4a3a2a');
+const WOOD = rgb('#8a5a2c');
+const METAL = rgb('#cfd6dc');
+const GOLD = rgb('#f2c230');
+const STRAW = rgb('#e8c34e');
+const HOOD = rgb('#3f7a3a');
+const CAP = rgb('#7a4f2c');
+const CAPE = rgb('#b8322a');
+const HELM = rgb('#9aa4ad');
+const FOOD = rgb('#f0cf50');
+const STAFF = rgb('#9c7a4e');
+const HAIR = rgb('#5a3b22');
+
+export function figureScale(role: Role3D): number {
+  switch (role) {
+    case 'child':
+      return 0.68;
+    case 'chief':
+      return 1.15;
+    case 'soldier':
+      return 1.05;
+    default:
+      return 1;
+  }
+}
+
+/** Add one figure standing at (x, y, z) facing yaw, s units tall. */
+export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, tunicHex: string, o: Figure3DOpts): void {
+  const tunic = rgb(tunicHex);
+  if (o.fallen) {
+    // Lying on the ground: body and head flat, in a little red patch.
+    b.part(x, y, z, yaw, s, 0, 0.02, 0, 0, 0, 0, 0, 0.7, 0.02, 0.5, rgb('#7a1010'));
+    b.part(x, y, z, yaw, s, 0, 0.1, -0.05, 0, 0, 0, 0, 0.4, 0.16, 0.5, tunic);
+    b.part(x, y, z, yaw, s, 0, 0.1, 0.32, 0, 0, 0, 0, 0.24, 0.2, 0.24, SKIN);
+    return;
+  }
+  const swing = o.moving ? Math.sin(o.phase) * 0.7 : 0;
+  // Legs swing around the hip.
+  b.part(x, y, z, yaw, s, -0.1, 0.18, 0, swing, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
+  b.part(x, y, z, yaw, s, 0.1, 0.18, 0, -swing, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
+  // Cape behind a chief.
+  if (o.role === 'chief') b.part(x, y, z, yaw, s, 0, 0.48, -0.16, 0.12, 0.72, -0.14, 0, 0.46, 0.5, 0.06, CAPE);
+  // Body and head.
+  b.part(x, y, z, yaw, s, 0, 0.54, 0, 0, 0, 0, 0, 0.42, 0.36, 0.26, tunic);
+  if (o.role === 'chief') b.part(x, y, z, yaw, s, 0, 0.47, 0, 0, 0, 0, 0, 0.44, 0.06, 0.28, GOLD);
+  b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.28, 0.28, 0.28, SKIN);
+  // Arms swing opposite to the legs.
+  const armSwing = o.working ? Math.sin(o.phase * 2) * 1.1 - 0.6 : -swing * 0.8;
+  b.part(x, y, z, yaw, s, -0.26, 0.56, 0, -swing * 0.8, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
+  b.part(x, y, z, yaw, s, 0.26, 0.56, 0, armSwing, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
+
+  // Hats.
+  switch (o.role) {
+    case 'farmer':
+      b.part(x, y, z, yaw, s, 0, 1.02, 0, 0, 0, 0, 0, 0.56, 0.05, 0.56, STRAW);
+      b.part(x, y, z, yaw, s, 0, 1.08, 0, 0, 0, 0, 0, 0.26, 0.1, 0.26, STRAW);
+      break;
+    case 'gatherer':
+      b.part(x, y, z, yaw, s, 0, 0.94, -0.03, 0, 0, 0, 0, 0.32, 0.2, 0.3, HOOD);
+      break;
+    case 'builder':
+      b.part(x, y, z, yaw, s, 0, 1.03, 0.02, 0, 0, 0, 0, 0.3, 0.07, 0.34, CAP);
+      break;
+    case 'chief':
+      b.part(x, y, z, yaw, s, 0, 1.06, 0, 0, 0, 0, 0, 0.3, 0.1, 0.3, GOLD);
+      b.part(x, y, z, yaw, s, 0, 1.14, 0, 0, 0, 0, 0, 0.08, 0.08, 0.08, CAPE);
+      break;
+    case 'soldier':
+      b.part(x, y, z, yaw, s, 0, 1.03, 0, 0, 0, 0, 0, 0.32, 0.12, 0.32, HELM);
+      b.part(x, y, z, yaw, s, 0, 1.13, -0.02, 0, 0, 0, 0, 0.07, 0.09, 0.28, tunic);
+      break;
+    case 'wanderer':
+    case 'idle':
+      b.part(x, y, z, yaw, s, 0, 1.01, -0.02, 0, 0, 0, 0, 0.3, 0.06, 0.3, HAIR);
+      break;
+    default:
+      break;
+  }
+
+  // Tools, held in the right hand; they swing with the arm when working.
+  const hand = (cy: number, sx: number, sy: number, sz: number, col: [number, number, number], cz = 0.1) =>
+    b.part(x, y, z, yaw, s, 0.32, cy, cz, armSwing, 0.7, 0, 0, sx, sy, sz, col);
+  switch (o.role) {
+    case 'farmer':
+      hand(0.55, 0.05, 0.7, 0.05, WOOD);
+      hand(0.22, 0.05, 0.05, 0.2, METAL, 0.18);
+      break;
+    case 'gatherer':
+      hand(0.5, 0.05, 0.5, 0.05, WOOD);
+      hand(0.72, 0.04, 0.14, 0.14, METAL, 0.16);
+      break;
+    case 'builder':
+      hand(0.5, 0.05, 0.4, 0.05, WOOD);
+      hand(0.72, 0.14, 0.12, 0.2, CAP, 0.12);
+      break;
+    case 'soldier': {
+      // Spear upright (thrust forward when striking) and a shield on the other arm.
+      const thrust = o.working ? 0.25 + Math.sin(o.phase * 2) * 0.15 : 0;
+      b.part(x, y, z, yaw, s, 0.32, 0.7, 0.08 + thrust, 0, 0, 0, 0, 0.05, 1.25, 0.05, WOOD);
+      b.part(x, y, z, yaw, s, 0.32, 1.38, 0.08 + thrust, 0, 0, 0, 0, 0.09, 0.16, 0.09, METAL);
+      b.part(x, y, z, yaw, s, -0.32, 0.56, 0.08, 0, 0, 0, 0, 0.08, 0.42, 0.4, tunic);
+      b.part(x, y, z, yaw, s, -0.37, 0.56, 0.08, 0, 0, 0, 0, 0.04, 0.1, 0.1, GOLD);
+      break;
+    }
+    case 'wanderer':
+      b.part(x, y, z, yaw, s, 0.32, 0.5, 0.12, 0, 0, 0, 0, 0.05, 1.0, 0.05, STAFF);
+      break;
+    default:
+      break;
+  }
+  if (o.carrying) b.part(x, y, z, yaw, s, 0, 1.18, 0, 0, 0, 0, 0, 0.26, 0.2, 0.26, o.carrying === 'food' ? FOOD : WOOD);
+}
