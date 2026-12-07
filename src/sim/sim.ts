@@ -13,6 +13,7 @@ import { Chronicle } from './chronicle';
 import { FireSystem } from './fire';
 import { PatrolSystem } from './patrols';
 import { RoyalSystem } from './royals';
+import { LeaverSystem } from './leavers';
 import { Nav } from './nav';
 import { RuinSystem, type Ruin } from './ruins';
 import { BanditSystem } from './bandits';
@@ -291,6 +292,7 @@ export class Sim {
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
   readonly royals: RoyalSystem;
+  readonly leavers: LeaverSystem;
   readonly nav: Nav;
   readonly notables: NotableSystem;
   readonly seasons: SeasonSystem;
@@ -454,6 +456,7 @@ export class Sim {
     this.bandits = new BanditSystem(this);
     this.patrols = new PatrolSystem(this);
     this.royals = new RoyalSystem(this);
+    this.leavers = new LeaverSystem(this);
     this.nav = new Nav(this);
     this.notables = new NotableSystem(this);
     this.seasons = new SeasonSystem(this);
@@ -569,6 +572,8 @@ export class Sim {
     this.bandits.monthly();
     this.patrols.monthly();
     this.royals.monthly();
+    this.leavers.monthly();
+    this.desertSieges();
     for (const civ of this.civs) if (civ.alive && civ.interregnumUntil !== undefined && this.tick >= civ.interregnumUntil) this.endInterregnum(civ);
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
@@ -598,6 +603,12 @@ export class Sim {
       this.forts.yearly();
       this.war.yearly();
       this.flushChronicle();
+    }
+    // Rounding in all the taking and giving can leave a store a hair below nothing: call it empty.
+    for (const v of this.villages) {
+      if (v.food < 0 && v.food > -1e-6) v.food = 0;
+      if (v.coins < 0 && v.coins > -1e-6) v.coins = 0;
+      for (const g of Object.keys(v.store) as (keyof typeof v.store)[]) if (v.store[g] < 0 && v.store[g] > -1e-6) v.store[g] = 0;
     }
   }
 
@@ -787,19 +798,67 @@ export class Sim {
         .sort((a, b) => Number(b.own) - Number(a.own) || a.d - b.d);
       let abroad = 0;
       let toOwn = 0;
+      const before = v.population;
+      v.population -= total;
+      // They walk there, on the roads, with what they can carry; those with nowhere to go walk off into the wilds.
       for (const { o, own } of options) {
         if (n <= 0) break;
-        const k = Math.min(n, this.housing(o) - o.population);
-        o.population += k;
+        const k = Math.min(n, this.housing(o) - o.population - this.walkingTo(o));
+        if (k <= 0) continue;
+        this.leavers.send(v, o, k, own ? 'moving' : 'crowded', before);
         n -= k;
         if (own) toOwn += k;
         else abroad += k;
       }
-      v.population -= total;
+      if (n > 0) this.leavers.send(v, null, n, 'crowded', before);
       const told = this.leftTold.get(v.id) ?? -Infinity;
       if (total >= 5 && this.tick - told >= 10 * CONFIG.time.ticksPerYear) this.leftTold.set(v.id, this.tick);
       else continue;
       this.emit({ kind: 'peopleLeft', tick: this.tick, villageName: v.name, count: total, toOwn, abroad, wilds: n });
+    }
+  }
+
+  /** People already on the road to a town (so it isn't promised more than it has room for). */
+  walkingTo(v: Village): number {
+    let n = 0;
+    for (const p of this.leavers.parties) if (p.toId === v.id) n += p.people;
+    return n;
+  }
+
+  /**
+   * A besieged town: when the food is gone or the people despair, some try to slip away each month,
+   * out through a gate and past the siege lines, to a town of their own people or into the wilds.
+   */
+  private desertSieges(): void {
+    const L = CONFIG.leavers;
+    const m = CONFIG.migration;
+    for (const v of [...this.villages]) {
+      if (v.population < 10 || !this.war.besieged(v)) continue;
+      const hungry = v.food <= 0 ? L.desertHungry : 0;
+      const sad = v.mood < m.leaveBelowMood ? L.desertUnhappy * (1 - v.mood / m.leaveBelowMood) : 0;
+      const share = hungry + sad;
+      if (share <= 0) continue;
+      const n = Math.floor(v.population * share + this.rng.next());
+      if (n <= 0) continue;
+      // To the nearest town of their own people with room for them; the rest into the wilds.
+      let to: Village | null = null;
+      let best = Infinity;
+      let room = 0;
+      for (const o of this.villagesOf(v.civId)) {
+        if (o === v || this.war.besieged(o)) continue;
+        const free = Math.floor(this.housing(o) * (1 + m.crowdMax)) - o.population - this.walkingTo(o);
+        const d = dist(o, v);
+        if (free > 0 && d < best) {
+          best = d;
+          to = o;
+          room = free;
+        }
+      }
+      const before = v.population;
+      v.population -= n;
+      const there = to ? Math.min(n, room) : 0;
+      if (to && there > 0) this.leavers.send(v, to, there, 'deserting', before);
+      if (n - there > 0) this.leavers.send(v, null, n - there, 'deserting', before);
     }
   }
 
@@ -820,10 +879,11 @@ export class Sim {
         }
       }
       if (!best) continue;
-      const n = Math.min(Math.floor(v.population * m.sharePerYear), this.housing(best) - best.population);
+      const n = Math.min(Math.floor(v.population * m.sharePerYear), this.housing(best) - best.population - this.walkingTo(best));
       if (n <= 0) continue;
+      const before = v.population;
       v.population -= n;
-      best.population += n;
+      this.leavers.send(v, best, n, 'moving', before);
     }
   }
 
@@ -876,6 +936,71 @@ export class Sim {
     return CONFIG.economy.maxStoredYears + siege + CONFIG.tech.potteryStoredYears * Math.min(CONFIG.storage.bonusLevels, this.buildings.level(v, 'granary')) + CONFIG.works.smokehouse * this.buildings.gain(v, 'smokehouse');
   }
 
+  /** People free to work the fields or gather: not studying, on patrol or staffing the town's buildings. */
+  workersOf(v: Village): number {
+    return Math.max(0, this.handsOf(v) - this.fishersOf(v));
+  }
+
+  /** Everyone free to work out of doors, fishers included. */
+  private handsOf(v: Village): number {
+    return Math.max(0, v.population * CONFIG.economy.workingShare - this.scholarsIn(v) - this.patrols.away(v) - this.buildings.staffed(v));
+  }
+
+  private groundCache = new Map<number, { key: string; tiles: number[] }>();
+
+  /** A coastal town's fishing grounds: the water within reach of its shore (further out with a shipyard's boats). */
+  fishingGrounds(v: Village): number[] {
+    if (!this.tech.knows(v.civId, 'fishing')) return [];
+    const yard = this.buildings.has(v, 'shipyard');
+    const key = `${this.claimVersion}|${yard}`;
+    const c = this.groundCache.get(v.id);
+    if (c && c.key === key) return c.tiles;
+    const S = CONFIG.sea;
+    const W = this.world.width;
+    const H = this.world.height;
+    const R = Math.min(v.claimRadius, 14) + (yard ? S.fishReachYard : S.fishReach);
+    const tiles: number[] = [];
+    for (let y = Math.max(0, v.y - R); y <= Math.min(H - 1, v.y + R); y++) {
+      for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
+        if ((x - v.x) ** 2 + (y - v.y) ** 2 > R * R) continue;
+        const i = y * W + x;
+        if (this.world.tiles[i] !== Tile.Water) continue;
+        tiles.push(i);
+      }
+    }
+    // Only if the town reaches the water at all.
+    const shore = (this.claims.get(v.id) ?? []).some((i) => {
+      const x = i % W;
+      const y = Math.floor(i / W);
+      return [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => x + dx >= 0 && y + dy >= 0 && x + dx < W && y + dy < H && this.world.tiles[(y + dy) * W + x + dx] === Tile.Water);
+    });
+    const out = shore ? tiles : [];
+    this.groundCache.set(v.id, { key, tiles: out });
+    return out;
+  }
+
+  /** People out in the boats: as many as the grounds keep busy, up to a share of the town's hands. */
+  fishersOf(v: Village): number {
+    const g = this.fishingGrounds(v).length;
+    if (g === 0) return 0;
+    return Math.min(this.handsOf(v) * CONFIG.tech.fishersShare, g * CONFIG.sea.fishersPerWaterTile);
+  }
+
+  /** Enemy warships lying off a town's harbour keep its boats in: unless its own warships are there to meet them. */
+  blockaded(v: Village): boolean {
+    const foe = this.war.enemyOf(v.civId);
+    if (foe === null) return false;
+    const R = CONFIG.sea.blockadeTiles;
+    const near = (civ: number) => this.war.navy.ships.some((s) => s.civId === civ && s.kind === 'warship' && Math.abs(s.x - v.x) < R && Math.abs(s.y - v.y) < R);
+    return near(foe) && !near(v.civId);
+  }
+
+  /** The fields that have farmers working them this year (the rest lie fallow). */
+  workedFields(v: Village): number[] {
+    const n = Math.min(v.fieldAt.length, Math.floor((this.workersOf(v) * (1 - v.alarm)) / CONFIG.farms.farmersPerField));
+    return v.fieldAt.slice(0, n);
+  }
+
   /** Food a village makes per year right now. */
   foodProduced(v: Village): number {
     const e = CONFIG.economy;
@@ -883,7 +1008,7 @@ export class Sim {
     const out = 1 - v.alarm;
     // Scholars at their books don't work the fields.
     // Nor do the people working in the town's buildings.
-    const workers = Math.max(0, v.population * e.workingShare - this.scholarsIn(v) - this.patrols.away(v) - this.buildings.staffed(v)) * out;
+    const workers = this.workersOf(v) * out;
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food + ((v.royalVisit ?? -1) > this.tick ? CONFIG.royals.visitWork : 0);
     const t = CONFIG.tech;
@@ -894,35 +1019,38 @@ export class Sim {
     // Fields and gathering, plus what the hunters and fishers bring in.
     // Boats from a shipyard fish further out, and bring in more.
     const yard = this.buildings.gain(v, 'shipyard');
-    const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, yard > 0 ? 5 : 2) ? v.population * t.fishersShare * t.fishPerFisher * (1 + CONFIG.sea.shipyardFishBonus * yard) : 0;
-    // Under siege the boats still go out from the harbour, as long as no enemy ships close the sea:
-    // fewer of them, so the catch only slows the hunger.
+    const fish = this.fishersOf(v) * t.fishPerFisher * (1 + CONFIG.sea.shipyardFishBonus * yard);
+    // Enemy warships off the harbour keep the boats in. Under siege the boats still go out, fewer of them,
+    // so the catch only slows the hunger.
     let seaOut = out;
-    if (fish > 0 && v.alarm > 0.5) {
-      const foe = this.war.enemyOf(v.civId);
-      const blockaded = foe !== null && this.war.navy.ships.some((s) => s.civId === foe && Math.abs(s.x - v.x) < CONFIG.sea.blockadeTiles && Math.abs(s.y - v.y) < CONFIG.sea.blockadeTiles);
-      seaOut = blockaded ? 0 : Math.max(out, CONFIG.sea.besiegedFishShare);
-    }
+    if (fish > 0 && this.blockaded(v)) seaOut = 0;
+    else if (fish > 0 && v.alarm > 0.5) seaOut = Math.max(out, CONFIG.sea.besiegedFishShare);
     // Fields give the most (more again with a bakery); the wild land still gives a little to foragers. Only so many hands to work them.
     const B = this.buildings;
     const W = CONFIG.works;
-    const fields = this.fieldFood(v) * (1 + W.bakery * B.gain(v, 'bakery')) + W.orchard * B.gain(v, 'orchard');
+    // A field gives food only while farmers work it; those not needed in the fields forage and gather.
+    const F = CONFIG.farms;
+    const worked = Math.min(v.fieldAt.length, Math.floor(workers / F.farmersPerField));
+    const fields = this.fieldFood(v, worked) * (1 + W.bakery * B.gain(v, 'bakery')) + W.orchard * B.gain(v, 'orchard');
+    const foragers = Math.max(0, workers - worked * F.farmersPerField);
     // The brewery's vats and the festival's feasts take their share.
     const spent = v.population * e.foodEatenPerPerson * (W.breweryGrain * B.gain(v, 'brewery') + W.festivalFood * B.gain(v, 'festival') + W.fairFood * B.gain(v, 'fair'));
     // Shut in behind the besiegers' lines: no foraging or hunting outside the walls.
     const shut = this.war.cutOff(v) ? 0 : 1;
-    return -spent + Math.min(fields + v.landFood * CONFIG.farms.forageShare * shut, workers * e.foodPerWorker) * factor * farming * out + this.animals.hunt(v).food * out * shut + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) * shut - this.animals.fodder(v);
+    return -spent + (fields + Math.min(v.landFood * CONFIG.farms.forageShare * shut, foragers * e.foodPerWorker)) * factor * farming * out + this.animals.hunt(v).food * out * shut + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) * shut - this.animals.fodder(v);
   }
 
   /** Food a year a village's fields give, before bonuses: a set yield per field, less in drought. */
-  fieldFood(v: Village): number {
+  fieldFood(v: Village, worked = Infinity): number {
     const F = CONFIG.farms;
     const W = this.world.width;
     let n = 0;
+    let k = 0;
     // Shut in by siege lines, only the fields inside the walls can be worked.
     const shut = this.war.cutOff(v) ? this.forts.fortOf(v)?.inside : undefined;
     for (const t of fieldTiles(this, v)) {
       if (shut && !shut.has(t)) continue;
+      if (k++ >= worked) break;
       n += this.inDrought(t % W, Math.floor(t / W)) ? F.droughtShare : 1;
     }
     return n * F.fieldYield;
@@ -962,7 +1090,8 @@ export class Sim {
     v.farms = v.fieldAt.length;
     this.keepPen(v);
     const have = v.fieldAt.length;
-    if (have * F.fieldYield >= need || have >= F.maxFields) {
+    // No more fields than there are farmers to work them.
+    if (have * F.fieldYield >= need || have >= F.maxFields || have >= Math.floor(this.workersOf(v) / F.farmersPerField)) {
       v.farmWork = Math.min(0, v.farmWork);
       return;
     }
@@ -1566,16 +1695,19 @@ export class Sim {
         const share = Math.min(R.dwindleMax, R.dwindleShare + R.dwindleSharePerYear * (v.hardYears - R.dwindleAfterYears));
         const going = Math.min(Math.floor(v.population) - 1, Math.round(v.population * share));
         if (going <= 0) continue;
+        const before = v.population;
         v.population -= going;
         // The sister town takes in only as many as it has room for; the rest take to the roads.
-        if (to) to.population += Math.max(0, Math.min(going, Math.floor(this.housing(to) * (1 + CONFIG.migration.crowdMax)) - Math.floor(to.population)));
+        const taken = to ? Math.max(0, Math.min(going, Math.floor(this.housing(to) * (1 + CONFIG.migration.crowdMax)) - Math.floor(to.population) - this.walkingTo(to))) : 0;
+        if (to && taken > 0) this.leavers.send(v, to, taken, 'hardship', before);
+        if (going - taken > 0) this.leavers.send(v, null, going - taken, 'hardship', before);
         if (going >= R.tellLeavingFrom) this.emit({ kind: 'roadNews', tick: this.tick, text: `After ${v.hardYears} ${hungry ? 'years of hunger' : 'hard years'}, ${going} people gave up on ${v.name} and left${to ? ` for ${to.name}` : ' to seek their fortune on the roads'}.` });
         continue;
       }
       if (!to) continue;
       const why = hungry ? 'years of hunger' : 'years of misery';
       this.emit({ kind: 'roadNews', tick: this.tick, text: `After ${v.hardYears} ${why}, the last ${v.population === 1 ? 'soul' : `${v.population} people`} of ${v.name} packed what they could carry and walked to ${to.name}, leaving their homes empty.` });
-      to.population += v.population;
+      this.leavers.send(v, to, v.population, 'last', v.population);
       v.population = 0;
       this.removeVillage(v, 'left');
     }
@@ -1716,6 +1848,7 @@ export class Sim {
         const x = cx + dx;
         const y = cy + dy;
         if (x < 0 || y < 0 || x >= W || y >= sim.world.height || !walkable(sim.world, x, y)) continue;
+        if ((x - v.x) ** 2 + (y - v.y) ** 2 > CONFIG.expansion.claimRadiusMax ** 2) continue;
         const i = y * W + x;
         const o = sim.owner[i];
         // Land already held is kept; open land near another nation's border is not taken.

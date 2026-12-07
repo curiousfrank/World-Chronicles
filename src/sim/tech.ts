@@ -59,7 +59,7 @@ export const TECHS: Tech[] = [
   { id: 'iron', name: 'Iron Working', age: 2, lane: 'metal', needs: ['bronze'], needsLand: 'iron ore', gives: 'iron weapons and armour' },
   { id: 'currency', name: 'Currency', age: 2, lane: 'wealth', needs: ['mining'], needsLand: 'gold or silver', gives: 'more coin from trade' },
   { id: 'medicine', name: 'Medicine', age: 2, lane: 'food', needs: ['pottery', 'faith'], gives: 'apothecaries and hospitals against plague' },
-  { id: 'siegeEngines', name: 'Catapults', age: 2, lane: 'war', needs: ['bronze', 'masonry'], gives: 'catapults that batter walls from beyond bowshot' },
+  { id: 'siegeEngines', name: 'Catapults', age: 1, lane: 'war', needs: ['masonry'], gives: 'catapults that batter walls from beyond bowshot' },
   { id: 'steel', name: 'Steelmaking', age: 3, lane: 'metal', needs: ['iron'], needsLand: 'coal, or charcoal burners', gives: 'steel forges: iron and coal made into steel for the best blades and armour' },
   { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
   { id: 'crossbows', name: 'Crossbows', age: 3, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
@@ -320,13 +320,27 @@ export class TechSystem {
       const t = tech(id);
       // A people that keeps horses wants to ride them to war: husbandry, riding and knighthood draw it.
       const horses = (id === 'husbandry' || id === 'horseback' || id === 'chivalry') && this.sim.villagesOf(civ.id).some((v) => v.store.horses >= 1) ? CONFIG.tech.horseInterest : 0;
-      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) + horses - this.cost(id) / 10 + this.rng.next() * 8;
+      // A people with walled neighbours wants engines to break them: catapults draw it, the more so against stone.
+      const walls = id === 'siegeEngines' ? this.wallsNear(civ.id) : 0;
+      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) + horses + walls - this.cost(id) / 10 + this.rng.next() * 8;
       if (score > bestScore) {
         bestScore = score;
         best = id;
       }
     }
     return best;
+  }
+
+  /** How much a nation wants catapults: walled towns of peoples it knows (stone walls count double). */
+  private wallsNear(civId: number): number {
+    const sim = this.sim;
+    let n = 0;
+    for (const v of sim.villages) {
+      if (v.civId === civId || !sim.knowsOf(civId, v)) continue;
+      const f = sim.forts.fortOf(v);
+      if (f) n = Math.max(n, f.level >= 2 ? 2 : 1);
+    }
+    return n * CONFIG.tech.siegeInterest;
   }
 
   private landCache = new Map<number, number>();

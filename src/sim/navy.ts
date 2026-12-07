@@ -30,7 +30,9 @@ export interface Ship {
   path: Point[];
   step: number;
   /** load: in port taking men aboard; out: to the beach; back: home to port; patrol: a defender's warship. */
-  task: 'load' | 'out' | 'back' | 'patrol';
+  task: 'load' | 'out' | 'back' | 'patrol' | 'blockade';
+  /** A blockading warship: the enemy port it lies off. */
+  targetId?: number;
   /** Soldiers aboard, by id. */
   aboard: number[];
   /** Food aboard for the camp on the beach. */
@@ -369,10 +371,11 @@ export class NavySystem {
         }
       }
     }
-    // Defenders' warships go home once their war is over.
+    this.blockades();
+    // Defenders' warships and blockaders go home once their war is over (laid up, half their timber saved).
     for (const ship of this.ships) {
       const war = sim.war.wars.find((w) => w.id === ship.warId);
-      if (ship.task === 'patrol' && (!war || war.over)) ship.hp = 0;
+      if ((ship.task === 'patrol' || ship.task === 'blockade') && (!war || war.over)) ship.hp = 0;
     }
     this.ships = this.ships.filter((s) => s.hp > 0);
   }
@@ -436,6 +439,60 @@ export class NavySystem {
     // Not enough timber yet: wait, and give up if it never comes.
     plan.waited++;
     if (plan.waited >= n.buildWaitMonths) sim.war.callOff(war, 'truce');
+  }
+
+  /**
+   * At war, a people with a shipyard sends warships to lie off the enemy's best fishing port: while they are there
+   * its boats stay in (unless its own warships come out to meet them). The other side may do the same.
+   */
+  private blockades(): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    for (const war of sim.war.wars) {
+      if (war.over) continue;
+      for (const [us, them] of [[war.attackerId, war.defenderId], [war.defenderId, war.attackerId]]) {
+        if (this.ships.filter((s) => s.warId === war.id && s.civId === us && s.task === 'blockade').length >= n.blockaders) continue;
+        const yards = sim.villagesOf(us).filter((v) => sim.buildings.has(v, 'shipyard') && this.harbour(v));
+        if (yards.length === 0) continue;
+        // Their richest fishing town.
+        let target: Village | null = null;
+        let best = 0;
+        for (const v of sim.villagesOf(them)) {
+          const f = sim.fishersOf(v);
+          if (f > best) {
+            best = f;
+            target = v;
+          }
+        }
+        if (!target || best < 2) continue;
+        const t = target;
+        const yard = yards.sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0];
+        if (!this.pay(yard, n.warshipWood, n.warshipCoins)) continue;
+        const ship = this.launch(us, war.id, 'warship', yard, 'blockade');
+        if (!ship) continue;
+        ship.targetId = target.id;
+        if (!this.blockadeTold.has(`${war.id}:${us}`)) {
+          this.blockadeTold.add(`${war.id}:${us}`);
+          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Warships of ${sim.civ(us)?.name ?? '?'} sailed from ${yard.name} to lie off ${target.name} and keep its fishing boats in harbour.` });
+        }
+      }
+    }
+  }
+
+  private blockadeTold = new Set<string>();
+
+  /** A blockading warship makes for the water off its target's harbour, and keeps station there. */
+  private blockade(ship: Ship): void {
+    const v = ship.targetId !== undefined ? this.sim.village(ship.targetId) : undefined;
+    if (!v) return;
+    const h = this.harbour(v);
+    if (!h) return;
+    // Station a little out from the harbour, circling slowly.
+    const a = (this.sim.tick * 0.7 + ship.id) % (Math.PI * 2);
+    const tx = h.x + 0.5 + Math.cos(a) * 2.5;
+    const ty = h.y + 0.5 + Math.sin(a) * 2.5;
+    if (Math.hypot(tx - ship.x, ty - ship.y) < 0.6) return;
+    this.steer(ship, this.water(Math.floor(tx), Math.floor(ty)) ? tx : h.x + 0.5, this.water(Math.floor(tx), Math.floor(ty)) ? ty : h.y + 0.5);
   }
 
   /** A people attacked from the sea puts its own warships out, if it has a shipyard. */
@@ -604,6 +661,10 @@ export class NavySystem {
       }
       if (ship.task === 'patrol') {
         this.patrol(ship);
+        continue;
+      }
+      if (ship.task === 'blockade') {
+        this.blockade(ship);
         continue;
       }
       if (ship.task !== 'out' && ship.task !== 'back') continue;

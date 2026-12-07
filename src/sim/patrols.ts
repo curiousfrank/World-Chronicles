@@ -8,6 +8,7 @@ import type { Sim, Village } from './sim';
 import { walkable } from './world';
 import { townSpread } from './town';
 import { workSites } from './sites';
+import type { Walker } from './nav';
 
 export interface Patrol {
   id: number;
@@ -170,21 +171,29 @@ export class PatrolSystem {
     p.step = 0;
   }
 
+  /** On along the round, by the land way round houses, walls and water: never straight over them. */
   private walk(p: Patrol, tiles: number): void {
+    const feet = (this.feet.get(p.id) ?? { x: p.x, y: p.y }) as Walker;
+    feet.x = p.x;
+    feet.y = p.y;
+    this.feet.set(p.id, feet);
+    let tries = 0;
     let left = tiles;
-    while (left > 0 && p.step < p.route.length) {
+    while (left > 0.05 && p.step < p.route.length && tries++ < 8) {
       const q = p.route[p.step];
-      const d = Math.hypot(q.x - p.x, q.y - p.y);
-      if (d <= left) {
-        p.x = q.x;
-        p.y = q.y;
-        left -= d;
-        p.step++;
-      } else {
-        p.x += ((q.x - p.x) / d) * left;
-        p.y += ((q.y - p.y) / d) * left;
-        left = 0;
+      const before = Math.hypot(q.x - feet.x, q.y - feet.y);
+      const r = this.sim.nav.step(feet, q.x, q.y, left, { civId: p.civId }, 0.3);
+      if (r === 'moving') {
+        left -= Math.min(left, Math.max(0.1, before - Math.hypot(q.x - feet.x, q.y - feet.y)));
+        break;
       }
+      // There, or no way there over land (across the water): on to the next point.
+      p.step++;
+      left -= Math.min(left, before);
     }
+    p.x = feet.x;
+    p.y = feet.y;
   }
+
+  private feet = new Map<number, Walker>();
 }

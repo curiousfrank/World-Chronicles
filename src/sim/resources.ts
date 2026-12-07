@@ -151,6 +151,7 @@ export class ResourceSystem {
     return this.deposits.filter((d) => {
       if (!d.found || d.spentTick >= 0) return false;
       const o = this.sim.owner[d.y * W + d.x];
+      if (!sameLand(this.sim.world, v.x, v.y, d.x, d.y)) return false;
       if (o === v.id) return true;
       return o === 0 && Math.hypot(d.x - v.x, d.y - v.y) <= reach && sameLand(this.sim.world, v.x, v.y, d.x, d.y);
     });
@@ -179,7 +180,8 @@ export class ResourceSystem {
         if (world.tiles[i] !== Tile.Forest) continue;
         const own = sim.owner[i];
         if (own !== 0 && own !== v.id) continue;
-        if (own === 0 && !sameLand(world, v.x, v.y, x, y)) continue;
+        // Woodcutters walk to their trees: none across the water, even on the town's own land.
+        if (!sameLand(world, v.x, v.y, x, y)) continue;
         out.push(i);
       }
     }

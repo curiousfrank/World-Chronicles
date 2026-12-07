@@ -74,7 +74,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'shipyard', name: 'shipyard', tech: 'shipbuilding', cost: { wood: 50 }, work: 50 },
   // Food: more from what the land and sea give, and kept longer.
   { id: 'bakery', name: 'bakery', tech: 'milling', cost: { wood: 25, stone: 20 }, work: 30, place: 'town', minPeople: 80, needs: ['windmill'] },
-  { id: 'fishery', name: 'fishery', tech: 'shipbuilding', cost: { wood: 30 }, work: 25, place: 'own', minPeople: 50 },
+  { id: 'fishery', name: 'fishery', tech: 'fishing', cost: { wood: 30 }, work: 25, place: 'own', minPeople: 50 },
   { id: 'smokehouse', name: 'smokehouse', tech: 'pottery', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 60 },
   { id: 'orchard', name: 'orchard', tech: 'farming', cost: { wood: 15 }, work: 30, place: 'edge', minPeople: 70 },
   { id: 'dairy', name: 'dairy', tech: 'husbandry', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 60, needs: ['pasture'] },
@@ -701,7 +701,7 @@ export class BuildingSystem {
     if (t.capital && sim.civ(v.civId)?.capitalId !== v.id) return false;
     switch (id) {
       case 'fishery':
-        return sim.tech.knows(v.civId, 'fishing') && !!shipyardSpot(sim, v);
+        return sim.fishersOf(v) >= 2 && !!shipyardSpot(sim, v);
       case 'dairy':
         return sim.animals.tamedOf(v).some((h) => h.kind === 'cattle' || h.kind === 'sheep');
       case 'tannery':

@@ -1379,24 +1379,16 @@ export class Renderer3D {
 
   /** Fishing boats out on the water near a coastal village that fishes: more, and further out, with a shipyard. */
   private addFishingBoats(sim: Sim, vil: Village): void {
-    if (!sim.tech.knows(vil.civId, 'fishing')) return;
+    // A boat for every few fishers, out over the town's fishing grounds; none while enemy warships keep them in.
+    const grounds = sim.fishingGrounds(vil);
+    if (grounds.length === 0 || sim.blockaded(vil)) return;
     const yard = sim.buildings.has(vil, 'shipyard');
-    const R = yard ? 5 : 2;
     const W = sim.world.width;
-    const spots: [number, number][] = [];
-    for (let oy = -R; oy <= R && spots.length < 12; oy++) {
-      for (let ox = -R; ox <= R; ox++) {
-        const tx = vil.x + ox;
-        const ty = vil.y + oy;
-        if (tx < 0 || ty < 0 || tx >= W || ty >= sim.world.height) continue;
-        if (sim.world.tiles[ty * W + tx] === Tile.Water) spots.push([tx, ty]);
-      }
-    }
-    if (spots.length === 0) return;
-    const n = Math.min(spots.length, yard ? 3 : 1, 1 + Math.floor(vil.population / 60));
+    const spots: [number, number][] = grounds.map((i) => [i % W, Math.floor(i / W)]);
+    const n = Math.min(spots.length, 12, Math.ceil(sim.fishersOf(vil) / 4));
     const t = performance.now() / 1000;
     for (let i = 0; i < n; i++) {
-      const [tx, ty] = spots[(i * 7 + vil.id) % spots.length];
+      const [tx, ty] = spots[(Math.floor((i * spots.length) / n) + vil.id) % spots.length];
       // Drifting slowly round in a small circle while the nets are out.
       const a = t * 0.15 + i * 2.1 + vil.id;
       const x = tx + 0.5 + Math.cos(a) * 0.2;
@@ -1702,7 +1694,21 @@ export class Renderer3D {
       c.ty = ax !== x || ay !== y ? ay : y + (w.y - w.prevY);
       c.moving = moving;
       c.phase = t * 7 + w.id;
-      if (!w.onFoot) this.addHaulCart(c, color);
+      if (!w.onFoot) {
+        this.addHaulCart(c, color);
+        // Plunder, not timber: chests, bulging sacks and a pole with the victors' banner over the heap.
+        const b = this.cubes;
+        const g = this.groundAt(x, y);
+        const yw = this.yawFor(c, c.moving ? c.tx - c.x : 0, c.moving ? c.ty - c.y : 0);
+        const fx = Math.sin(yw);
+        const fz = Math.cos(yw);
+        b.box(x - fx * 0.08, g + 0.24, y - fz * 0.08, 0.12, 0.08, 0.1, PLANK_DARK, yw);
+        b.box(x - fx * 0.08, g + 0.285, y - fz * 0.08, 0.13, 0.015, 0.11, GOLD, yw);
+        b.box(x + fx * 0.07, g + 0.23, y + fz * 0.07, 0.1, 0.07, 0.09, rgb('#cdb98a'), yw);
+        if ((w.load.coins ?? 0) + (w.load.gold ?? 0) + (w.load.silver ?? 0) > 1) b.box(x + fx * 0.07, g + 0.275, y + fz * 0.07, 0.05, 0.03, 0.05, GOLD, yw);
+        b.box(x - fx * 0.16, g + 0.42, y - fz * 0.16, 0.015, 0.4, 0.015, POLE);
+        b.box(x - fx * 0.16 + Math.cos(yw) * 0.05, g + 0.56, y - fz * 0.16 - Math.sin(yw) * 0.05, 0.1, 0.08, 0.01, rgb(color), yw);
+      }
       // The guard walks beside it.
       const s = this.figSize('soldier');
       const yaw = Math.atan2(c.tx - x, c.ty - y);
@@ -1710,7 +1716,7 @@ export class Renderer3D {
         const side = k % 2 ? -1 : 1;
         const gx = x + Math.cos(yaw) * 0.3 * side;
         const gz = y - Math.sin(yaw) * 0.3 * side;
-        addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, yaw, s, color, { role: 'soldier', moving, phase: c.phase + 1.3 + k });
+        addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, yaw, s, color, { role: 'soldier', moving, phase: c.phase + 1.3 + k, carrying: w.onFoot ? 'gold' : null });
       }
     }
     for (const id of [...this.wagonCarts.keys()]) if (!seen.has(id)) this.wagonCarts.delete(id);
@@ -3134,6 +3140,25 @@ export class Renderer3D {
       this.leaderTags.push({ x, y, h: g + s * 2.0, text: title, crown: heir ? 'silver' : 'gold' });
       addFigure(this.cubes, x, g, y, yaw, s, civ.color, { role: 'chief', moving, phase: performance.now() / 160, ...this.charLook(sim, t.charId) });
       this.addGuards(sim, civ.id, 'tour' + t.id, x, y, t.guards, moving, yaw);
+    }
+    // People leaving a town on foot, bundles on their backs: movers, the homeless, deserters slipping out of a siege.
+    for (const p of sim.leavers.parties) {
+      const [x, y] = sim.leavers.at(p, fr);
+      if (!this.onScreen(x, y)) continue;
+      const moving = (p.x !== p.prevX || p.y !== p.prevY) && this.walkSpeed > 0;
+      const [ax, ay] = sim.leavers.at(p, Math.min(1, fr + 0.02));
+      const yaw = moving ? (ax !== x || ay !== y ? Math.atan2(ax - x, ay - y) : Math.atan2(p.x - p.prevX, p.y - p.prevY)) : p.id;
+      const color = sim.civ(p.civId)?.color ?? '#888888';
+      const n = Math.min(6, Math.max(1, Math.ceil(p.people / 3)));
+      const s = this.figSize('wanderer');
+      for (let k = 0; k < n; k++) {
+        // In a file along the road, two abreast.
+        const back = Math.floor(k / 2) * s * 0.9;
+        const side = (k % 2 ? 1 : -1) * s * 0.3;
+        const fx = x - Math.sin(yaw) * back + Math.cos(yaw) * side;
+        const fz = y - Math.cos(yaw) * back - Math.sin(yaw) * side;
+        addFigure(this.cubes, fx, this.groundAt(fx, fz), fz, yaw, s * (k % 3 === 2 ? 0.75 : 1), color, { role: k % 3 === 2 ? 'child' : 'wanderer', moving, phase: performance.now() / 150 + k, carrying: k % 3 === 0 ? 'food' : null, female: k % 2 === 1 });
+      }
     }
     for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId, `Chief ${sim.char(b.chiefId).name}`);
   }

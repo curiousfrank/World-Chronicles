@@ -13,7 +13,7 @@ import { householdSize, houseTiles, housesDrawn, housesShown, houseSpot, townSpr
 import { structures, structuresKey } from '../sim/claims';
 import { CONFIG } from '../config';
 import type { Ore } from '../sim/resources';
-import { fieldTiles, storeSpot, workSites, type WorkSite } from '../sim/sites';
+import { storeSpot, workSites, type WorkSite } from '../sim/sites';
 
 const NEIGHBOURS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 
@@ -389,7 +389,8 @@ export class ActorLayer {
     const wt = this.workTiles(sim, v);
     const w = sim.world.width;
     // Farmers go out to the village's own fields.
-    const own = job === 'farmer' ? fieldTiles(sim, v) : [];
+    // Only to the fields being worked this year: the fallow ones are left alone.
+    const own = job === 'farmer' ? sim.workedFields(v) : [];
     let list = job === 'farmer' ? (own.length ? own : wt.fields) : wt.woods;
     if (list.length === 0) list = wt.any;
     if (list.length === 0) return [v.x + 0.5 + (Math.random() - 0.5) * 3, v.y + 0.5 + (Math.random() - 0.5) * 3];
@@ -452,7 +453,15 @@ export class ActorLayer {
     const start = cell(fx, fy);
     const goalXY: [number, number] = via ? [via[0] + 0.5, via[1] + 0.5] : [tx, ty];
     const goal = cell(goalXY[0], goalXY[1]);
-    if (start < 0) return via ? [goalXY, [tx, ty]] : [[tx, ty]];
+    // Out beyond the streets: the long way round on dry land (never across the water), or nowhere if there is none.
+    const far = (ax: number, ay: number, bx: number, by: number): [number, number][] => {
+      const way = sim.nav.path(ax, ay, bx, by, { civId: v.civId });
+      if (!way) return [];
+      const pts: [number, number][] = way.map((p) => [p.x + 0.5, p.y + 0.5]);
+      pts.push([bx, by]);
+      return pts;
+    };
+    if (start < 0) return via ? [...far(fx, fy, goalXY[0], goalXY[1]), [tx, ty]] : far(fx, fy, tx, ty);
     // Breadth-first over the grid; if the goal is off the grid or walled in, get as near as can be.
     const prev = new Int32Array(g.w * g.h).fill(-2);
     prev[start] = -1;
@@ -515,8 +524,12 @@ export class ActorLayer {
       i = j + 1;
     }
     if (via) out.push([tx, ty]);
-    // Off the town's grid they walk on to it; a goal on the grid that can't be reached (across water) is given up at the nearest point.
-    else if (found >= 0 || goal < 0) out.push([tx, ty]);
+    // Off the town's grid they go on by the land route; a goal on the grid that can't be reached (across water) is given up at the nearest point.
+    else if (found >= 0) out.push([tx, ty]);
+    else if (goal < 0) {
+      const [lx, ly] = out.length > 0 ? out[out.length - 1] : [fx, fy];
+      out.push(...far(lx, ly, tx, ty));
+    }
     return out;
   }
 
@@ -568,7 +581,8 @@ export class ActorLayer {
     const to = `${m.tx.toFixed(2)},${m.ty.toFixed(2)}`;
     if (!m.path || m.pathTo !== to) {
       m.path = this.route(sim, v, m.x, m.y, m.tx, m.ty);
-      m.pathTo = to;
+      this.within(m, m.path);
+      m.pathTo = `${m.tx.toFixed(2)},${m.ty.toFixed(2)}`;
     }
     while (m.path.length > 1 && Math.hypot(m.path[0][0] - m.x, m.path[0][1] - m.y) <= stepLen) m.path.shift();
     const [wx, wy] = m.path.length > 0 ? m.path[0] : [m.tx, m.ty];
@@ -910,6 +924,15 @@ export class ActorLayer {
     const n = housesDrawn(sim, v);
     const door = a.state === 'toHome' && n > 0 && Math.hypot(t[0] - this.homeSpot(sim, v, a)[0], t[1] - this.homeSpot(sim, v, a)[1]) < 0.01 ? doorOf(sim, v, a.home % n) : null;
     a.path = this.route(sim, v, a.x, a.y, a.tx, a.ty, door ? [door.outX, door.outY] : undefined);
+    this.within(a, a.path);
+  }
+
+  /** No way there over dry land (it lies across the water): go only as far as the way goes, never over the water. */
+  private within(m: { x: number; y: number; tx: number; ty: number }, path: [number, number][]): void {
+    const end = path.length > 0 ? path[path.length - 1] : [m.x, m.y];
+    if (Math.hypot(end[0] - m.tx, end[1] - m.ty) <= 1) return;
+    m.tx = end[0];
+    m.ty = end[1];
   }
 
   private step(sim: Sim, v: Village, a: Actor, dt: number, dawn: boolean): void {

@@ -326,16 +326,19 @@ export function shipyardSpot(sim: Sim, v: Village): { x: number; y: number; dx: 
   }
   const taken = claimed(sim);
   const W = sim.world.width;
-  const R = 5;
+  // The nearest stretch of the town's own shore (or open shore just past it).
+  const R = Math.max(5, Math.min(v.claimRadius + 2, 20));
   let best: { x: number; y: number; dx: number; dy: number } | null = null;
   let bd = Infinity;
   for (let oy = -R; oy <= R; oy++) {
     for (let ox = -R; ox <= R; ox++) {
       const x = v.x + ox;
       const y = v.y + oy;
-      if (!walkable(sim.world, x, y) || taken.has(y * W + x) || !sameLand(sim.world, v.x, v.y, x, y) || sim.nearForeign(v.civId, y * W + x)) continue;
       const d = Math.hypot(ox, oy);
       if (d > R || d < 1.5 || d >= bd) continue;
+      if (x < 0 || y < 0 || x >= W || y >= sim.world.height) continue;
+      const own = sim.owner[y * W + x];
+      if ((own !== 0 && own !== v.id) || !walkable(sim.world, x, y) || taken.has(y * W + x) || !sameLand(sim.world, v.x, v.y, x, y) || sim.nearForeign(v.civId, y * W + x)) continue;
       const s = waterSide(sim, x, y);
       if (!s) continue;
       best = { x, y, dx: s[0], dy: s[1] };
@@ -393,9 +396,10 @@ export function ownSpot(sim: Sim, v: Village, id: 'windmill' | 'lodge' | 'fisher
     if (c < 0) return null;
     return freeNear(sim, (c % W) + 0.5, Math.floor(c / W) + 0.5, 3, out);
   }
+  // The fishery: on the shore by the boats, beside the shipyard if there is one.
   const yard = shipyardSpot(sim, v);
   if (!yard) return null;
-  return freeNear(sim, yard.x + 0.5, yard.y + 0.5, 3, (tx, ty) => !!waterSide(sim, tx, ty) && !(tx === yard.x && ty === yard.y) && mineToUse(sim, v, tx, ty));
+  return freeNear(sim, yard.x + 0.5, yard.y + 0.5, 4, (tx, ty) => !!waterSide(sim, tx, ty) && !(tx === yard.x && ty === yard.y) && mineToUse(sim, v, tx, ty));
 }
 
 const housesKey = (sim: Sim, v: Village) => houseTiles(sim, v).size;

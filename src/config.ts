@@ -217,6 +217,24 @@ export const CONFIG = {
     foreignTiles: 60, // if their own people have no room, they try a town of another people this close
   },
 
+  // People leaving a town walk out on foot, carrying what they can, and an enemy army can catch them.
+  leavers: {
+    tilesPerMonth: 4,
+    carryShare: 0.6, // they take this much of their share of the purse and the light goods
+    foodEach: 0.5, // and food for the road, this much each at most
+    wildsTiles: 18, // those with nowhere to go walk this far off into the wilds
+    maxMonths: 18,
+    catchTiles: 1.2, // enemy soldiers this close catch a party...
+    killedShare: 0.75, // ...and cut down this share of it (the rest run home)
+    chaseTiles: 5, // soldiers on the siege lines run after people fleeing this close by
+    lineBand: 2, // people slipping out of a besieged town cross the siege lines this close to the ring...
+    lineWatchTiles: 7, // ...where each soldier walking the lines watches this much of it...
+    lineCatchMax: 0.85, // ...and are caught at most this often
+    // A besieged town: each month, when the food runs out or the people despair, some try to slip away.
+    desertHungry: 0.04, // share a month with no food left
+    desertUnhappy: 0.02, // share a month at mood 0 (less the happier they are, none at leaveBelowMood)
+  },
+
   // Everyday buildings.
   buildings: {
     minPeople: 25, // villages smaller than this build nothing but huts
@@ -264,7 +282,8 @@ export const CONFIG = {
   // Technology.
   tech: {
     coastSeaInterest: 60, // how much a coastal people leans toward sea technologies (100 = what its chief leans to)
-    horseInterest: 70, // how much a people that keeps horses leans toward husbandry, riding and chivalry
+    horseInterest: 70,
+    siegeInterest: 45, // a nation with walled neighbours leans to Catapults (twice this against stone walls) // how much a people that keeps horses leans toward husbandry, riding and chivalry
     smallLandTiles: 4000, // a nation on less land than this (coast to coast) turns to the sea
     pointsPerPerson: 0.03, // research points a person earns a year
     costByAge: [50, 220, 600, 1400], // points to learn a technology of each age
@@ -282,8 +301,8 @@ export const CONFIG = {
     wiseHeroBonus: 0.1,
     farmingBonus: 0.2, // Farming: this much more food from the land
     potteryStoredYears: 1, // Pottery: food keeps this many years longer
-    fishersShare: 0.04, // Fishing: share of a coastal village's people who fish...
-    fishPerFisher: 3, // ...and the food each brings in a year
+    fishersShare: 0.15, // Fishing: up to this share of a coastal town's workers go out in the boats...
+    fishPerFisher: 4, // ...and the food each brings in a year (more than a farmer's share of a field)
     currencyBonus: 0.3, // Currency: this much more coin from crafts and trade
     bronzeDamage: 1, // Bronze Working: extra damage per blow
     bronzeHp: 1, // ...and armour
@@ -342,6 +361,7 @@ export const CONFIG = {
   farms: {
     startFarms: 3, // settlers clear this many fields when they found a village
     fieldYield: 12, // food a year from one field, before farming tech, windmills and the chief
+    farmersPerField: 4, // a field gives food only while farmers work it: this many to a field (an unworked field lies fallow)
     forageShare: 0.25, // what people still forage, hunt and gather from the wild land (share of its old worth)
     woodPerField: 4, // fences and a plough for each new field...
     workPerField: 8, // ...and worker-months to clear and plough it
@@ -1049,6 +1069,7 @@ export const CONFIG = {
     warshipCoins: 10,
     escorts: 2, // warships sent with the troop ships
     defenders: 3, // warships a people put out against an attack from the sea
+    blockaders: 2, // at war, a people with a shipyard sends this many warships to blockade the enemy's best fishing port (no fish while they lie off it)
     transportHp: 30,
     warshipHp: 50,
     warshipDamage: [3, 6] as [number, number],
@@ -1071,6 +1092,9 @@ export const CONFIG = {
     shipyardFishBonus: 0.6, // boats from a shipyard bring in this much more fish (and fish further out)
     besiegedFishShare: 0.4, // a besieged port's boats still bring in this share of the usual catch...
     blockadeTiles: 10, // ...unless enemy ships are this close
+    fishReach: 3, // fishing grounds: water this far past the town's own land, in small boats...
+    fishReachYard: 7, // ...and this far with a shipyard's bigger boats
+    fishersPerWaterTile: 0.6, // each tile of water in reach keeps this many fishers busy (no more fish than the grounds hold)
     sailStepCost: 0.5, // a tile sailed counts this much toward how far settlers will go (a walked tile is 1)
   },
 
@@ -1240,7 +1264,7 @@ export const CONFIG = {
     engineShare: 0.4, // share of the besiegers' work that goes on engines (the rest digs the lines)
     ramWork: 30, // soldier-months to build a battering ram
     towerWork: 60, // ...a siege tower
-    catapultWork: 45, // ...a catapult (needs the Catapults tech)
+    catapultWork: 30, // ...a catapult (needs the Catapults tech)
     maxRams: 1,
     maxTowers: 2,
     maxCatapults: 2,

@@ -14,6 +14,7 @@ import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
 import { pastureSpot } from './sites';
 import { sameLand } from './land';
+import type { Walker } from './nav';
 
 export type AnimalKind = 'deer' | 'boar' | 'cattle' | 'horse' | 'sheep';
 export const ANIMALS: AnimalKind[] = ['deer', 'boar', 'cattle', 'horse', 'sheep'];
@@ -143,6 +144,10 @@ export class AnimalSystem {
           h.homeX = spot[0] + ox;
           h.homeY = spot[1] + oy;
         }
+        // Driven to the pen (newly penned, or the pen moved) by the land way round; once in it, they mill about.
+        if (Math.hypot(h.homeX - h.x, h.homeY - h.y) > 1) {
+          if (this.sim.nav.step(h as unknown as Walker, h.homeX, h.homeY, a.migrateTilesPerMonth, {}, 0.8) !== 'stuck') continue;
+        }
         const a2 = this.rng.next() * Math.PI * 2;
         h.x = h.homeX + Math.cos(a2) * 0.15;
         h.y = h.homeY + Math.sin(a2) * 0.15;
@@ -152,9 +157,11 @@ export class AnimalSystem {
       const fy = h.homeY - h.y;
       const far = Math.hypot(fx, fy);
       if (far > a.rangeTiles) {
-        const step = Math.min(far, a.migrateTilesPerMonth);
-        h.x += (fx / far) * step;
-        h.y += (fy / far) * step;
+        // A herd moving to new ground walks round water and rock, never over it; with no way there, it stays.
+        if (this.sim.nav.step(h as unknown as Walker, h.homeX, h.homeY, a.migrateTilesPerMonth, {}, a.rangeTiles) === 'stuck') {
+          h.homeX = h.x;
+          h.homeY = h.y;
+        }
         continue;
       }
       // Otherwise a random amble near home, onto land it likes.
@@ -326,12 +333,9 @@ export class AnimalSystem {
     const px = spot[0] + ox;
     const py = spot[1] + oy;
     h.tamedBy = v.id;
+    // The herders drive them home to the pen (they walk there month by month).
     h.homeX = px;
     h.homeY = py;
-    h.x = px;
-    h.y = py;
-    h.prevX = px;
-    h.prevY = py;
     this.sim.emit({ kind: 'herdTamed', tick: this.sim.tick, villageName: v.name, animal: h.kind });
   }
 
