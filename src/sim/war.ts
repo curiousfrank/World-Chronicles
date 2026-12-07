@@ -10,7 +10,7 @@ import type { Civ, Sim, Village } from './sim';
 import { snap } from './sim';
 import { walkable } from './world';
 
-export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return';
+export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'assault';
 
 export interface Soldier {
   id: number;
@@ -41,6 +41,9 @@ export interface Soldier {
   routed: boolean;
   /** Knocked back by a blow: can't act until this substep has passed. */
   stunUntil: number;
+  /** The wall tile being battered, while assaulting (for drawing). */
+  wallX?: number;
+  wallY?: number;
 }
 
 export interface War {
@@ -58,6 +61,8 @@ export interface War {
   heroesMade: Record<number, number>;
   /** Villages this war has set on fire (each is written in the Chronicle once). */
   burned: number[];
+  /** Villages whose walls this war has broken (each is written once). */
+  breached: number[];
 }
 
 /** A soldier's fall, kept briefly so the map can show it. */
@@ -87,6 +92,10 @@ export class WarSystem {
   private leadersNow: Soldier[] = [];
   /** Soldiers by tile, kept up to date as they move this substep. */
   private grid = new Map<number, Soldier[]>();
+  /** The enemy wall the last refused step ran into, if any. */
+  private wallHit: { x: number; y: number } | null = null;
+  /** Wall layout the march maps were made for. */
+  private fieldsForts = -1;
 
   constructor(private sim: Sim) {}
 
@@ -194,6 +203,7 @@ export class WarSystem {
       over: false,
       heroesMade: {},
       burned: [],
+      breached: [],
     };
     this.wars.push(war);
     sim.emit({
@@ -521,7 +531,11 @@ export class WarSystem {
         if (sim.rng.chance(0.3)) this.moveToward(s, goal.x + 0.5 + (sim.rng.next() - 0.5) * 2.5, goal.y + 0.5 + (sim.rng.next() - 0.5) * 2.5);
       } else {
         s.state = 'march';
-        this.marchTo(s, goal);
+        this.wallHit = null;
+        const moved = this.marchTo(s, goal);
+        const hit = this.wallHit as { x: number; y: number } | null;
+        if (!moved && hit) this.assault(s, war, hit.x, hit.y);
+        else s.wallX = s.wallY = undefined;
       }
     } else {
       // Defenders gather at the threatened village and wait.
@@ -534,6 +548,29 @@ export class WarSystem {
         if (!this.marchTo(s, goal) && dGoal < 5) s.state = 'guard';
       }
     }
+  }
+
+  /** Batter an enemy gate or wall standing in the way. */
+  private assault(s: Soldier, war: War, tx: number, ty: number): void {
+    const sim = this.sim;
+    const w = sim.forts.at(tx, ty);
+    if (!w) return;
+    s.state = 'assault';
+    s.wallX = tx + 0.5;
+    s.wallY = ty + 0.5;
+    s.lastStrike = this.substep;
+    const f = CONFIG.forts;
+    const blow = sim.rng.int(CONFIG.war.damage[0], CONFIG.war.damage[1]) * f.soldierWallDamage;
+    if (!sim.forts.damage(w.tile, blow)) return;
+    const v = sim.village(w.fort.villageId);
+    if (!v || war.breached.includes(v.id)) return;
+    war.breached.push(v.id);
+    sim.emit({ kind: 'wallBreached', tick: sim.tick, villageName: v.name, attacker: sim.civ(war.attackerId)?.name ?? '?', gate: w.tile.gate, stone: w.fort.level === 2 });
+  }
+
+  /** Is an army at war with this village's people trying to take it? */
+  besieged(v: Village): boolean {
+    return this.wars.some((w) => !w.over && w.targetId === v.id);
   }
 
   /** A blow pushes the soldier back a little and leaves them reeling. */
@@ -605,6 +642,10 @@ export class WarSystem {
     if (!walkable(world, tx, ty)) return false;
     const from = Math.floor(s.y) * world.width + Math.floor(s.x);
     const to = ty * world.width + tx;
+    if (from !== to && this.sim.forts.blocks(s.civId, tx, ty)) {
+      this.wallHit = { x: tx, y: ty };
+      return false;
+    }
     if (s.state !== 'return' && this.bumps(s, nx, ny)) return false;
     if (from !== to) {
       const a = this.grid.get(from);
@@ -654,6 +695,10 @@ export class WarSystem {
   }
 
   private fieldFor(v: Village): Int16Array {
+    if (this.fieldsForts !== this.sim.forts.version) {
+      this.fields.clear();
+      this.fieldsForts = this.sim.forts.version;
+    }
     let f = this.fields.get(v.id);
     if (f) return f;
     const { width, height } = this.sim.world;
@@ -670,7 +715,7 @@ export class WarSystem {
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
         const ni = ny * width + nx;
-        if (f[ni] >= 0 || !walkable(this.sim.world, nx, ny)) continue;
+        if (f[ni] >= 0 || !walkable(this.sim.world, nx, ny) || this.sim.forts.solid(nx, ny)) continue;
         f[ni] = f[i] + 1;
         queue.push(ni);
       }

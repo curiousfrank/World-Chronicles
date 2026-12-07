@@ -9,7 +9,7 @@
 
 import type { Sim, Village } from '../sim/sim';
 import { Tile } from '../sim/tiles';
-import { housesDrawn, housesShown, houseSpot, townSpread, townStreets } from './town';
+import { housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
 import { CONFIG } from '../config';
 
 export type Job = 'farmer' | 'gatherer' | 'builder' | 'idle';

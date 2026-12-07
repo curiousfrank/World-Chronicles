@@ -11,7 +11,8 @@ import { Tile } from '../sim/tiles';
 import { PeopleLayer } from '../render/people';
 import { Effects } from '../render/effects';
 import { ActorLayer, type Actor } from '../render/actors';
-import { housesDrawn, houseSpot, townLots, townSpread, townStreets } from '../render/town';
+import type { Fort } from '../sim/forts';
+import { housesDrawn, houseSpot, townLots, townSpread, townStreets } from '../sim/town';
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
@@ -53,6 +54,14 @@ const THATCH_DARK = rgb('#b8802f');
 const POLE = rgb('#7a5230');
 const ROAD = rgb('#b59a6c');
 const ASH = rgb('#3a3430');
+const STONE = rgb('#a29c90');
+const STONE_DARK = rgb('#7d776d');
+const LOG = rgb('#8a5c30');
+const LOG_DARK = rgb('#6b4423');
+const IRON = rgb('#3d3b38');
+const IRON_HURT = rgb('#5d4b3a');
+const DOOR_HURT = rgb('#3e2a1c');
+const WINDOW = rgb('#2a2622');
 const DUST = rgb('#cbb68c');
 const CHAR = rgb('#1f1a17');
 const SMOKE = rgb('#6b6a68');
@@ -578,11 +587,97 @@ export class Renderer3D {
       if (done > 0.15) b.box(sx, g + 0.17 * done * k, sz, 0.5 * k, 0.34 * done * k, 0.44 * k, WALL);
       if (done > 0.6) b.box(sx, g + 0.39 * k, sz, 0.62 * done * k, 0.08 * k, 0.56 * done * k, THATCH_DARK);
     }
-    // A flag pole in the middle of the village.
-    const g = this.groundAt(cx, cy);
+    const fort = sim.forts.fortOf(vil);
+    if (fort) this.addFort(fort);
+    // A flag pole in the middle of the village (on top of the keep, if it has one).
+    let g = this.groundAt(cx, cy);
+    if (fort?.keep) {
+      b.box(cx, g + 0.9, cy, 0.86, 1.8, 0.86, STONE);
+      b.box(cx, g + 1.82, cy, 0.96, 0.06, 0.96, STONE_DARK);
+      for (const [mx, mz] of [[-0.38, -0.38], [0, -0.38], [0.38, -0.38], [-0.38, 0], [0.38, 0], [-0.38, 0.38], [0, 0.38], [0.38, 0.38]]) b.box(cx + mx, g + 1.94, cy + mz, 0.18, 0.18, 0.18, STONE);
+      for (const [wx, wz] of [[0, 0.44], [0, -0.44], [0.44, 0], [-0.44, 0]]) b.box(cx + wx, g + 1.2, cy + wz, wx ? 0.03 : 0.12, 0.22, wz ? 0.03 : 0.12, WINDOW);
+      g += 1.85;
+    }
     b.box(cx, g + 0.8, cy, 0.07, 1.6, 0.07, POLE);
     b.box(cx + 0.24, g + 1.4, cy, 0.44, 0.3, 0.05, peak);
     b.box(cx, g + 1.64, cy, 0.12, 0.12, 0.12, GOLD);
+  }
+
+  /** A town's palisade or stone walls, gates and towers. */
+  private addFort(fort: Fort): void {
+    const b = this.cubes;
+    const stone = fort.level === 2;
+    for (const t of fort.tiles) {
+      const x = t.x + 0.5;
+      const z = t.y + 0.5;
+      const g = this.groundAt(x, z);
+      const corner = Math.abs(t.gx) === fort.ring && Math.abs(t.gy) === fort.ring;
+      // Walls on the east and west sides run north-south; the rest run east-west.
+      const alongZ = Math.abs(t.gx) === fort.ring && !corner;
+      const yaw = alongZ ? Math.PI / 2 : 0;
+      // Offset along the wall, turned to the right side.
+      const at = (u: number): [number, number] => (alongZ ? [x, z + u] : [x + u, z]);
+      if (t.hp <= 0) {
+        // Broken through: rubble and splinters.
+        b.box(x, g + 0.07, z, 0.9, 0.14, 0.5, stone ? STONE_DARK : LOG_DARK, yaw);
+        const [ax, az] = at(-0.3);
+        b.box(ax, g + 0.2, az, 0.22, 0.18, 0.22, stone ? STONE : LOG, yaw + 0.4);
+        continue;
+      }
+      const hurt = t.hp < t.maxHp * 0.5;
+      if (corner) {
+        if (fort.towers && stone) {
+          b.box(x, g + 0.8, z, 0.78, 1.6, 0.78, STONE);
+          for (const [mx, mz] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]) b.box(x + mx, g + 1.7, z + mz, 0.18, 0.2, 0.18, STONE);
+        } else if (fort.towers) {
+          // Wooden watch tower: four legs, a platform, a little roof.
+          for (const [mx, mz] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) b.box(x + mx, g + 0.75, z + mz, 0.08, 1.5, 0.08, LOG);
+          b.box(x, g + 1.32, z, 0.7, 0.08, 0.7, LOG_DARK);
+          b.box(x, g + 1.48, z, 0.66, 0.24, 0.66, LOG);
+          b.box(x, g + 1.75, z, 0.5, 0.1, 0.5, THATCH);
+          b.box(x, g + 1.85, z, 0.3, 0.1, 0.3, THATCH_DARK);
+        } else {
+          b.box(x, g + 0.4, z, stone ? 0.42 : 0.22, 0.8, stone ? 0.42 : 0.22, stone ? STONE : LOG);
+        }
+        continue;
+      }
+      if (t.gate) {
+        if (stone) {
+          // Gatehouse: two towers and an arch, with a portcullis while it holds.
+          for (const u of [-0.36, 0.36]) {
+            const [px, pz] = at(u);
+            b.box(px, g + 0.6, pz, 0.3, 1.2, 0.55, STONE, yaw);
+            b.box(px, g + 1.28, pz, 0.32, 0.16, 0.57, STONE_DARK, yaw);
+          }
+          b.box(x, g + 0.95, z, 0.5, 0.3, 0.5, STONE, yaw);
+          b.box(x, g + 0.4, z, 0.44, 0.8, 0.06, hurt ? IRON_HURT : IRON, yaw);
+        } else {
+          for (const u of [-0.4, 0.4]) {
+            const [px, pz] = at(u);
+            b.box(px, g + 0.45, pz, 0.14, 0.9, 0.14, LOG_DARK, yaw);
+          }
+          b.box(x, g + 0.85, z, 0.95, 0.1, 0.12, LOG_DARK, yaw);
+          b.box(x, g + 0.36, z, 0.66, 0.72, 0.08, hurt ? DOOR_HURT : DOOR, yaw);
+        }
+        continue;
+      }
+      if (stone) {
+        b.box(x, g + 0.4, z, 1.0, 0.8, 0.36, hurt ? STONE_DARK : STONE, yaw);
+        for (const u of [-0.33, 0, 0.33]) {
+          const [mx, mz] = at(u);
+          b.box(mx, g + 0.88, mz, 0.18, 0.16, 0.36, STONE, yaw);
+        }
+      } else {
+        // Sharpened logs side by side.
+        for (let j = 0; j < 4; j++) {
+          const [lx, lz] = at(-0.375 + j * 0.25);
+          const h = 0.62 + ((j * 7 + t.x + t.y) % 3) * 0.04;
+          b.box(lx, g + h / 2, lz, 0.17, h, 0.17, j % 2 === 0 ? LOG : LOG_DARK, yaw);
+          b.box(lx, g + h + 0.04, lz, 0.08, 0.08, 0.08, LOG, yaw);
+        }
+        if (hurt) b.box(x, g + 0.1, z, 0.5, 0.06, 0.3, LOG_DARK, yaw + 0.5);
+      }
+    }
   }
 
   /** Flickering flames and rising smoke, standing on (x, y, z). */
@@ -735,12 +830,16 @@ export class Renderer3D {
       }
       if (!this.onScreen(x, y)) continue;
       const foe = so.foeId !== null ? byId.get(so.foeId) : undefined;
-      const yaw = foe ? this.yawFor(so, foe.x - so.x, foe.y - so.y) : this.yawFor(so, so.x - so.prevX, so.y - so.prevY);
+      const atWall = so.state === 'assault' && so.wallX !== undefined && so.wallY !== undefined;
+      const yaw = foe ? this.yawFor(so, foe.x - so.x, foe.y - so.y) : atWall ? this.yawFor(so, so.wallX! - so.x, so.wallY! - so.y) : this.yawFor(so, so.x - so.prevX, so.y - so.prevY);
       const moving = Math.abs(so.x - so.prevX) + Math.abs(so.y - so.prevY) > 0.01;
       // Squared up to an enemy within reach: fighting stance, thrusts, and the shield raised
       // when the enemy is driving at us.
       let combat: { thrust: number; guard: number; sway: number } | undefined;
-      if (foe && so.state === 'fight' && Math.hypot(foe.x - so.x, foe.y - so.y) <= CONFIG.war.reachTiles + 0.25) {
+      if (atWall && !foe) {
+        // Hacking and ramming at a gate or wall.
+        combat = { thrust: strikeAt(so.id), guard: 0, sway: this.walkSpeed > 0 ? Math.sin(now * 3.2 + so.id) : 0 };
+      } else if (foe && so.state === 'fight' && Math.hypot(foe.x - so.x, foe.y - so.y) <= CONFIG.war.reachTiles + 0.25) {
         const thrust = strikeAt(so.id);
         const foeThrust = strikeAt(foe.id);
         const guard = flash > 0 ? 0 : Math.max(0, -foeThrust * 0.6, foeThrust);

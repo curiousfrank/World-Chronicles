@@ -1,14 +1,14 @@
 // Town layout: where a village's houses stand, laid out along streets.
 //
-// Drawing only. The sim counts huts; the map shows one house for every few
+// Pure layout logic, used by drawing and by town walls. The sim counts huts; the map shows one house for every few
 // huts, on building lots in blocks of 2x2 with a street between blocks and a
 // square in the middle for the flag. Lots go to the village nearest them, so
 // neighbouring towns don't grow into each other, and never onto water or
 // mountains. The nearest free lots fill first, so a town grows outward.
 
 import { CONFIG } from '../config';
-import type { Sim, Village } from '../sim/sim';
-import { walkable } from '../sim/world';
+import type { Sim, Village } from './sim';
+import { walkable } from './world';
 
 /** Lots for each village, nearest first, as tile-space centres. */
 const lots = new Map<number, [number, number][]>();

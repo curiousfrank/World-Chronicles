@@ -243,6 +243,20 @@ export const CONFIG = {
     keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
   },
 
+  // Town walls. For now towns fortify by size and age; later this will need technology.
+  forts: {
+    palisadeHuts: 12, // a town this big raises a wooden palisade
+    towerHuts: 28, // ...and watch towers at its corners
+    stoneHuts: 60, // ...and replaces it with stone walls, once also this old:
+    stoneAgeYears: 50,
+    keepHuts: 90, // a capital this big builds a stone keep
+    palisadeHp: 40, // blows a stretch of palisade can take
+    stoneHp: 160, // ...and of stone wall
+    gateShare: 0.6, // gates are weaker than walls
+    towerShare: 1.5, // towers are stronger
+    soldierWallDamage: 1, // a soldier's blow against a wall, times their usual damage
+  },
+
   // How towns are laid out on the map (drawing only).
   town: {
     hutsPerHouse: 4, // one house is drawn for this many of the sim's huts

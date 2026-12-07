@@ -128,6 +128,12 @@ export class Chronicle {
         case 'heroDied':
           this.add(year, e.kind, this.pick(HERO_DIED, e));
           break;
+        case 'fortBuilt':
+          this.add(year, e.kind, this.pick(FORT_BUILT[e.what], e));
+          break;
+        case 'wallBreached':
+          this.add(year, e.kind, this.pick(WALL_BREACHED, e));
+          break;
         case 'villageBurned':
           this.add(year, e.kind, this.pick(VILLAGE_BURNED, e));
           break;
@@ -314,6 +320,30 @@ const BATTLE: Template<Ev<'battle'>>[] = [
   (e) => `The warriors of ${e.attacker} and ${e.defender} met in battle near ${e.placeName}.`,
   (e) => `Blood was spilled near ${e.placeName} as ${e.attacker} and ${e.defender} clashed.`,
   (e) => `Near ${e.placeName}, the first spears of the war between ${e.attacker} and ${e.defender} found their mark.`,
+];
+
+const FORT_BUILT: Record<Ev<'fortBuilt'>['what'], Template<Ev<'fortBuilt'>>[]> = {
+  palisade: [
+    (e) => `The people of ${e.villageName} drove a ring of sharpened logs into the earth around their homes.`,
+    (e) => `${e.villageName} of ${e.civName} raised a wooden palisade.`,
+  ],
+  towers: [
+    (e) => `Watch towers rose at the corners of ${e.villageName}'s walls.`,
+    (e) => `${e.villageName} built towers to watch the roads.`,
+  ],
+  stoneWalls: [
+    (e) => `${e.villageName} replaced its palisade with walls of stone.`,
+    (e) => `Masons of ${e.civName} ringed ${e.villageName} with stone walls.`,
+  ],
+  keep: [
+    (e) => `A great stone keep was raised in ${e.villageName}, seat of ${e.civName}.`,
+    (e) => `${e.civName} crowned its capital, ${e.villageName}, with a castle keep.`,
+  ],
+};
+
+const WALL_BREACHED: Template<Ev<'wallBreached'>>[] = [
+  (e) => (e.gate ? `The warriors of ${e.attacker} battered down the gate of ${e.villageName}.` : `The warriors of ${e.attacker} broke through the walls of ${e.villageName}.`),
+  (e) => `${e.villageName}'s ${e.stone ? 'stone' : 'wooden'} ${e.gate ? 'gate' : 'wall'} gave way before the army of ${e.attacker}.`,
 ];
 
 const VILLAGE_BURNED: Template<Ev<'villageBurned'>>[] = [

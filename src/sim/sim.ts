@@ -8,6 +8,7 @@ import { TILE_NAMES } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { WarSystem } from './war';
+import { FortSystem } from './forts';
 
 export interface Point {
   x: number;
@@ -144,6 +145,8 @@ export type SimEvent =
   | { kind: 'warEnded'; tick: number; attacker: string; defender: string; result: string; deadAttackers: number; deadDefenders: number; years: number }
   | { kind: 'chiefRidesOut'; tick: number; civName: string; chief: CharSnap }
   | { kind: 'armyBroke'; tick: number; civName: string; fled: number }
+  | { kind: 'fortBuilt'; tick: number; villageName: string; civName: string; what: 'palisade' | 'towers' | 'stoneWalls' | 'keep' }
+  | { kind: 'wallBreached'; tick: number; villageName: string; attacker: string; gate: boolean; stone: boolean }
   | { kind: 'villageBurned'; tick: number; villageName: string; attacker: string; defender: string; huts: number }
   | { kind: 'heroRises'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
   | { kind: 'heroFell'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
@@ -164,6 +167,7 @@ export class Sim {
   events: SimEvent[] = [];
   readonly chronicle: Chronicle;
   readonly war: WarSystem;
+  readonly forts: FortSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -185,6 +189,7 @@ export class Sim {
     this.rng = new Rng((seed ^ 0x9e3779b9) >>> 0);
     this.chronicle = new Chronicle(seed);
     this.war = new WarSystem(this);
+    this.forts = new FortSystem(this);
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
   }
@@ -273,6 +278,7 @@ export class Sim {
       for (const v of this.villages) v.deathsThisYear = 0;
       this.yearlyCharacters();
       this.yearlyExpansion();
+      this.forts.yearly();
       this.war.yearly();
       this.flushChronicle();
     }

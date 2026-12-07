@@ -3,7 +3,7 @@
 import './style.css';
 import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
-import { townSpread } from './render/town';
+import { townSpread } from './sim/town';
 import { Camera3D } from './render3d/camera3d';
 import { Renderer3D } from './render3d/renderer3d';
 import { Toolbar, type Speed, type Tool } from './ui/toolbar';
