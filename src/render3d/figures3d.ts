@@ -11,7 +11,7 @@ export interface Figure3DOpts {
   moving: boolean;
   phase: number;
   working?: boolean;
-  carrying?: 'food' | 'meat' | 'wood' | 'stone' | 'iron' | 'gold' | 'silver' | null;
+  carrying?: 'food' | 'meat' | 'wood' | 'stone' | 'iron' | 'gold' | 'silver' | 'copper' | 'coal' | null;
   /** Lying down (the fallen). */
   fallen?: boolean;
   /** Squared up to an enemy: a fighting stance instead of a walk. */
@@ -101,7 +101,9 @@ const MAIL = rgb('#6f747c');
 const FOOD = rgb('#f0cf50');
 const STAFF = rgb('#9c7a4e');
 const HAIR = rgb('#5a3b22');
-export const ORE_COLOR: Record<'stone' | 'iron' | 'gold' | 'silver', [number, number, number]> = {
+export const ORE_COLOR: Record<'stone' | 'iron' | 'gold' | 'silver' | 'copper' | 'coal', [number, number, number]> = {
+  copper: rgb('#c06a3a'),
+  coal: rgb('#2a2624'),
   stone: rgb('#b5aea2'),
   iron: rgb('#8a4a32'),
   gold: rgb('#f2c230'),

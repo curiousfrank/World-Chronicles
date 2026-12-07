@@ -12,17 +12,17 @@ import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
 import { storeSpot, workSites } from './sites';
 
-export type Ore = 'stone' | 'iron' | 'gold' | 'silver';
+export type Ore = 'stone' | 'iron' | 'gold' | 'silver' | 'copper' | 'coal';
 /** Goods from the pastures: wool from sheep, leather from cattle, and horses broken in for riding and carrying. */
 export type HerdGood = 'wool' | 'leather' | 'horses';
 export type Good = 'wood' | Ore | HerdGood;
-export const GOODS: Good[] = ['wood', 'stone', 'iron', 'gold', 'silver', 'wool', 'leather', 'horses'];
-export const ORES: Ore[] = ['stone', 'iron', 'gold', 'silver'];
+export const GOODS: Good[] = ['wood', 'stone', 'iron', 'gold', 'silver', 'copper', 'coal', 'wool', 'leather', 'horses'];
+export const ORES: Ore[] = ['stone', 'iron', 'gold', 'silver', 'copper', 'coal'];
 
 export type Store = Record<Good, number>;
 
 export function emptyStore(): Store {
-  return { wood: 0, stone: 0, iron: 0, gold: 0, silver: 0, wool: 0, leather: 0, horses: 0 };
+  return { wood: 0, stone: 0, iron: 0, gold: 0, silver: 0, copper: 0, coal: 0, wool: 0, leather: 0, horses: 0 };
 }
 
 export interface Deposit {
@@ -247,7 +247,7 @@ export class ResourceSystem {
     for (const [id, n] of crew.sites) {
       const d = this.deposit(id)!;
       // Better tools from the smithy; a smelter gets more iron out of the same ore.
-      const tools = 1 + CONFIG.works.smithyGather * this.sim.buildings.gain(v, 'smithy') + (d.kind === 'iron' ? CONFIG.works.smelterIron * this.sim.buildings.gain(v, 'smelter') : 0);
+      const tools = 1 + CONFIG.works.smithyGather * this.sim.buildings.gain(v, 'smithy') + (d.kind === 'iron' || d.kind === 'copper' ? CONFIG.works.smelterIron * this.sim.buildings.gain(v, 'smelter') * (v.store.coal >= 1 ? 1 + CONFIG.works.coalHeat : 1) : 0);
       const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind] * (haul.get(id) ?? 1) * tools) / months);
       d.amount -= dug;
       v.store[d.kind] = Math.min(this.cap(v, d.kind), v.store[d.kind] + dug);

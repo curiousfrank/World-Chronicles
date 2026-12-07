@@ -563,7 +563,9 @@ export class WarSystem {
       }
       // A smithy and an armoury make the iron and coin go further.
       const cut = Math.min(0.6, CONFIG.works.smithyKit * this.sim.buildings.gain(v, 'smithy') + CONFIG.works.armouryKit * this.sim.buildings.gain(v, 'armoury'));
-      const need = Object.fromEntries(Object.entries(tc.kit).map(([g, n]) => [g, g === 'iron' || g === 'coins' ? (n as number) * (1 - cut) : n])) as typeof tc.kit;
+      // Before iron is worked, blades and mail are bronze: copper in place of iron.
+      const bronzeOnly = !this.sim.tech.knows(civId, 'iron');
+      const need = Object.fromEntries(Object.entries(tc.kit).map(([g, n]) => [g === 'iron' && bronzeOnly ? 'copper' : g, g === 'iron' || g === 'coins' ? (n as number) * (1 - cut) : n])) as typeof tc.kit;
       if (this.canPay(v, civId, need)) {
         this.pay(v, civId, need);
         kind = k;

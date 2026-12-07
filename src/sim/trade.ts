@@ -16,7 +16,7 @@ import { Tile } from './tiles';
 import { pairKey } from './war';
 
 export type Ware = 'food' | Good;
-export const WARES: Ware[] = ['food', 'wood', 'stone', 'iron', 'gold', 'silver', 'wool', 'leather', 'horses'];
+export const WARES: Ware[] = ['food', 'wood', 'stone', 'iron', 'gold', 'silver', 'copper', 'coal', 'wool', 'leather', 'horses'];
 
 export interface Caravan {
   id: number;

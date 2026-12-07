@@ -44,12 +44,12 @@ export const TECHS: Tech[] = [
   { id: 'watchTowers', name: 'Watch Towers', age: 0, lane: 'defense', needs: ['palisades'], gives: 'towers on the walls' },
   { id: 'farming', name: 'Farming', age: 0, lane: 'food', needs: [], gives: 'more food from the fields' },
   { id: 'archery', name: 'Archery', age: 0, lane: 'war', needs: ['hunting'], gives: 'archers' },
-  { id: 'mining', name: 'Mining', age: 0, lane: 'metal', needs: ['stoneTools'], needsLand: 'a deposit of ore', gives: 'mines for iron, silver and gold' },
+  { id: 'mining', name: 'Mining', age: 0, lane: 'metal', needs: ['stoneTools'], needsLand: 'a deposit of ore', gives: 'mines for copper, iron, coal, silver and gold' },
   { id: 'fishing', name: 'Fishing', age: 0, lane: 'sea', needs: [], needsLand: 'a coast', gives: 'fish from the shallows' },
   { id: 'pottery', name: 'Pottery', age: 1, lane: 'food', needs: ['farming'], gives: 'food kept longer' },
   { id: 'husbandry', name: 'Animal Husbandry', age: 1, lane: 'animals', needs: ['hunting'], gives: 'tamed herds' },
   { id: 'masonry', name: 'Masonry', age: 1, lane: 'stone', needs: ['stoneTools'], gives: 'quarries' },
-  { id: 'bronze', name: 'Bronze Working', age: 1, lane: 'metal', needs: ['mining'], gives: 'bronze weapons' },
+  { id: 'bronze', name: 'Bronze Working', age: 1, lane: 'metal', needs: ['mining'], needsLand: 'copper', gives: 'bronze weapons' },
   { id: 'faith', name: 'Faith', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'chapels and churches' },
   { id: 'shipbuilding', name: 'Shipbuilding', age: 1, lane: 'sea', needs: ['fishing'], gives: 'boats' },
   { id: 'milling', name: 'Milling', age: 2, lane: 'food', needs: ['pottery'], gives: 'windmills' },
@@ -135,7 +135,9 @@ export class TechSystem {
     const deposits = (kinds: string[]) => vs.some((v) => sim.resources.depositsOf(v).some((d) => kinds.includes(d.kind)) || kinds.some((k) => (v.store as Record<string, number>)[k] >= 1));
     switch (id) {
       case 'mining':
-        return deposits(['iron', 'gold', 'silver']);
+        return deposits(['iron', 'gold', 'silver', 'copper', 'coal']);
+      case 'bronze':
+        return deposits(['copper']);
       case 'iron':
         return deposits(['iron']);
       case 'currency':

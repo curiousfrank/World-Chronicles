@@ -76,7 +76,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'kiln', name: 'brick kiln', tech: 'pottery', cost: { wood: 20, stone: 25 }, work: 35, place: 'edge', minPeople: 100 },
   { id: 'charcoal', name: "charcoal burners' clamp", tech: 'bronze', cost: { wood: 30 }, work: 20, place: 'edge', minPeople: 60 },
   // Metal: iron goes further.
-  { id: 'smelter', name: 'smelter', tech: 'bronze', cost: { stone: 40, wood: 20 }, work: 45, place: 'edge', minPeople: 80, needs: ['charcoal'] },
+  { id: 'smelter', name: 'smelter', tech: 'bronze', cost: { stone: 40, wood: 20 }, work: 45, place: 'edge', minPeople: 80 },
   { id: 'smithy', name: 'smithy', tech: 'bronze', cost: { stone: 20, wood: 20, iron: 5 }, work: 35, place: 'town', minPeople: 60 },
   { id: 'armourer', name: 'armourer', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
   { id: 'weaponsmith', name: 'weaponsmith', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
@@ -245,7 +245,9 @@ export class BuildingSystem {
       v.store[g] = Math.min(r.cap(v, g), v.store[g] + n);
     };
     if (this.has(v, 'kiln')) add('stone', v.population * W.kilnStone * this.gain(v, 'kiln'));
-    if (this.has(v, 'charcoal')) v.store.wood = Math.max(0, v.store.wood - W.charcoalWood);
+    // Furnaces burn coal where there is coal; otherwise the charcoal burners eat into the timber.
+    if (this.has(v, 'smelter') && v.store.coal >= W.smelterCoal) v.store.coal -= W.smelterCoal;
+    else if (this.has(v, 'charcoal')) v.store.wood = Math.max(0, v.store.wood - W.charcoalWood);
     if (this.has(v, 'tannery')) add('leather', v.population * W.tanneryLeather * this.gain(v, 'tannery'));
     if (this.has(v, 'weaver')) v.coins += v.population * W.weaverCoins * this.gain(v, 'weaver');
     if (this.has(v, 'inn')) v.coins += Math.min(W.innMax, sim.trade.pavedNear(v) * W.innCoins + sim.trade.caravans.filter((c) => c.toId === v.id || c.fromId === v.id).length * 0.5);
@@ -293,7 +295,10 @@ export class BuildingSystem {
       case 'weaver':
         return v.store.wool > 5 || sim.animals.tamedOf(v).some((h) => h.kind === 'sheep');
       case 'smelter':
-        return sim.resources.depositsOf(v).some((d) => d.kind === 'iron') || v.store.iron > 10;
+        // Ore to smelt, and fuel: charcoal from the burners, or coal.
+        return (sim.resources.depositsOf(v).some((d) => d.kind === 'iron' || d.kind === 'copper') || v.store.iron > 10) && (this.has(v, 'charcoal') || v.store.coal >= 5);
+      case 'charcoal':
+        return v.store.coal < 5;
       case 'inn':
         return sim.trade.pavedNear(v) >= 2 || sim.trade.caravans.length > 0;
       case 'statue':

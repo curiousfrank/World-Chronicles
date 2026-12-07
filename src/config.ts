@@ -32,19 +32,19 @@ export const CONFIG = {
   // Deposits, gathering and village stores.
   resources: {
     // Deposits per 1000 land tiles when the world is made.
-    perThousandLand: { stone: 6, iron: 2, silver: 1, gold: 0.6 },
-    regionsPerThousandLand: { stone: 0, iron: 0.3, silver: 0.15, gold: 0.1 } as Record<string, number>, // rich regions where each metal lies
+    perThousandLand: { stone: 6, iron: 2, silver: 1, gold: 0.6, copper: 2.5, coal: 1.5 },
+    regionsPerThousandLand: { stone: 0, iron: 0.3, silver: 0.15, gold: 0.1, copper: 0.3, coal: 0.25 } as Record<string, number>, // rich regions where each metal lies
     regionTiles: 18, // how far a rich region reaches from its centre
     stoneOnOpenGround: 0.35, // share of stone deposits out on open ground instead of by the mountains
     knownAtStart: 0.6, // share of deposits people know of from the start; prospectors find the rest
-    depositSize: { stone: [300, 500], iron: [180, 300], silver: [100, 160], gold: [60, 110] } as Record<string, [number, number]>,
+    depositSize: { stone: [300, 500], iron: [180, 300], silver: [100, 160], gold: [60, 110], copper: [180, 300], coal: [250, 400] } as Record<string, [number, number]>,
     gatherShare: 0.12, // share of a village's people who cut wood, quarry and mine
     woodWeight: 2, // woodcutters get this many shares of the gatherers, each worked deposit one share
     woodcuttersPerForest: 2, // at most this many woodcutters per forest tile
     workersPerDeposit: 6, // at most this many people dig one deposit
-    yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6 } as Record<string, number>, // per year
-    storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25, wool: 30, leather: 20, horses: 6 } as Record<string, number>,
-    storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25, wool: 0.3, leather: 0.15, horses: 0.03 } as Record<string, number>,
+    yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6, copper: 1.2, coal: 1.8 } as Record<string, number>, // per year
+    storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25, copper: 40, coal: 60, wool: 30, leather: 20, horses: 6 } as Record<string, number>,
+    storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25, copper: 0.5, coal: 0.6, wool: 0.3, leather: 0.15, horses: 0.03 } as Record<string, number>,
     prospectChancePer100People: 0.05, // yearly chance prospectors find something, per 100 people
     prospectMaxChance: 0.15,
     freshVeinShare: 0.3,
@@ -113,7 +113,7 @@ export const CONFIG = {
     // How much of each class a village wants in its levy (it settles for spearmen when it can't do better).
     want: { knight: 0.12, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.18, pike: 0.18 } as Record<string, number>,
     // Goods a town with a market can buy from traders when its own stores run short, in coins each.
-    buyPrice: { iron: 5, horses: 14, leather: 3, wood: 1 } as Record<string, number>,
+    buyPrice: { iron: 5, copper: 4, horses: 14, leather: 3, wood: 1 } as Record<string, number>,
     militiaShare: 0.25, // share of a town's people who take up arms when it is attacked and its defenders are too few
     militiaWhenOutnumbered: 0.6, // ...when the defenders near the town are fewer than this to every attacker
     militiaBreakChance: 0.25, // an armed villager who is struck may lose heart and run
@@ -243,7 +243,7 @@ export const CONFIG = {
     taxMoodPerShare: 40,
     courtUpkeepShare: 0.1, // share of the treasury the chief's court spends each year (until armies and castles cost money) // mood lost for each whole share taxed above the usual rate
     // Price of one unit, before scarcity: a village pays up to maxPriceFactor times this when it has none, and down to minPriceFactor when full.
-    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5, wool: 2.5, leather: 3, horses: 15 } as Record<string, number>,
+    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5, copper: 3, coal: 1.5, wool: 2.5, leather: 3, horses: 15 } as Record<string, number>,
     minPriceFactor: 0.4,
     maxPriceFactor: 1.8,
     tradeEveryMonths: 2, // each village looks for a deal this often
@@ -254,8 +254,8 @@ export const CONFIG = {
     minMarkup: 1.1, // only worth it if the buyer pays this much more
     costPerTile: 0.05, // coins of trouble per tile walked
     // Most one cart (with a horse) carries; a ship carries shipLoad times as much. One load never fills a town's needs.
-    maxLoad: { food: 25, wood: 20, stone: 15, iron: 8, gold: 3, silver: 5, wool: 12, leather: 8, horses: 3 } as Record<string, number>,
-    minLoad: { food: 5, wood: 5, stone: 4, iron: 2, gold: 1, silver: 1, wool: 3, leather: 2, horses: 1 } as Record<string, number>,
+    maxLoad: { food: 25, wood: 20, stone: 15, iron: 8, gold: 3, silver: 5, copper: 10, coal: 18, wool: 12, leather: 8, horses: 3 } as Record<string, number>,
+    minLoad: { food: 5, wood: 5, stone: 4, iron: 2, gold: 1, silver: 1, copper: 2, coal: 4, wool: 3, leather: 2, horses: 1 } as Record<string, number>,
     shipLoad: 2,
     maxTradeTiles: 32, // traders walk at most this far (straight line)
     maxTradersPerVillage: 3,
@@ -300,7 +300,9 @@ export const CONFIG = {
     sawmillHut: 0.3, // ...and less wood for each house
     kilnStone: 0.04, // bricks a year for each person, counted as stone
     charcoalWood: 6, // wood a year burned for charcoal
-    smelterIron: 0.4, // more iron from the mines
+    smelterIron: 0.4, // more iron and copper from the mines (more again burning coal)
+    smelterCoal: 5, // coal a smelter burns in a year, when the town has it
+    coalHeat: 0.25, // coal burns hotter: this much more again from the smelter
     smithyGather: 0.1, // better tools: more from woodcutters, quarries and mines
     smithyKit: 0.2, // less iron and coin for each soldier's kit
     armouryKit: 0.2,

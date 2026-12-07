@@ -2229,7 +2229,7 @@ export class Renderer3D {
   }
 
   /** A mine mouth framed in timber, an ore heap and a cart. */
-  private addMine(x: number, g: number, z: number, kind: 'iron' | 'gold' | 'silver'): void {
+  private addMine(x: number, g: number, z: number, kind: 'iron' | 'gold' | 'silver' | 'copper' | 'coal'): void {
     const b = this.cubes;
     // Rock mound with a dark opening in front.
     b.box(x, g + 0.18, z, 0.5, 0.36, 0.36, STONE_DARK);
