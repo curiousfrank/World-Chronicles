@@ -827,14 +827,14 @@ export const CONFIG = {
     stoneHuts: 38, // ...and replaces it with stone walls, once also this old:
     stoneAgeYears: 50,
     keepHuts: 56, // a capital this big builds a stone keep
-    palisadeWoodPerTile: 6, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
-    stoneWallPerTile: 10, // stone for each stretch when stone walls move out round a growing town
+    palisadeWoodPerTile: 4.8, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
+    stoneWallPerTile: 8, // stone for each stretch when stone walls move out round a growing town
     expandMinOutside: 6, // a town thinks of moving its walls out once this many houses stand outside them...
     expandOutsideShare: 0.4, // ...and they are this share of the houses inside
     expandReserve: 1.5, // ...and only with this much more than the cost in store
-    towerWood: 30, // watch towers on a palisade cost wood...
-    towerStone: 40, // ...and on stone walls, stone
-    stoneWallStone: 220, // stone a town uses to build its stone walls (needs Stone Walls)
+    towerWood: 24, // watch towers on a palisade cost wood...
+    towerStone: 32, // ...and on stone walls, stone
+    stoneWallStone: 176, // stone a town uses to build its stone walls (needs Stone Walls)
     keepStone: 200, // ...and a keep (needs Castles)
     keepIron: 20,
     footingShare: 0.25, // a new stretch of wall starts this high (a ditch and footing), and is raised over time
