@@ -165,6 +165,14 @@ export class Chronicle {
         case 'traderTurnedBack':
           this.add(year, e.kind, `The soldiers of ${e.besieger} ringed ${e.villageName} and turned back the carts bringing food and goods to its gates.`);
           break;
+        case 'outpostFounded':
+          this.add(year, e.kind, e.what === 'wood'
+            ? `With no forest of their own, the people of ${e.villageName} sent scouts out. They found woods ${e.tiles} days' walk away, and a logging camp went up there.`
+            : `Scouts from ${e.villageName} found ${e.what === 'stone' ? 'good stone' : e.what} ${e.tiles} days' walk away, and a mining camp went up there.`);
+          break;
+        case 'outpostBurned':
+          this.add(year, e.kind, `Soldiers of ${e.raider} came upon the ${e.what === 'wood' ? 'logging' : 'mining'} camp of ${e.villageName} and burned it.`);
+          break;
         case 'sallyOut':
           this.add(year, e.kind, `Hungry and desperate, ${e.defenders} defenders of ${e.villageName} threw open the gates and sallied out against ${e.attackers} besiegers.`);
           break;

@@ -506,6 +506,24 @@ export const CONFIG = {
     keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
   },
 
+  // Outposts: camps away from home for what a village's own land lacks.
+  outposts: {
+    minPeople: 30, // a village this big may send scouts
+    woodLowBelow: 15, // a village with no forest sends scouts once its wood falls below this
+    stoneFromPeople: 120, // a town this big without stone looks for some
+    scoutEveryYears: 6, // at most one search this often
+    searchTiles: 45, // scouts walk at most this far looking
+    scoutTilesPerMonth: 1.5,
+    maxPerVillage: 2,
+    costCoins: 25, // setting up a camp
+    workers: 6, // people who go to live and work at a camp
+    carryFalloffTiles: 70, // what reaches home falls off with distance (at least 30% always does)
+    raidTiles: 2.5, // enemy soldiers this close find the camp
+    walledHolds: 40, // soldier-months it takes to break into a walled camp
+    wallWood: 20, // wood a palisade round a camp costs
+    wallAfterYears: 3, // a camp gets its palisade once it has stood this long
+  },
+
   // The sea: shipyards, boats and ships.
   sea: {
     shipyardFishBonus: 0.6, // boats from a shipyard bring in this much more fish (and fish further out)

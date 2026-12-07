@@ -2,6 +2,7 @@
 // Pure logic: no drawing, no browser code. One tick = one in-game month.
 
 import { CONFIG } from '../config';
+import { OutpostSystem } from './outposts';
 import { Rng } from './rng';
 import { generateWorld, tileAt, walkable, type World } from './world';
 import { TILE_NAMES, Tile } from './tiles';
@@ -185,6 +186,8 @@ export type SimEvent =
   | { kind: 'townStarved'; tick: number; villageName: string; attacker: string }
   | { kind: 'sallyOut'; tick: number; villageName: string; defenders: number; attackers: number }
   | { kind: 'sallyBroken'; tick: number; villageName: string }
+  | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
+  | { kind: 'outpostBurned'; tick: number; villageName: string; raider: string; what: string }
   | { kind: 'villageRevolted'; tick: number; villageName: string; oldCiv: string; newCiv: string; leader: CharSnap; wasGovernor: boolean }
   | { kind: 'civilWar'; tick: number; oldCiv: string; newCiv: string; king: CharSnap; claimant: CharSnap; seat: string; villages: number }
   | { kind: 'buildingBuilt'; tick: number; villageName: string; building: string }
@@ -208,6 +211,7 @@ export class Sim {
   readonly war: WarSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
+  readonly outposts: OutpostSystem;
   readonly trade: TradeSystem;
   readonly animals: AnimalSystem;
   readonly tech: TechSystem;
@@ -239,6 +243,7 @@ export class Sim {
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
     this.resources = new ResourceSystem(this, seed);
+    this.outposts = new OutpostSystem(this);
     this.trade = new TradeSystem(this);
     this.animals = new AnimalSystem(this, seed);
     this.tech = new TechSystem(this, seed);
@@ -323,6 +328,7 @@ export class Sim {
     this.refreshLandFood(); // cheap, and picks up droughts starting or ending
     this.animals.monthly();
     for (const v of [...this.villages]) this.updateVillage(v);
+    this.outposts.monthly();
     this.war.monthly();
     this.trade.monthly();
     // This month's happenings belong to the year that is ending.
@@ -338,6 +344,7 @@ export class Sim {
       this.buildings.yearly();
       this.yearlyExpansion();
       this.resources.yearly();
+      this.outposts.yearly();
       this.animals.yearly();
       this.tech.yearly();
       this.trade.yearly();
@@ -591,6 +598,7 @@ export class Sim {
     this.releaseClaims(v.id);
     this.war.forgetVillage(v.id);
     this.resources.forgetVillage(v.id);
+    this.outposts.forgetVillage(v.id);
     this.trade.forgetVillage(v.id);
     this.animals.forgetVillage(v.id);
     this.governors.forgetVillage(v.id);

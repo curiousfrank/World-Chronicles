@@ -69,6 +69,8 @@ const STONE_DARK = rgb('#7d776d');
 const LOG = rgb('#8a5c30');
 const LOG_DARK = rgb('#6b4423');
 const HULL = rgb('#8a5a32');
+const TENT = rgb('#d8c9a3');
+const TENT_DARK = rgb('#a8946a');
 const HULL_DARK = rgb('#5a3a1e');
 const HULL_LIGHT = rgb('#c49a62');
 const BARREL = rgb('#7a4e2a');
@@ -654,6 +656,7 @@ export class Renderer3D {
     const reach = Math.max(120, 14 * this.camera.tilePx);
     for (const vil of sim.villages) if (this.onScreen(vil.x + 0.5, vil.y + 0.5, reach)) this.addWorkSites(sim, vil);
     for (const vil of visibleVillages) this.addVillagers(vil);
+    this.addOutposts(sim);
     // Walls whose town is off screen can still reach into view.
     for (const fort of sim.forts.forts.values()) {
       if (this.fortsDrawn.has(fort.id)) continue;
@@ -1606,6 +1609,61 @@ export class Renderer3D {
   }
 
   /** A log cabin, a stack of logs and a chopping block. */
+  /** Logging and mining camps away from home, their workers, any palisade round them, and scouts out searching. */
+  private addOutposts(sim: Sim): void {
+    const t = performance.now() / 1000;
+    for (const p of sim.outposts.outposts) {
+      const x = p.x + 0.5;
+      const z = p.y + 0.5;
+      if (!this.onScreen(x, z)) continue;
+      const g = this.groundAt(x, z);
+      const color = sim.civ(p.civId)?.color ?? BAND_COLOR;
+      if (p.kind === 'wood') this.addCamp(x + 0.2, g, z - 0.2);
+      else if (p.kind === 'stone') this.addQuarry(x - 0.2, g, z + 0.2);
+      else this.addMine(x - 0.2, g, z + 0.2, p.kind);
+      // A tent for the workers, and a little flag in the village colour.
+      this.cubes.box(x - 0.35, g + 0.1, z - 0.3, 0.3, 0.2, 0.24, TENT);
+      this.cubes.box(x - 0.35, g + 0.22, z - 0.3, 0.06, 0.06, 0.26, TENT_DARK);
+      this.cubes.box(x + 0.4, g + 0.3, z + 0.4, 0.025, 0.6, 0.025, LOG_DARK);
+      this.cubes.box(x + 0.48, g + 0.52, z + 0.4, 0.14, 0.1, 0.015, rgb(color));
+      // Workers at it.
+      const n = Math.min(3, Math.max(1, Math.round(p.workers / 2)));
+      for (let k = 0; k < n; k++) {
+        const a = k * 2.1 + p.id;
+        const wx = x + Math.cos(a) * 0.3;
+        const wz = z + Math.sin(a) * 0.3;
+        addFigure(this.cubes, wx, this.groundAt(wx, wz), wz, a + Math.PI, this.figSize('woodcutter'), color, {
+          role: p.kind === 'wood' ? 'woodcutter' : 'miner',
+          moving: false,
+          phase: t * 6 + k,
+          working: this.walkSpeed > 0,
+          carrying: null,
+        });
+      }
+      // A palisade round the camp.
+      if (p.walled) {
+        for (let k = 0; k < 16; k++) {
+          const a = (k / 16) * Math.PI * 2;
+          if (k === 4) continue; // the way in
+          const px = x + Math.cos(a) * 0.62;
+          const pz = z + Math.sin(a) * 0.62;
+          this.cubes.box(px, g + 0.22, pz, 0.12, 0.44 + (k % 3) * 0.04, 0.12, k % 2 ? LOG : LOG_DARK);
+        }
+      }
+    }
+    for (const s of sim.outposts.scouts) {
+      if (!this.onScreen(s.x, s.y)) continue;
+      const color = sim.civ(s.civId)?.color ?? BAND_COLOR;
+      const next = s.path[0];
+      const yaw = next ? Math.atan2(next.x + 0.5 - s.x, next.y + 0.5 - s.y) : 0;
+      for (let k = 0; k < 3; k++) {
+        const ox = Math.sin(yaw) * -k * 0.22 + Math.cos(yaw) * (k % 2 ? 0.1 : -0.1);
+        const oz = Math.cos(yaw) * -k * 0.22 - Math.sin(yaw) * (k % 2 ? 0.1 : -0.1);
+        addFigure(this.cubes, s.x + ox, this.groundAt(s.x + ox, s.y + oz), s.y + oz, yaw, this.figSize('wanderer'), color, { role: 'wanderer', moving: this.walkSpeed > 0, phase: t * 7 + k });
+      }
+    }
+  }
+
   private addCamp(x: number, g: number, z: number): void {
     const b = this.cubes;
     // Cabin walls of stacked logs, a plank roof.
