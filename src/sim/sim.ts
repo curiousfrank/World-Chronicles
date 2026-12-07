@@ -197,6 +197,10 @@ export type SimEvent =
   | { kind: 'militiaRaised'; tick: number; villageName: string; count: number }
   | { kind: 'siegeCamp'; tick: number; civName: string; villageName: string }
   | { kind: 'villageCoerced'; tick: number; civName: string; villageName: string; soldiers: number; food: number }
+  | { kind: 'armySplit'; tick: number; civName: string; leader: CharSnap; royal: boolean; soldiers: number; villageName: string; mainTarget: string }
+  | { kind: 'columnStruck'; tick: number; civName: string; leader: CharSnap | null; villageName: string; killed: number }
+  | { kind: 'royalFell'; tick: number; civName: string; who: CharSnap; placeName: string; governor: boolean }
+  | { kind: 'governorLeads'; tick: number; civName: string; governor: CharSnap; villageName: string }
   | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string }
   | { kind: 'fleetSailed'; tick: number; civName: string; port: string; target: string; transports: number; warships: number }
   | { kind: 'warshipsOut'; tick: number; civName: string; port: string; count: number }

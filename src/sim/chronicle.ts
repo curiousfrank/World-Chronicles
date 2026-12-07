@@ -176,6 +176,20 @@ export class Chronicle {
         case 'villageCoerced':
           this.add(year, e.kind, `${e.soldiers} soldiers of ${e.civName} rode into ${e.villageName} and took its grain for the siege camp.`);
           break;
+        case 'armySplit':
+          this.add(year, e.kind, `While the main host of ${e.civName} marched on ${e.mainTarget}, ${e.royal ? (e.leader.sex === 'f' ? 'Princess' : 'Prince') + ' ' : ''}${full(e.leader)} led a second army of ${e.soldiers} against ${e.villageName}.`);
+          break;
+        case 'columnStruck':
+          this.add(year, e.kind, `${e.leader ? `The army of ${full(e.leader)}` : `A column of ${e.civName}`} fell on ${e.villageName}, killed ${e.killed}, carried off its grain and set it burning.`);
+          break;
+        case 'royalFell':
+          this.add(year, e.kind, e.governor
+            ? `${full(e.who)}, governor, fell leading the defence near ${e.placeName}.`
+            : `${e.who.sex === 'f' ? 'Princess' : 'Prince'} ${full(e.who)} of ${e.civName} fell in battle near ${e.placeName}.`);
+          break;
+        case 'governorLeads':
+          this.add(year, e.kind, `${full(e.governor)}, governor of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
+          break;
         case 'militiaRaised':
           this.add(year, e.kind, `With too few soldiers to hold it, ${e.count} townsfolk of ${e.villageName} took up pitchforks and axes to defend their homes.`);
           break;

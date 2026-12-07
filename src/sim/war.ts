@@ -82,6 +82,16 @@ export interface Soldier {
   fought?: boolean;
   /** Out with a foraging party, to this village. */
   forageId?: number;
+  /** Marching with a second army (a column) rather than the main host. */
+  columnId?: number;
+}
+
+/** A second army split off from the main host, under its own leader, sent against another town. */
+export interface Column {
+  id: number;
+  leaderId: number | null;
+  goalId: number;
+  done: boolean;
 }
 
 export interface War {
@@ -104,6 +114,8 @@ export interface War {
   campFood?: number;
   /** No new foraging party before this tick. */
   forageReady?: number;
+  /** Second armies sent off under their own leaders; formed when the host sets out. */
+  columns?: Column[];
   /** When the attackers last had nobody in the field (while they try to raise more). */
   emptySince?: number;
   startTick: number;
@@ -362,6 +374,14 @@ export class WarSystem {
     this.raise(war, defender.id);
     this.callLeaders(war, attacker);
     this.callLeaders(war, defender);
+    // Against a raid, a governor may take up a sword and lead the defence of their own town.
+    if (war.raid) {
+      const gov = sim.governors.person(target);
+      if (gov && gov.alive && gov.age <= CONFIG.leaders.heroMaxAge && sim.rng.chance(CONFIG.war.columns.governorChance) && !this.soldiers.some((s) => s.charId === gov.id)) {
+        this.spawn(war, defender.id, target, target.x + 0.5, target.y + 0.5, 'hero', gov.id);
+        sim.emit({ kind: 'governorLeads', tick: sim.tick, civName: attacker.name, governor: snap(gov), villageName: target.name });
+      }
+    }
   }
 
   /**
@@ -956,6 +976,77 @@ export class WarSystem {
     sim.emit({ kind: 'villageCoerced', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', villageName: v.name, soldiers: party.length, food: Math.round(take) });
   }
 
+  // ---------------------------------------------------------------- several armies
+
+  /**
+   * A big host need not march as one. When it sets out, a nation may split off
+   * second armies under heroes or princes and princesses of the royal house,
+   * each sent against another town of the enemy to burn and plunder it before
+   * joining the main host.
+   */
+  private formColumns(war: War): void {
+    const sim = this.sim;
+    const c = CONFIG.war.columns;
+    war.columns = [];
+    const civ = sim.civ(war.attackerId);
+    const target = sim.village(war.targetId);
+    if (!civ || !target) return;
+    const host = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && !s.leader && s.kind !== 'militia');
+    if (host.length < c.minHost) return;
+    // Leaders: heroes in the field, then grown princes and princesses.
+    const leaders: { soldier: Soldier | null; charId: number }[] = [];
+    for (const s of this.soldiers) if (s.warId === war.id && s.civId === civ.id && s.leader === 'hero' && s.charId !== null) leaders.push({ soldier: s, charId: s.charId });
+    for (const id of civ.heirIds) {
+      const h = sim.char(id);
+      if (h.alive && h.age >= CONFIG.chiefs.adultAge && h.age <= c.royalMaxAge && sim.rng.chance(c.royalChance[h.trait] ?? 0.5)) leaders.push({ soldier: null, charId: id });
+    }
+    // Other towns of the enemy this nation knows of, on the same land, unwalled and smallest first.
+    const land = this.navy.landOf(target);
+    const goals = sim.villagesOf(war.defenderId)
+      .filter((v) => v.id !== target.id && sim.knowsOf(civ.id, v) && this.navy.landOf(v) === land && Math.hypot(v.x - target.x, v.y - target.y) < c.reachTiles)
+      .sort((a, b) => Number(!!sim.forts.fortOf(a)) - Number(!!sim.forts.fortOf(b)) || a.population - b.population);
+    const count = Math.min(c.maxColumns, leaders.length, goals.length, Math.floor(host.length / c.minPerColumn) - 1);
+    for (let i = 0; i < count; i++) {
+      const col: Column = { id: i + 1, leaderId: leaders[i].charId, goalId: goals[i].id, done: false };
+      war.columns.push(col);
+      const n = Math.floor(host.length * c.share);
+      const picked = host.filter((s) => s.columnId === undefined).slice(0, n);
+      if (picked.length === 0) break;
+      for (const s of picked) s.columnId = col.id;
+      // The leader rides with them: a hero already in the field, or a royal who rides out now.
+      let lead = leaders[i].soldier;
+      if (!lead) {
+        const seat = sim.village(picked[0].homeId) ?? sim.village(civ.capitalId);
+        if (seat) lead = this.spawn(war, civ.id, seat, picked[0].x, picked[0].y, 'hero', leaders[i].charId);
+      }
+      if (lead) lead.columnId = col.id;
+      const ch = sim.char(leaders[i].charId);
+      sim.emit({ kind: 'armySplit', tick: sim.tick, civName: civ.name, leader: snap(ch), royal: civ.heirIds.includes(ch.id), soldiers: picked.length, villageName: goals[i].name, mainTarget: target.name });
+    }
+  }
+
+  /** A second army reaches its town: if it lies open, they burn and plunder it; then they march to join the main host. */
+  private columnStrikes(war: War, col: Column, v: Village): void {
+    const sim = this.sim;
+    col.done = true;
+    const party = this.soldiers.filter((s) => s.warId === war.id && s.columnId === col.id && s.hp > 0);
+    for (const s of party) s.columnId = undefined;
+    const walled = sim.forts.fortOf(v)?.tiles.some((t) => !t.rising && t.hp > 0) ?? false;
+    if (walled) return; // shut gates: not worth a siege for a column; on to the main host
+    const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    const food = Math.min(v.food * 0.6, party.length * per * CONFIG.war.supply.maxMonths);
+    v.food -= food;
+    for (const s of party) s.food = Math.min(CONFIG.war.supply.maxMonths, (s.food ?? 0) + food / per / Math.max(1, party.length));
+    const killed = Math.min(v.population - 1, Math.round(party.length * CONFIG.war.columns.killedPerSoldier));
+    if (killed > 0) {
+      v.population -= killed;
+      v.deathsThisYear += killed;
+    }
+    sim.fire.igniteOuter(v, Math.max(1, Math.round(party.length / 6)), 'war');
+    const leader = col.leaderId !== null ? sim.char(col.leaderId) : null;
+    sim.emit({ kind: 'columnStruck', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', leader: leader ? snap(leader) : null, villageName: v.name, killed });
+  }
+
   // ---------------------------------------------------------------- the last resort
 
   /** Towns already called to arms, by war: village id -> when. */
@@ -1083,6 +1174,7 @@ export class WarSystem {
     this.feedArmies();
     this.learn();
     this.callMilitia();
+    for (const war of this.wars) if (!war.over && !war.columns && this.sim.tick >= war.marchTick && !this.navy.planOf(war.id)) this.formColumns(war);
     this.navy.monthly();
     for (const s of this.soldiers) {
       s.prevX = s.x;
@@ -1369,6 +1461,18 @@ export class WarSystem {
       }
     }
 
+    // With a second army: march on its own town, strike it, then join the main host.
+    if (war && s.columnId !== undefined && s.civId === war.attackerId) {
+      const col = war.columns?.find((c) => c.id === s.columnId);
+      const cv = col && !col.done ? sim.village(col.goalId) : undefined;
+      if (!col || col.done || !cv || cv.civId !== war.defenderId) s.columnId = undefined;
+      else if (Math.hypot(cv.x + 0.5 - s.x, cv.y + 0.5 - s.y) < 2.5) this.columnStrikes(war, col, cv);
+      else {
+        s.state = 'march';
+        this.march(s, cv);
+        return;
+      }
+    }
     // Out with a foraging party: to the village, take what they can, and back to camp.
     if (war && s.forageId !== undefined) {
       const fv = sim.village(s.forageId);
@@ -2028,6 +2132,13 @@ export class WarSystem {
     const civ = sim.civ(s.civId);
     const ch = sim.char(s.charId!);
     const place = sim.nearestVillage(Math.floor(s.x), Math.floor(s.y))?.name ?? 'the borderlands';
+    if (s.leader === 'hero' && civ && !civ.heroIds.includes(ch.id)) {
+      // A prince, princess or governor who rode to war.
+      ch.alive = false;
+      civ.heirIds = civ.heirIds.filter((id) => id !== ch.id);
+      sim.emit({ kind: 'royalFell', tick: sim.tick, civName: civ.name, who: snap(ch), placeName: place, governor: !!sim.governors.villageOf(ch.id) });
+      return;
+    }
     if (s.leader === 'hero') {
       ch.alive = false;
       if (civ) {

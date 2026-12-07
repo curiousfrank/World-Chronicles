@@ -388,6 +388,18 @@ export const CONFIG = {
       hitPerTile: 0.12,
       maxHit: 0.12,
     },
+    /** Second armies: a big host splits, under heroes or royals, to strike other towns. */
+    columns: {
+      minHost: 20, // a host this big may split
+      minPerColumn: 8,
+      maxColumns: 2,
+      share: 0.25, // each second army takes this share of the host
+      reachTiles: 45, // against towns this close to the main target
+      royalMaxAge: 50,
+      royalChance: { brave: 0.9, cruel: 0.8, foolish: 0.7, kind: 0.35, wise: 0.5 } as Record<string, number>,
+      killedPerSoldier: 0.3,
+      governorChance: 0.5, // a governor leads the defence of their own town against a raid
+    },
     /** The besiegers' camp: a palisade, and foraging parties sent out to the villages round about. */
     camp: {
       minSoldiers: 8, // an army this big digs in for a siege

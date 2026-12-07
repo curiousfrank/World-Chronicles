@@ -62,6 +62,11 @@ export class GovernorSystem {
         }
         continue;
       }
+      // Fell in battle: a new governor will be chosen.
+      if (!p.alive) {
+        this.byVillage.delete(vid);
+        continue;
+      }
       p.age++;
       if (sim.rng.chance(sim.deathChance(p.age, p))) {
         p.alive = false;
