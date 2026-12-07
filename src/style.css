@@ -68,5 +68,5 @@ html, body { margin: 0; height: 100%; background: #111a2b; color: #e8ecf3;
 @keyframes battle-pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 92, 60, 0.8); } 40% { transform: scale(1.04); }
   100% { transform: scale(1); box-shadow: 0 0 0 14px rgba(255, 92, 60, 0); } }
 @keyframes battle-throb { 0% { box-shadow: 0 0 0 0 rgba(255, 92, 60, 0.85); } 100% { box-shadow: 0 0 0 10px rgba(255, 92, 60, 0); } }
-.gl-view { position: absolute; left: 0; top: 0; display: block; image-rendering: pixelated; pointer-events: none; }
+.gl-view { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
 #game { position: relative; }

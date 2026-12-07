@@ -23,9 +23,9 @@ const BAND_SPREAD = 0.9;
 // Block colours for each kind of land.
 const TILE_COLORS: Record<Tile, string[]> = {
   [Tile.Water]: ['#3f86c9', '#4690d2', '#3a7fc0'],
-  [Tile.Grassland]: ['#79b453', '#72ad4d', '#7fba58', '#6ea849'],
-  [Tile.Forest]: ['#4e8f42', '#4a893f', '#53954a'],
-  [Tile.Desert]: ['#e2cf8e', '#dcc784', '#e8d69a'],
+  [Tile.Grassland]: ['#7dbb56', '#7ab853', '#80be59'],
+  [Tile.Forest]: ['#5a9a47', '#579745', '#5d9d4a'],
+  [Tile.Desert]: ['#e6d394', '#e3cf8f', '#e9d79a'],
   [Tile.Mountains]: ['#8f8a84', '#878079', '#99938c'],
 };
 
@@ -59,8 +59,8 @@ export class Renderer3D {
   private gl: THREE.WebGLRenderer;
   private glCanvas: HTMLCanvasElement;
   private scene = new THREE.Scene();
-  private hemi = new THREE.HemisphereLight('#fff6e0', '#4a5a70', 1.5);
-  private sun = new THREE.DirectionalLight('#ffffff', 1.9);
+  private hemi = new THREE.HemisphereLight('#fff6e0', '#4a5a70', 1.15);
+  private sun = new THREE.DirectionalLight('#fff4e0', 2.5);
   private material = new THREE.MeshLambertMaterial({ color: '#ffffff' });
   private glowMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff' });
   private cubes: CubeBatch;
@@ -102,10 +102,19 @@ export class Renderer3D {
     this.glCanvas = document.createElement('canvas');
     this.glCanvas.className = 'gl-view';
     canvas.parentElement!.insertBefore(this.glCanvas, canvas);
-    this.gl = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: false });
+    this.gl = new THREE.WebGLRenderer({ canvas: this.glCanvas, antialias: true });
     this.gl.setClearColor('#1b2a44');
+    // Soft shadows give the blocks depth.
+    this.gl.shadowMap.enabled = true;
+    this.gl.shadowMap.type = THREE.PCFShadowMap;
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.hemi, this.sun, this.sun.target);
     this.cubes = new CubeBatch(CONFIG.voxel.maxCubes, this.material);
+    this.cubes.mesh.castShadow = true;
+    this.cubes.mesh.receiveShadow = true;
     this.glow = new CubeBatch(6000, this.glowMaterial);
     this.scene.add(this.cubes.mesh, this.glow.mesh);
   }
@@ -176,17 +185,20 @@ export class Renderer3D {
       const i = y * W + x;
       const t = tiles[i] as Tile;
       const top = this.tops[i];
-      m.makeScale(1, top - bottom, 1).setPosition(x + 0.5, (top + bottom) / 2, y + 0.5);
+      const gap = t === Tile.Water ? 1 : 0.965;
+      m.makeScale(gap, top - bottom, gap).setPosition(x + 0.5, (top + bottom) / 2, y + 0.5);
       terrain.setMatrixAt(i, m);
       const list = TILE_COLORS[t];
       let c = rgb(list[Math.floor(hash(x, y) * list.length)]);
       if (t === Tile.Water) c = mix(c, rgb('#1f4f8a'), Math.min(1, depth[i] / 5));
       if (t === Tile.Water && depth[i] === 1) c = mix(c, rgb('#7cc6e8'), 0.35);
-      if (t === Tile.Mountains && top > v.landHeight + 1.9) c = mix(c, rgb('#f2f4f6'), 0.7);
+      if (t === Tile.Mountains && top > v.landHeight + 1.5) c = mix(c, rgb('#f2f4f6'), 0.7);
       this.baseColors.set(c, i * 3);
     }
     terrain.instanceColor.array.set(this.baseColors);
     terrain.instanceColor.needsUpdate = true;
+    terrain.receiveShadow = true;
+    terrain.castShadow = true;
     this.terrain = terrain;
     this.scene.add(terrain);
 
@@ -208,6 +220,35 @@ export class Renderer3D {
         if (hash(x * 11, y + k) > 0.4) parts.push({ x: tx, y: top + th + leaf + leaf * 0.25, z: tz, sx: leaf * 0.55, sy: leaf * 0.5, sz: leaf * 0.55, c: mix(g, rgb('#8fd06c'), 0.35) });
       }
     }
+    // Small details: stepped mountain peaks, rocks and bushes on grass, cacti in the desert.
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      const t = tiles[i] as Tile;
+      const top = this.tops[i];
+      const r = hash(x * 31, y * 17);
+      if (t === Tile.Mountains) {
+        const snow = top > v.landHeight + 1.5;
+        const rock = mix(rgb('#8f8a84'), rgb('#a39d95'), hash(x, y * 3));
+        const c1 = snow ? mix(rock, rgb('#f2f4f6'), 0.8) : rock;
+        const s1 = 0.55 + r * 0.2;
+        const h1 = 0.3 + hash(x + 3, y) * 0.35;
+        const ox = (hash(x, y + 9) - 0.5) * 0.25;
+        const oz = (hash(x + 9, y) - 0.5) * 0.25;
+        parts.push({ x: x + 0.5 + ox, y: top + h1 / 2, z: y + 0.5 + oz, sx: s1, sy: h1, sz: s1, c: c1 });
+        if (r > 0.45) parts.push({ x: x + 0.5 + ox, y: top + h1 + 0.12, z: y + 0.5 + oz, sx: s1 * 0.5, sy: 0.24, sz: s1 * 0.5, c: snow || top > v.landHeight + 1.2 ? rgb('#f4f6f8') : c1 });
+      } else if (t === Tile.Grassland) {
+        if (r < 0.06) parts.push({ x: x + 0.3 + hash(x, y + 1) * 0.4, y: top + 0.06, z: y + 0.3 + hash(x + 1, y) * 0.4, sx: 0.16, sy: 0.12, sz: 0.13, c: rgb('#9a9a92') });
+        else if (r < 0.14) parts.push({ x: x + 0.3 + hash(x, y + 2) * 0.4, y: top + 0.09, z: y + 0.3 + hash(x + 2, y) * 0.4, sx: 0.22, sy: 0.18, sz: 0.22, c: rgb('#5f9e45') });
+        else if (r < 0.2) for (let k = 0; k < 3; k++) parts.push({ x: x + 0.2 + hash(x + k, y + 5) * 0.6, y: top + 0.03, z: y + 0.2 + hash(x + 5, y + k) * 0.6, sx: 0.06, sy: 0.06, sz: 0.06, c: rgb(['#f2e25a', '#f4f0e8', '#e88aa8'][k]) });
+      } else if (t === Tile.Desert) {
+        if (r < 0.05) {
+          const cx = x + 0.3 + hash(x, y + 4) * 0.4;
+          const cz = y + 0.3 + hash(x + 4, y) * 0.4;
+          parts.push({ x: cx, y: top + 0.22, z: cz, sx: 0.1, sy: 0.44, sz: 0.1, c: rgb('#4f9a4a') });
+          parts.push({ x: cx + 0.08, y: top + 0.26, z: cz, sx: 0.07, sy: 0.16, sz: 0.07, c: rgb('#4f9a4a') });
+        } else if (r < 0.1) parts.push({ x: x + 0.3 + hash(x, y + 6) * 0.4, y: top + 0.05, z: y + 0.3 + hash(x + 6, y) * 0.4, sx: 0.18, sy: 0.1, sz: 0.14, c: rgb('#c9a46a') });
+      }
+    }
     const trees = new THREE.InstancedMesh(box, this.material, Math.max(1, parts.length));
     trees.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, parts.length) * 3), 3);
     parts.forEach((p, i) => {
@@ -216,6 +257,8 @@ export class Renderer3D {
       trees.instanceColor!.array.set(p.c, i * 3);
     });
     trees.count = parts.length;
+    trees.castShadow = true;
+    trees.receiveShadow = true;
     this.trees = trees;
     this.scene.add(trees);
     this.colorSig = '';
@@ -304,19 +347,19 @@ export class Renderer3D {
     const want = `${w}x${h}`;
     if (this.glCanvas.dataset.size !== want) {
       this.glCanvas.dataset.size = want;
-      this.gl.setPixelRatio(1 / ps);
+      this.gl.setPixelRatio(Math.min(2, window.devicePixelRatio || 1) / ps);
       this.gl.setSize(w, h, false);
       this.glCanvas.style.width = `${w}px`;
       this.glCanvas.style.height = `${h}px`;
     }
     this.glCanvas.style.left = `${this.canvas.offsetLeft}px`;
     this.glCanvas.style.top = `${this.canvas.offsetTop}px`;
-    this.camera.setViewport(this.canvas.width, this.canvas.height);
+    this.camera.setViewport(this.canvas.clientWidth, this.canvas.clientHeight);
   }
 
   private onScreen(x: number, y: number, margin = 60): boolean {
     const p = this.camera.worldToScreen(x, y, this.groundAt(x, y));
-    return p.x > -margin && p.y > -margin * 1.5 && p.x < this.canvas.width + margin && p.y < this.canvas.height + margin * 2;
+    return p.x > -margin && p.y > -margin * 1.5 && p.x < this.canvas.clientWidth + margin && p.y < this.canvas.clientHeight + margin * 2;
   }
 
   /** How tall a figure is drawn: real size close up, never too small far out. */
@@ -402,15 +445,25 @@ export class Renderer3D {
 
     // Light: warm by day, dim and blue at night; the sun turns with the camera.
     const dark = night * CONFIG.view.nightDarkness * 1.8;
-    this.hemi.intensity = 1.5 * (1 - dark * 0.7);
+    this.hemi.intensity = 1.15 * (1 - dark * 0.7);
     this.hemi.color.set('#fff6e0').lerp(new THREE.Color('#7088c8'), Math.min(1, dark));
-    this.sun.intensity = 1.9 * (1 - dark * 0.85);
+    this.sun.intensity = 2.5 * (1 - dark * 0.85);
     camera.apply();
     const right = new THREE.Vector3(1, 0, 0).applyQuaternion(camera.three.quaternion);
     const toCam = new THREE.Vector3(0, 0, 1).applyQuaternion(camera.three.quaternion);
     const center = new THREE.Vector3(camera.cx, camera.groundY, camera.cy);
     this.sun.target.position.copy(center);
-    this.sun.position.copy(center).addScaledVector(right, -40).addScaledVector(toCam, 25).add(new THREE.Vector3(0, 70, 0));
+    this.sun.position.copy(center).addScaledVector(right, -50).addScaledVector(toCam, -8).add(new THREE.Vector3(0, 60, 0));
+    // Shadows only where we are looking, so they stay crisp when zoomed in.
+    const half = Math.min(90, Math.max(camera.w, camera.h) / camera.tilePx * 0.75 + 4);
+    const sc = this.sun.shadow.camera;
+    sc.left = -half;
+    sc.right = half;
+    sc.top = half;
+    sc.bottom = -half;
+    sc.near = 1;
+    sc.far = 250;
+    sc.updateProjectionMatrix();
     this.gl.render(this.scene, camera.three);
 
     this.drawOverlay(sim, dtSeconds);
@@ -558,7 +611,12 @@ export class Renderer3D {
   private drawOverlay(sim: Sim, dt: number): void {
     const ctx = this.overlay;
     const { camera, canvas } = this;
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const scale = canvas.width / Math.max(1, canvas.clientWidth);
+    ctx.setTransform(scale, 0, 0, scale, 0, 0);
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
 
     // Red flashes on soldiers being hit.
     ctx.fillStyle = 'rgba(255, 60, 40, 0.85)';
@@ -595,7 +653,7 @@ export class Renderer3D {
       const isCapital = sim.civ(vil.civId)?.capitalId === vil.id;
       if (!isCapital && camera.tilePx < CONFIG.view.allLabelsTilePx) continue;
       const c = camera.worldToScreen(vil.x + 0.5, vil.y + 0.5, this.groundAt(vil.x, vil.y) + 1.5);
-      if (c.x < -100 || c.y < -20 || c.x > canvas.width + 100 || c.y > canvas.height + 20) continue;
+      if (c.x < -100 || c.y < -20 || c.x > W + 100 || c.y > H + 20) continue;
       const fontPx = Math.max(11, Math.min(16, camera.tilePx * 0.9));
       ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
@@ -647,15 +705,17 @@ export class Renderer3D {
     this.battleSpots.length = 0;
     const r = CONFIG.battles.badgePx;
     const pad = r + 10;
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
     for (const b of this.battles.shown()) {
       const quiet = b.fighters === 0;
       const c = camera.worldToScreen(b.x, b.y, this.groundAt(b.x, b.y) + Math.max(1.6, this.figSize('soldier') * 1.9));
-      const inside = c.x >= pad && c.y >= pad && c.x <= canvas.width - pad && c.y <= canvas.height - pad;
+      const inside = c.x >= pad && c.y >= pad && c.x <= W - pad && c.y <= H - pad;
       let x = c.x;
       let y = c.y;
       if (!inside) {
-        x = Math.max(pad, Math.min(canvas.width - pad, c.x));
-        y = Math.max(pad, Math.min(canvas.height - pad, c.y));
+        x = Math.max(pad, Math.min(W - pad, c.x));
+        y = Math.max(pad, Math.min(H - pad, c.y));
         const a = Math.atan2(c.y - y, c.x - x);
         ctx.save();
         ctx.translate(x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4));

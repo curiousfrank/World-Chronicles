@@ -234,10 +234,10 @@ export const CONFIG = {
 
   voxel: {
     pitchDeg: 38, // how steeply the camera looks down (35 = classic isometric)
-    pixelSize: 2, // 3D view drawn this many screen pixels per pixel, for a crisp pixel-art look (1 = smooth)
+    pixelSize: 1, // 1 = full sharpness; 2 or more draws the 3D view chunkier, like pixel art
     figureTiles: 0.7, // height of a grown-up figure, in tiles, when zoomed in
     landHeight: 1, // height of ordinary land, in tiles
-    mountainExtra: 1.6, // mountains rise up to this much higher
+    mountainExtra: 1.1, // mountains rise up to this much higher
     waterHeight: 0.55,
     maxCubes: 90000, // limit on blocks drawn for huts and people each frame
   },

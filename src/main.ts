@@ -74,14 +74,16 @@ function newWorld(seed: number): void {
   } catch {
     // Some embedded viewers do not allow this; the game works without it.
   }
-  camera.fit(sim.world.width, sim.world.height, canvas.width, canvas.height);
+  camera.fit(sim.world.width, sim.world.height, canvas.clientWidth, canvas.clientHeight);
   if (toolbar.tool === 'none') toolbar.showHint('Start by clicking Drop People, then click on land.', 0);
 }
 
 function resize(): void {
   const rect = canvas.getBoundingClientRect();
-  canvas.width = Math.max(1, Math.floor(rect.width));
-  canvas.height = Math.max(1, Math.floor(rect.height));
+  // Draw at the screen's real pixel density so text and edges stay sharp.
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
 }
 
 // --- Battles: fly the camera there, then keep following the fight ---
@@ -90,7 +92,7 @@ function watchBattle(b: Battle): void {
     const live = renderer.battles.battles.find((x) => x.id === b.id);
     return live ? { x: live.x, y: live.y } : null;
   };
-  camera.flyTo(follow, CONFIG.battles.watchTilePx, CONFIG.battles.flySeconds, canvas.width, canvas.height);
+  camera.flyTo(follow, CONFIG.battles.watchTilePx, CONFIG.battles.flySeconds, canvas.clientWidth, canvas.clientHeight);
 }
 
 function updateBattleAlerts(): void {
@@ -417,7 +419,7 @@ function frame(now: number): void {
     const speed = CONFIG.view.keyPanPxPerSecond * dt;
     camera.panByPixels(-kx * speed, -ky * speed);
   }
-  camera.update(dt, canvas.width, canvas.height);
+  camera.update(dt, canvas.clientWidth, canvas.clientHeight);
   renderer.tickFraction = ticksPerSecond > 0 ? Math.min(1, tickAccumulator) : 1;
   renderer.draw(sim, dt);
   chroniclePanel.update(sim.chronicle.entries);
