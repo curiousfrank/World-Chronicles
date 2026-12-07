@@ -12,6 +12,7 @@ import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { FireSystem } from './fire';
 import { PatrolSystem } from './patrols';
+import { RoyalSystem } from './royals';
 import { RuinSystem, type Ruin } from './ruins';
 import { BanditSystem } from './bandits';
 import { WarSystem, pairKey } from './war';
@@ -57,6 +58,8 @@ export interface Character {
   xp?: number;
   /** Held captive (by outlaws, or by an enemy in war) until ransomed. */
   captive?: boolean;
+  /** A governor's favour with the crown, won by royal visits: adds to the town's loyalty. */
+  favour?: number;
 }
 
 export interface Band {
@@ -98,6 +101,8 @@ export interface Civ {
   consortId?: number;
   /** Founded by outlaws: how far other rulers distrust it (0 to 100); it fades year by year. */
   stigma?: number;
+  /** Royal guards at home in the capital (undefined: not yet counted, a new nation's few). */
+  guards?: number;
 }
 
 export interface Village {
@@ -158,6 +163,8 @@ export interface Village {
   firstFields?: boolean;
   /** Years of famine or misery in a row. */
   hardYears?: number;
+  /** Until when a royal visit lifts the town (tick). */
+  royalVisit?: number;
   /** Had a famine this year. */
   famished?: boolean;
   /** The furthest its houses have ever reached from the square (tiles). */
@@ -271,6 +278,7 @@ export class Sim {
   readonly fire: FireSystem;
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
+  readonly royals: RoyalSystem;
   readonly ruins: RuinSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
@@ -372,6 +380,7 @@ export class Sim {
     this.fire = new FireSystem(this);
     this.bandits = new BanditSystem(this);
     this.patrols = new PatrolSystem(this);
+    this.royals = new RoyalSystem(this);
     this.ruins = new RuinSystem(this);
   }
 
@@ -481,6 +490,7 @@ export class Sim {
     this.trade.monthly();
     this.bandits.monthly();
     this.patrols.monthly();
+    this.royals.monthly();
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
     this.tick++;
@@ -494,6 +504,7 @@ export class Sim {
       this.leaveCrowdedTowns();
       this.abandonHardTowns();
       this.ruins.yearly();
+      this.royals.yearly();
       this.outlawsYearly();
       this.buildings.yearly();
       this.plagueYear();
@@ -769,7 +780,7 @@ export class Sim {
     // Scholars at their books don't work the fields.
     const workers = Math.max(0, v.population * e.workingShare - this.scholarsIn(v) - this.patrols.away(v)) * out;
     const chief = this.chiefOf(v);
-    const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food;
+    const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food + ((v.royalVisit ?? -1) > this.tick ? CONFIG.royals.visitWork : 0);
     const t = CONFIG.tech;
     const b = CONFIG.buildings;
     // Fields (Farming) and a windmill (Milling) get more out of the land.

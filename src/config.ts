@@ -1023,6 +1023,36 @@ export const CONFIG = {
   },
 
   // Town watches: a few armed townsfolk walking a round of the outskirts, fields and work camps.
+  /** The royal guard, and the royal family's travels round their towns. */
+  royals: {
+    startGuards: 5, // every nation starts with this many guards
+    maxGuards: 30,
+    peoplePerGuard: 120, // a nation wants a guard for every this many people, past the first few
+    guardCoins: 40, // what training one costs the treasury...
+    guardMetal: 3, // ...and the steel (or iron) for their kit, from the capital
+    treasuryReserve: 3, // only with this many times the cost in the treasury
+    trainPerYear: 2,
+    guardHp: 20, // a guard's hit points, before armour
+    guardXp: 40, // they fight like seasoned veterans
+    guardsPerRoyal: 4, // the most that go to war at each royal's side
+    guardTiles: 2.5, // they fight only what comes this close to their charge, and keep within it
+    rulerTourChance: 0.35, // chance a year the ruler sets out to visit a town (in peacetime)
+    familyTourChance: 0.15, // ...and the consort, and each grown heir
+    tourTiles: 60, // towns further than this from the capital aren't visited
+    revisitYears: 4, // a town visited lately waits its turn
+    escort: 2, // guards that ride with a royal...
+    escortDanger: 5, // ...or this many with outlaws about
+    dangerTiles: 25,
+    tilesPerMonth: 2,
+    stayMonths: 3,
+    visitYears: 2, // a visit lifts a town this long
+    visitLoyalty: 10, // loyalty won by the ruler's visit (less for the family's)
+    visitMood: 8,
+    visitWork: 0.1, // the town works this much harder while the visit is fresh
+    visitFavour: 4, // the governor's favour won (each point is a point of the town's loyalty)
+    maxFavour: 10,
+    favourFadePerYear: 1,
+  },
   patrols: {
     men: 2, // walk each round...
     extraManFrom: 200, // ...one more from a town this big (and one more with barracks)

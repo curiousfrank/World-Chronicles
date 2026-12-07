@@ -44,6 +44,13 @@ export class LoyaltySystem {
     return (l - c.refuseBelow) / (c.fullFrom - c.refuseBelow);
   }
 
+  /** Loyalty won (or lost) at once: a royal visit. */
+  bump(v: Village, n: number): void {
+    const civ = this.sim.civ(v.civId);
+    if (civ && civ.capitalId === v.id) return;
+    this.byVillage.set(v.id, Math.max(0, Math.min(100, this.of(v) + n)));
+  }
+
   /** The capital took this many of the village's people as soldiers. */
   conscripted(v: Village, n: number): void {
     if (n <= 0 || v.population <= 0) return;
@@ -95,6 +102,14 @@ export class LoyaltySystem {
       t += g;
       if (g >= 3) reasons.push(`a ${gov.trait} governor`);
       if (g <= -3) reasons.push(`a ${gov.trait} governor`);
+    }
+    if ((v.royalVisit ?? -1) > sim.tick) {
+      t += CONFIG.royals.visitLoyalty * 0.5;
+      reasons.push('a royal visit');
+    }
+    if (gov?.favour) {
+      t += gov.favour;
+      if (gov.favour >= 3) reasons.push('a governor in favour at court');
     }
     const chief = sim.characters.get(civ.chiefId);
     if (chief) {

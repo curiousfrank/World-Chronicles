@@ -2580,25 +2580,65 @@ export class Renderer3D {
       this.glow.box(x - r, g + 0.02, y, t, 0.03, r * 2, GOLD);
       this.glow.box(x + r, g + 0.02, y, t, 0.03, r * 2, GOLD);
     };
-    const inField = new Set(sim.war.soldiers.filter((s) => s.leader === 'chief').map((s) => s.charId));
+    const inField = new Set(sim.war.soldiers.filter((s) => s.leader !== null).map((s) => s.charId));
+    // Royals away on their travels are drawn on the road, not at home.
+    const away = (id: number) => inField.has(id) || !!sim.royals.tourOf(id);
     for (const civ of sim.livingCivs()) {
-      if (inField.has(civ.chiefId)) continue; // drawn with the army
       const cap = sim.village(civ.capitalId);
       if (!cap) continue;
-      add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.45, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold');
+      if (!away(civ.chiefId)) {
+        add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.45, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold');
+        // Two of the royal guard keep close to the ruler at home.
+        const at = this.chiefSpots.get(civ.chiefId);
+        const n = Math.min(2, sim.royals.guards(civ));
+        if (at) this.addGuards(sim, civ.id, at.x, at.y, n, false, performance.now() / 1000);
+      }
       // The king's queen, or the queen's king, walks beside them.
       if (civ.consortId !== undefined) {
         const q = sim.char(civ.consortId);
-        if (q?.alive) add('q' + q.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.5, q.id, `${q.sex === 'f' ? 'Queen' : 'King'} ${q.name}`, 'gold');
+        if (q?.alive && !away(q.id)) add('q' + q.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.5, q.id, `${q.sex === 'f' ? 'Queen' : 'King'} ${q.name}`, 'gold');
       }
       // The royal children walk about the capital too.
       for (const id of civ.heirIds) {
         const h = sim.char(id);
-        if (!h.alive) continue;
+        if (!h.alive || away(id)) continue;
         add('h' + id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.6, id, `${h.sex === 'f' ? 'Princess' : 'Prince'} ${h.name}`, 'silver');
       }
     }
+    // Royals on their travels, with their escort round them.
+    const fr = this.tickFraction;
+    for (const t of sim.royals.tours) {
+      const civ = sim.civ(t.civId);
+      const ch = sim.characters.get(t.charId);
+      if (!civ || !ch) continue;
+      const x = t.prevX + (t.x - t.prevX) * fr;
+      const y = t.prevY + (t.y - t.prevY) * fr;
+      if (!this.onScreen(x, y)) continue;
+      const moving = (t.x !== t.prevX || t.y !== t.prevY) && this.walkSpeed > 0;
+      const yaw = moving ? Math.atan2(t.x - t.prevX, t.y - t.prevY) : t.id;
+      const g = this.groundAt(x, y);
+      const heir = civ.heirIds.includes(t.charId);
+      const s = this.figSize('chief') * (heir ? 0.85 : 1);
+      const title = t.charId === civ.chiefId ? ruler(ch) : civ.consortId === ch.id ? `${ch.sex === 'f' ? 'Queen' : 'King'} ${ch.name}` : `${ch.sex === 'f' ? 'Princess' : 'Prince'} ${ch.name}`;
+      this.leaderTags.push({ x, y, h: g + s * 2.0, text: title, crown: heir ? 'silver' : 'gold' });
+      addFigure(this.cubes, x, g, y, yaw, s, civ.color, { role: 'chief', moving, phase: performance.now() / 160, ...this.charLook(sim, t.charId) });
+      this.addGuards(sim, civ.id, x, y, t.guards, moving, performance.now() / 1000, yaw);
+    }
     for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId, `Chief ${sim.char(b.chiefId).name}`);
+  }
+
+  /** Royal guards round a royal: in the best armour the nation has, close about them. */
+  private addGuards(sim: Sim, civId: number, x: number, y: number, n: number, moving: boolean, t: number, yaw = 0): void {
+    const civ = sim.civ(civId);
+    if (!civ || n <= 0) return;
+    const metal = sim.war.metalAge(civId);
+    const role = sim.tech.knows(civId, 'chivalry') ? 'knight' : 'swordsman';
+    for (let k = 0; k < Math.min(6, n); k++) {
+      const a = yaw + (k / Math.min(6, n)) * Math.PI * 2 + 0.6;
+      const gx = x + Math.sin(a) * 0.55;
+      const gz = y + Math.cos(a) * 0.55;
+      addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, moving ? yaw : a, this.figSize('soldier'), civ.color, { role, moving, phase: t * 6 + k, metal });
+    }
   }
 
   /** Soldiers reeling from a blow: when it started (seconds) and which way they fly. */

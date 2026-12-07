@@ -32,6 +32,8 @@ export interface Soldier {
   id: number;
   /** Called up to relieve a besieged town: the town's id. */
   relieving?: number;
+  /** A royal guard: the character they keep close to and protect. */
+  guardOf?: number;
   /** What their weapon and armour are made of: 0 wood and leather, 1 bronze, 2 iron, 3 steel. */
   weapon?: number;
   armour?: number;
@@ -735,11 +737,32 @@ export class WarSystem {
     if (chief.alive && chief.age >= CONFIG.chiefs.adultAge && chief.age <= l.chiefMaxAge && !inField(chief.id) && sim.rng.chance(l.chiefJoinChance[chief.trait])) {
       this.spawn(war, civ.id, capital, capital.x + 0.5, capital.y + 0.5, 'chief', chief.id);
       sim.emit({ kind: 'chiefRidesOut', tick: sim.tick, civName: civ.name, chief: snap(chief) });
+      this.guardRoyal(war, civ, capital, chief.id);
     }
     for (const id of civ.heroIds) {
       const h = sim.char(id);
       if (!h.alive || h.captive || h.age > l.heroMaxAge || inField(id)) continue;
       this.spawn(war, civ.id, capital, capital.x + 0.5, capital.y + 0.5, 'hero', id);
+      // A prince or princess who rides to war takes guards along too.
+      if (civ.heirIds.includes(id) || civ.consortId === id) this.guardRoyal(war, civ, capital, id);
+    }
+  }
+
+  /** The royal guard rides out at a royal's side: picked men, the best armed and drilled in the land. */
+  private guardRoyal(war: War, civ: Civ, capital: Village, charId: number): void {
+    const R = CONFIG.royals;
+    const n = this.sim.royals.take(civ, R.guardsPerRoyal);
+    const tier = this.metalAge(civ.id);
+    const mounted = this.sim.tech.knows(civ.id, 'chivalry');
+    for (let k = 0; k < n; k++) {
+      const s = this.spawn(war, civ.id, capital, capital.x + 0.5 + (k % 2 ? 0.4 : -0.4), capital.y + 0.5 + (k < 2 ? 0.4 : -0.4), null, null);
+      s.kind = mounted ? 'knight' : 'sword';
+      s.guardOf = charId;
+      s.weapon = tier;
+      s.armour = tier;
+      s.hp = R.guardHp + METAL_HP()[tier];
+      s.xp = R.guardXp;
+      s.food = CONFIG.war.supply.maxMonths;
     }
   }
 
@@ -1486,6 +1509,27 @@ export class WarSystem {
     // Reeling from a blow: no moving or striking this turn.
     if (s.stunUntil >= this.substep && s.state !== 'return') return;
 
+    // Royal guards keep close by the royal in their charge, and fight only what comes near them.
+    if (s.guardOf !== undefined && s.state !== 'return') {
+      const lord = this.soldiers.find((o) => o.charId === s.guardOf && o.hp > 0);
+      if (lord) {
+        const R = CONFIG.royals.guardTiles;
+        let foe = s.foeId !== null ? this.soldiers.find((o) => o.id === s.foeId && o.hp > 0) ?? null : null;
+        if (foe && Math.hypot(foe.x - lord.x, foe.y - lord.y) > R + 1) foe = null;
+        if (!foe) foe = this.nearestEnemy(lord, grid, R);
+        if (!foe) {
+          s.foeId = null;
+          const a = (s.id * 2.399) % (Math.PI * 2);
+          const tx = lord.x + Math.cos(a) * 0.7;
+          const ty = lord.y + Math.sin(a) * 0.7;
+          s.state = lord.state === 'fight' ? 'fight' : lord.state === 'siege' ? 'siege' : 'march';
+          if (Math.hypot(tx - s.x, ty - s.y) > 0.15) this.moveToward(s, tx, ty);
+          return;
+        }
+        s.foeId = foe.id; // the fight below takes it from here
+      }
+    }
+
     // Defending archers near a walled town go up onto the walls rather than fight in the street.
     if (war && !war.over && !s.routed && s.state !== 'return' && s.civId === war.defenderId && troop(s.kind).ranged) {
       const home = sim.village(s.goalId);
@@ -1578,6 +1622,13 @@ export class WarSystem {
         return;
       }
       if (Math.hypot(home.x + 0.5 - s.x, home.y + 0.5 - s.y) < 1) {
+        // The royal guard goes back to its post at the capital; everyone else back to their work.
+        if (s.guardOf !== undefined) {
+          const civ = sim.civ(s.civId);
+          if (civ) sim.royals.give(civ, 1);
+          s.hp = -999;
+          return;
+        }
         home.population++;
         this.stowKit(s, home);
         // A veteran keeps what they learned, for the next war.
