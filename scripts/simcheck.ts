@@ -143,7 +143,7 @@ function runWorld(seed: number): Sim {
     for (const civ of sim.livingCivs()) {
       checkNumber(`Seed ${seed}: ${civ.name} treasury`, civ.treasury);
       const chief = sim.characters.get(civ.chiefId);
-      if (!chief || !chief.alive) fail(`Seed ${seed}: living civilization ${civ.name} has no living chief.`);
+      if ((!chief || !chief.alive) && !sim.interregnum(civ)) fail(`Seed ${seed}: living civilization ${civ.name} has no living chief.`);
       if (civ.heirIds.length > CONFIG.chiefs.maxHeirs) fail(`Civilization ${civ.name} has too many heirs.`);
       for (const id of civ.heirIds) if (!sim.characters.get(id)?.alive) fail(`Civilization ${civ.name} lists a dead heir.`);
       if (!sim.villages.some((v) => v.civId === civ.id)) fail(`Living civilization ${civ.name} has no villages.`);

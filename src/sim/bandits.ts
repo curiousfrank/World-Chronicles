@@ -415,8 +415,11 @@ export class BanditSystem {
     const sim = this.sim;
     if (c.charId !== null) {
       const ch = sim.char(c.charId);
-      ch.alive = false;
       ch.captive = false;
+      // A ruler put to death: the crown passes on.
+      const ruled = sim.civs.find((x) => x.alive && x.chiefId === ch.id);
+      if (ruled) sim.killChief(ruled, 'at the hands of outlaws');
+      ch.alive = false;
       for (const civ of sim.civs) civ.heirIds = civ.heirIds.filter((id) => id !== ch.id);
       sim.emit({ kind: 'banditNews', tick: sim.tick, text: `No ransom came for ${ch.name} ${ch.family}, and the outlaws of ${camp.name} put them to death.` });
     } else camp.rogues += Math.floor(c.count / 2);

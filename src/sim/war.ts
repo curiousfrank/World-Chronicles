@@ -2904,9 +2904,12 @@ export class WarSystem {
         target.farms = target.fieldAt.length;
         if (war.camp) war.campFood = (war.campFood ?? 0) + CONFIG.farms.fieldYield * 0.5;
       }
-      const work = (this.siege.get(target.id) ?? 0) + attackers;
-      this.siege.set(target.id, work);
-      if (work >= target.population * w.captureShareOfPopulation * (CONFIG.keep.hold[target.keepLevel] ?? 1) || target.population <= 2) {
+      // The town falls only when the enemy holds its square and keep, with nobody left there to fight
+      // them, long enough. (Killing its leaders does not take it: the town fights on without them.)
+      const holding = attackers >= w.holdMin && defenders === 0;
+      const held = (this.siege.get(target.id) ?? 0) + (holding ? 1 : 0);
+      this.siege.set(target.id, held);
+      if (held >= this.holdNeed(target) || target.population <= 2) {
         this.capture(war, target);
       }
     }
@@ -3009,9 +3012,14 @@ export class WarSystem {
 
   /** How far along a siege is (0-1), for drawing. */
   siegeProgress(v: Village): number {
-    const work = this.siege.get(v.id) ?? 0;
-    return Math.min(1, work / Math.max(1, v.population * CONFIG.war.captureShareOfPopulation * (CONFIG.keep.hold[v.keepLevel] ?? 1)));
+    return Math.min(1, (this.siege.get(v.id) ?? 0) / this.holdNeed(v));
   }
+
+  /** Months the enemy must hold the square to take the town: longer with a keep to hold out in. */
+  private holdNeed(v: Village): number {
+    return Math.max(1, Math.round(CONFIG.war.holdMonths * (CONFIG.keep.hold[v.keepLevel] ?? 1)));
+  }
+
 
   private capture(war: War, v: Village, terms?: string): void {
     const sim = this.sim;

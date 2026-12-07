@@ -565,6 +565,7 @@ export const CONFIG = {
     newHeirChancePerYear: 0.15, // when the chief has fewer than 2 heirs
     parentAgeRange: [18, 48], // chiefs this age can gain a child heir
     crowdChiefAge: [22, 45], // age of a chief picked from the crowd
+    interregnumMonths: 12, // with no heir or hero left, the throne stands empty this long
   },
 
   traits: {
@@ -692,6 +693,8 @@ export const CONFIG = {
       wagonLoad: 60, // what a wagon carries, by weight...
       wagonWood: 12, // ...and the timber it takes to build one
       wagonGuards: 2, // soldiers who walk beside each wagon
+      reliefSightTiles: 18, // the plunderers hear of an enemy army this close...
+      reliefFear: 0.8, // ...and leave early if it is this big against them (bigger the sooner they arrived)
       packMen: 4, // with no wagon, this many soldiers carry the plunder home on their backs...
       carryEach: 5, // ...this much each
       wagonTilesPerMonth: 2.5,
@@ -769,7 +772,9 @@ export const CONFIG = {
     sallyCooldownMonths: 8, // after a sally fails, the town waits this long before trying again // a besieged town out of food this many months gives in
     siegeOutnumber: 2, // attackers must outnumber defenders near a village this many times over to besiege it
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
-    captureShareOfPopulation: 0.5, // months x attackers needed = this x village population
+    captureShareOfPopulation: 0.5, // (no longer used for capture: see holdMonths)
+    holdMonths: 2, // a town falls once the enemy has held its square (and keep) unopposed this many months (longer with a keep)
+    holdMin: 3, // soldiers it takes to hold the square
     sackedShare: 0.3, // share of people lost when a village is captured
     burnChancePerMonth: 0.25, // chance each month of siege that besiegers burn a hut
     cruelBurnBonus: 0.2, // ...more under a cruel chief

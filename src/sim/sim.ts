@@ -99,6 +99,8 @@ export interface Civ {
   villagesFounded: number;
   /** Living heroes of this people. */
   heroIds: number[];
+  /** The throne is empty until this tick (no heir or hero was left to take it). */
+  interregnumUntil?: number;
   /** Coins in the nation's treasury at the capital, filled by taxes. */
   treasury: number;
   /** The ruler's husband or wife, who reigns beside them as king or queen. */
@@ -510,6 +512,7 @@ export class Sim {
     this.bandits.monthly();
     this.patrols.monthly();
     this.royals.monthly();
+    for (const civ of this.civs) if (civ.alive && civ.interregnumUntil !== undefined && this.tick >= civ.interregnumUntil) this.endInterregnum(civ);
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
     this.tick++;
@@ -1220,15 +1223,18 @@ export class Sim {
   /** The chief dies; the oldest adult heir takes over, or the crowd picks someone. */
   killChief(civ: Civ, cause: string): void {
     const c = CONFIG.chiefs;
+    // No ruler to kill while the throne stands empty.
+    if (this.interregnum(civ)) return;
     const old = this.char(civ.chiefId);
     old.alive = false;
     const capital = this.village(civ.capitalId);
 
-    const adults = civ.heirIds.map((id) => this.char(id)).filter((h) => h.age >= c.adultAge);
+    const adults = civ.heirIds.map((id) => this.char(id)).filter((h) => h.alive && !h.captive && h.age >= c.adultAge);
     adults.sort((a, b) => b.age - a.age || a.id - b.id);
     let successor: Character;
     let newDynasty = false;
     let relation: string | null = null;
+    let contenders: Character[] = [];
     if (adults.length > 0) {
       successor = adults[0];
       civ.heirIds = civ.heirIds.filter((id) => id !== successor.id);
@@ -1236,10 +1242,31 @@ export class Sim {
       else if (successor.parentId !== null && successor.parentId === old.parentId) relation = successor.sex === 'f' ? 'sister' : 'brother';
       else relation = successor.sex === 'f' ? 'kinswoman' : 'kinsman';
     } else {
-      // No adult heir: a new chief from the crowd starts a new dynasty.
+      // No adult heir: the royal line is broken. The nation's heroes contend for the throne, and the
+      // most renowned (by fame, deeds and battles won) takes it, founding a new dynasty; the others may
+      // not accept it. With no hero living, a new chief rises from the crowd.
       // Child heirs of the old line lose their claim and leave history.
       civ.heirIds = [];
-      successor = this.newCharacter(makeFamilyName(this.rng, this.takenFamilies()), this.rng.int(c.crowdChiefAge[0], c.crowdChiefAge[1]), null);
+      const heroes = civ.heroIds.map((id) => this.characters.get(id)).filter((h): h is Character => !!h && h.alive && !h.captive && h.id !== old.id);
+      const worth = (h: Character) => (h.renown ?? 0) + (h.kills ?? 0) * 2 + (h.xp ?? 0) * 0.05;
+      heroes.sort((a, b) => worth(b) - worth(a) || a.id - b.id);
+      if (heroes.length > 0) {
+        successor = heroes[0];
+        // Now the ruler, no longer one of the nation's heroes, nor a governor of some town.
+        civ.heroIds = civ.heroIds.filter((id) => id !== successor.id);
+        const governed = this.governors.villageOf(successor.id);
+        if (governed) this.governors.forgetVillage(governed.id, true);
+        successor.renown = Math.max(successor.renown ?? 0, worth(successor));
+        for (const h of heroes.slice(1)) h.renown = Math.max(h.renown ?? 0, worth(h));
+        this.emit({ kind: 'roadNews', tick: this.tick, text: `With no heir of age left to ${civ.name}, its heroes contended for the throne${heroes.length > 1 ? ` (${heroes.slice(0, 3).map((h) => h.name).join(', ')})` : ''}. ${successor.name} ${successor.family}, the most renowned of them, took it.` });
+        if (heroes.length > 1) contenders = heroes.slice(1);
+      } else {
+        // Nobody left with any claim: the throne stands empty for a year before someone is raised to it.
+        civ.interregnumUntil = this.tick + CONFIG.chiefs.interregnumMonths;
+        civ.consortId = undefined;
+        this.emit({ kind: 'roadNews', tick: this.tick, text: `${old.name} ${old.family} of ${civ.name} died ${cause}, and no heir or hero was left alive to take the throne. The nation would be without a ruler for a year.` });
+        return;
+      }
       newDynasty = true;
     }
     civ.chiefId = successor.id;
@@ -1259,8 +1286,25 @@ export class Sim {
       relation,
       newDynasty,
     });
-    // A rival heir may not accept it.
+    // A rival heir (or a rival hero) may not accept it.
     if (adults.length > 1) this.loyalty.succession(civ, successor, adults.slice(1));
+    else if (contenders.length > 0) this.loyalty.succession(civ, successor, contenders);
+  }
+
+  /** Is the throne empty (the line and every hero gone), waiting a year for a new ruler? */
+  interregnum(civ: Civ): boolean {
+    return civ.interregnumUntil !== undefined && this.tick <= civ.interregnumUntil;
+  }
+
+  /** A year without a ruler is over: someone is raised up from among the people, founding a new line. */
+  private endInterregnum(civ: Civ): void {
+    const c = CONFIG.chiefs;
+    civ.interregnumUntil = undefined;
+    const successor = this.newCharacter(makeFamilyName(this.rng, this.takenFamilies()), this.rng.int(c.crowdChiefAge[0], c.crowdChiefAge[1]), null);
+    civ.chiefId = successor.id;
+    civ.chiefCount++;
+    this.marry(civ);
+    this.emit({ kind: 'roadNews', tick: this.tick, text: `After a year with nobody on the throne, the people of ${civ.name} raised up ${successor.name} ${successor.family} to rule them, the first of a new line.` });
   }
 
   /** A village leaves its people and becomes the capital of a new one, under a leader of its own. */

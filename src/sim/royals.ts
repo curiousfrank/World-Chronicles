@@ -334,9 +334,15 @@ export class RoyalSystem {
     }
     const soldier = foes.find((f) => f.kind === 'soldier')?.ref as { civId: number } | undefined;
     const home = sim.village(civ.capitalId);
-    if (sim.rng.chance(0.25)) {
-      ch.alive = false;
+    // A reigning ruler is never held for ransom: they fight to the last.
+    if (t.charId === civ.chiefId || sim.rng.chance(0.25)) {
       sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${who} was ambushed on the road and slain with the royal guard about them.` });
+      if (t.charId === civ.chiefId) sim.killChief(civ, 'ambushed on the road');
+      else {
+        ch.alive = false;
+        civ.heirIds = civ.heirIds.filter((id) => id !== ch.id);
+        if (civ.consortId === ch.id) civ.consortId = undefined;
+      }
     } else if (soldier) {
       sim.bandits.takePrisoner(soldier.civId, ch.id, civ.id, home?.id ?? t.homeId);
       sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${who} was caught on the road by the soldiers of ${sim.civ(soldier.civId)?.name ?? 'the enemy'} and taken prisoner.` });

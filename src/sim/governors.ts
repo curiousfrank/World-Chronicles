@@ -62,8 +62,8 @@ export class GovernorSystem {
         }
         continue;
       }
-      // Fell in battle: a new governor will be chosen.
-      if (!p.alive) {
+      // Fell in battle, or now sits on the throne: a new governor will be chosen.
+      if (!p.alive || sim.civs.some((c) => c.chiefId === p.id)) {
         this.byVillage.delete(vid);
         continue;
       }

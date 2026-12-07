@@ -311,7 +311,18 @@ export class SackSystem {
       sack.months++;
       const v = sim.village(sack.villageId);
       const looters = sim.war.soldiers.filter((s) => s.sackId === sack.id && s.hp > 0);
-      const finished = !v || looters.length === 0 || sack.months > K.maxMonths || (sack.houses.length === 0 && sack.works.length === 0 && looters.every((s) => s.lootAt === undefined));
+      let finished = !v || looters.length === 0 || sack.months > K.maxMonths || (sack.houses.length === 0 && sack.works.length === 0 && looters.every((s) => s.lootAt === undefined));
+      // Word of a relief army on its way: better to leave with what they have than lose it all, and their lives.
+      if (!finished && v) {
+        const foe = v.civId === sack.civId ? sim.war.enemyOf(sack.civId) : v.civId;
+        const coming = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && !s.routed && Math.hypot(s.x - v.x, s.y - v.y) < K.reliefSightTiles).length;
+        // The longer they stay, and the more they have already, the readier they are to go.
+        const greed = Math.max(0, 1 - sack.months / K.maxMonths);
+        if (coming >= looters.length * K.reliefFear * (0.5 + greed)) {
+          finished = true;
+          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Hearing that ${coming} soldiers of ${sim.civ(foe!)?.name ?? 'the enemy'} were coming to relieve ${v.name}, its plunderers loaded what they had taken and made off before they could be caught.` });
+        }
+      }
       // Load wagons from the heap in the square: a full one leaves now; at the end, every last scrap.
       if (v) this.loadWagons(sack, v, finished, looters);
       if (!finished) continue;
