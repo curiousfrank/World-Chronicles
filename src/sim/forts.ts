@@ -39,6 +39,8 @@ export interface WallTile {
   open: number;
   /** How open it was at the start of the month, for smooth drawing. */
   openPrev: number;
+  /** Part of an inner wall: the old line kept standing when the town built a new outer wall round it. */
+  inner?: boolean;
   /** Still going up: its builders raise it a little each month (the timber or stone is paid for). */
   rising?: boolean;
   /** When it was last struck, so nobody mends it while the fighting may come back. */
@@ -65,6 +67,8 @@ interface TownWorks {
   ring: number;
   /** Houses standing when the walls were last laid out; the wall hugs them. */
   houses: number;
+  /** The old wall line kept standing inside the new one: the houses it closes round. */
+  inner?: number;
 }
 
 export class FortSystem {
@@ -253,6 +257,17 @@ export class FortSystem {
       // The keep is the crown's own work now (Sim.buildKeep); walls no longer build one.
       const keep = !!old?.keep;
       const besieged = sim.war.besieged(v);
+      // Moving out, the town may keep its old wall standing as an inner wall: a second line to fall back on.
+      // Then the new outer wall is built whole, not from the old one's timber and stone.
+      let inner = old?.inner;
+      let extra = 0;
+      if (old && grow > 0 && inner === undefined && !besieged) {
+        const full = 8 * ring * (level === 2 ? f.stoneWallPerTile : f.palisadeWoodPerTile);
+        if (v.store[growGood] >= full * f.expandReserve && sim.rng.chance(f.keepInnerChance[level] ?? 0)) {
+          inner = old.houses;
+          extra = full - growCost;
+        }
+      }
       if (level === 0) {
         if (old) {
           this.works.delete(v.id);
@@ -260,7 +275,7 @@ export class FortSystem {
         }
         continue;
       }
-      if (old && old.level >= level && old.ring === ring && old.houses === houses && old.towers === towers && old.keep === keep) continue;
+      if (old && old.level >= level && old.ring === ring && old.houses === houses && old.towers === towers && old.keep === keep && old.inner === inner) continue;
       if (besieged && old) continue; // no building works under siege
       const now: TownWorks = {
         level: old ? (Math.max(old.level, level) as WallLevel) : level,
@@ -268,12 +283,13 @@ export class FortSystem {
         keep: keep || !!old?.keep,
         ring,
         houses,
+        inner,
       };
       this.works.set(v.id, now);
       changed = true;
       // Pay for the new works out of the store.
       if (now.level === 1 && !hadWall) v.store.wood -= length * f.palisadeWoodPerTile;
-      else if (old && grow > 0) v.store[growGood] -= growCost;
+      else if (old && grow > 0) v.store[growGood] -= growCost + extra;
       if (now.towers && !old?.towers) for (const [g, n] of Object.entries(towerCost)) (v.store as Record<string, number>)[g] -= n;
       if (now.level === 2 && !hadStone) v.store.stone -= f.stoneWallStone;
       // (Walls and towers bought in the same year can't take the store below empty.)
@@ -287,7 +303,11 @@ export class FortSystem {
       // Only the bigger works make the Chronicle: a capital's first palisade, stone walls, a keep.
       const worthTelling = what === 'stoneWalls' || what === 'keep' || (what === 'palisade' && civ?.capitalId === v.id);
       if (what && worthTelling && civ) sim.emit({ kind: 'fortBuilt', tick: sim.tick, villageName: v.name, civName: civ.name, what });
-      if (old && grow > 0 && civ && civ.capitalId === v.id) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${v.name} spent ${Math.round(growCost)} ${growGood} moving its walls out round ${outside} houses that had stood outside them.` });
+      if (old && grow > 0 && civ && (civ.capitalId === v.id || extra > 0)) {
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: extra > 0
+          ? `${v.name} spent ${Math.round(growCost + extra)} ${growGood} on a new outer wall round ${outside} houses that had stood outside, and kept its old wall standing within as an inner line of defence.`
+          : `${v.name} spent ${Math.round(growCost)} ${growGood} moving its walls out round ${outside} houses that had stood outside them.` });
+      }
     }
     if (changed) this.rebuild();
   }
@@ -493,22 +513,95 @@ export class FortSystem {
             }
           }
         }
+        // Inner walls: the old line a town kept when it built its new outer wall, inside the area.
+        const innerOf = new Map<number, Set<number>>();
+        for (const v of towns) {
+          const n = this.works.get(v.id)!.inner;
+          if (n === undefined) continue;
+          const core = new Set<number>();
+          const add = (tx: number, ty: number) => {
+            for (let y = ty - 1; y <= ty + 1; y++) for (let x = tx - 1; x <= tx + 1; x++) if (isIn(x, y)) core.add(y * W + x);
+          };
+          add(v.x, v.y);
+          for (let i = 0; i < n; i++) {
+            const [hx, hy] = houseSpot(sim, v, i);
+            add(Math.floor(hx), Math.floor(hy));
+          }
+          // No holes: anything the old line enclosed, by its bounding box and a flood from outside it.
+          let x0 = W, y0 = H, x1 = -1, y1 = -1;
+          for (const c of core) {
+            const cx = c % W;
+            const cy = (c - cx) / W;
+            x0 = Math.min(x0, cx); y0 = Math.min(y0, cy); x1 = Math.max(x1, cx); y1 = Math.max(y1, cy);
+          }
+          x0--; y0--; x1++; y1++;
+          const outside = new Set<number>();
+          const q: number[] = [];
+          for (let x = x0; x <= x1; x++) q.push(y0 * W + x, y1 * W + x);
+          for (let y = y0; y <= y1; y++) q.push(y * W + x0, y * W + x1);
+          for (let k = 0; k < q.length; k++) {
+            const c = q[k];
+            const cx = c % W;
+            const cy = (c - cx) / W;
+            if (cx < x0 || cx > x1 || cy < y0 || cy > y1 || outside.has(c) || core.has(c)) continue;
+            outside.add(c);
+            q.push(c - 1, c + 1, c - W, c + W);
+          }
+          for (let y = y0 + 1; y < y1; y++) for (let x = x0 + 1; x < x1; x++) if (!outside.has(y * W + x) && isIn(x, y)) core.add(y * W + x);
+          innerOf.set(v.id, core);
+          const inCore = (x: number, y: number) => core.has(y * W + x);
+          for (const c of core) {
+            const cx = c % W;
+            const cy = (c - cx) / W;
+            for (let dy = -1; dy <= 1; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                const x = cx + dx;
+                const y = cy + dy;
+                const k = y * W + x;
+                // Only within the outer wall, and not where the outer wall already stands.
+                if (core.has(k) || !isIn(x, y) || this.byTile.has(k) || !walkable(sim.world, x, y)) continue;
+                const inN = inCore(x, y - 1);
+                const inS = inCore(x, y + 1);
+                const inW = inCore(x - 1, y);
+                const inE = inCore(x + 1, y);
+                const ns = inN || inS;
+                const ew = inW || inE;
+                const corner = ns === ew;
+                const tower = corner && fort.towers;
+                const max = tower ? hp * f.towerShare : hp;
+                const old = before.get(k);
+                const t: WallTile = {
+                  x, y, corner, alongZ: ew && !ns, inX: inE ? 1 : inW ? -1 : 0, inY: inS ? 1 : inN ? -1 : 0, gate: false, tower, inner: true,
+                  hp: old ? Math.min(old.hp, max) : max * f.footingShare,
+                  maxHp: max,
+                  rising: old ? old.rising || old.maxHp < max : true,
+                  hitTick: old?.hitTick,
+                  open: 0,
+                  openPrev: 0,
+                };
+                fort.tiles.push(t);
+                this.byTile.set(k, { fort, tile: t });
+              }
+            }
+          }
+        }
         // Gates where the towns' main streets leave the walls, biggest towns first,
         // and never two gates close together.
-        const centres: [number, number][] = [];
+        const centres: [number, number, boolean][] = [];
         const byPos = new Map<number, WallTile>();
         for (const t of fort.tiles) byPos.set(t.y * W + t.x, t);
-        for (const v of [...towns].sort((p, q) => q.huts - p.huts || p.id - q.id)) {
+        for (const [v, innerLine] of [...towns].sort((p, q) => q.huts - p.huts || p.id - q.id).flatMap((v) => [[v, false], [v, true]] as [Village, boolean][])) {
+          if (innerLine && !innerOf.has(v.id)) continue;
           const ring = this.works.get(v.id)!.ring;
           for (const [dx, dy] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-            // Walk out along the street to the first wall.
+            // Walk out along the street to the first wall of the line (inner or outer) being gated.
             let hit: WallTile | undefined;
             for (let d = 1; d <= ring + 3 && !hit; d++) {
               const t = byPos.get((v.y + dy * d) * W + (v.x + dx * d));
-              if (t && !t.corner) hit = t;
+              if (t && !t.corner && !!t.inner === innerLine) hit = t;
             }
-            if (!hit || centres.some(([cx, cy]) => Math.abs(cx - hit!.x) + Math.abs(cy - hit!.y) < f.gateSpacing)) continue;
-            centres.push([hit.x, hit.y]);
+            if (!hit || centres.some(([cx, cy, il]) => il === innerLine && Math.abs(cx - hit!.x) + Math.abs(cy - hit!.y) < f.gateSpacing)) continue;
+            centres.push([hit.x, hit.y, innerLine]);
             for (const off of [-1, 0, 1]) {
               const t = byPos.get((hit.y + (dx === 0 ? 0 : off)) * W + (hit.x + (dx === 0 ? off : 0)));
               if (!t || t.corner) continue;

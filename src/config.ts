@@ -950,6 +950,8 @@ export const CONFIG = {
     expandMinOutside: 6, // a town thinks of moving its walls out once this many houses stand outside them...
     expandOutsideShare: 0.4, // ...and they are this share of the houses inside
     expandReserve: 1.5, // ...and only with this much more than the cost in store
+    keepInnerChance: [0, 0.3, 0.65], // moving out, a town may keep its old wall as an inner wall (palisade, stone),
+    // paying for the whole new outer wall instead of reusing the old one's timber and stone
     towerWood: 24, // watch towers on a palisade cost wood...
     towerStone: 32, // ...and on stone walls, stone
     stoneWallStone: 176, // stone a town uses to build its stone walls (needs Stone Walls)
