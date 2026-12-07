@@ -836,6 +836,16 @@ export const CONFIG = {
     /** Outlaws: camps of rogues who rob, raid, take captives and turn pirate. */
   bandits: {
     startRogues: 12,
+    partyTilesPerMonth: 2.5, // rogues on foot, off the roads
+    huntFrom: 8, // a camp with less than this many months of food sends hunters out
+    campForage: 0.4, // rogues idling at camp find this share of their own food: snares, nuts, a stolen hen
+    hunters: 4,
+    huntMonths: 3, // hunters stay out this long...
+    huntYield: 8, // ...and each brings back this many people's months of food for each month out
+    ambushMonths: 6, // a party lies in wait by a road this long
+    ambushShare: 0.4, // share of the rogues at the camp who go
+    ambushTiles: 2.5, // travellers passing this close to the ambush are set upon
+    raidShare: 0.75, // share of the rogues at the camp who go raiding
     robTiles: 6, // travellers passing this close to a camp may be robbed
     robChance: 0.25, // ...this likely each month, for a camp at full strength
     robFullAt: 12,
@@ -845,7 +855,7 @@ export const CONFIG = {
     joinChance: 0.3,
     leaveWhenHungry: 0.1, // share of the rogues who leave each month with no food
     foodPrice: 2, // coins a unit of food costs the outlaws
-    raidEveryMonths: 16,
+    raidEveryMonths: 12,
     raidFrom: 8, // a camp this big raids villages
     raidTiles: 25,
     villagersPerRogue: 6, // a village with this many people for each rogue may well drive them off

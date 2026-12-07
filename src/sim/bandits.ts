@@ -71,11 +71,39 @@ export interface Posse {
   phase?: 'arming' | 'out' | 'home';
 }
 
+/**
+ * Rogues out from their camp: hunters after game, a party lying in wait by a road, or raiders on their
+ * way to a village and back with what they took. They walk out, do their work, and walk home.
+ */
+export interface BanditParty {
+  id: number;
+  campId: number;
+  kind: 'hunt' | 'ambush' | 'raid';
+  n: number;
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  /** Where they are going: the hunting ground, the ambush spot, or the village. */
+  tx: number;
+  ty: number;
+  phase: 'out' | 'wait' | 'back';
+  /** Months left to wait at the spot. */
+  wait: number;
+  targetId?: number;
+  /** What they carry home. */
+  food: number;
+  loot: number;
+  captives: Captive[];
+}
+
 /** Prisoners held by a nation (taken in war), to be ransomed back. */
 interface Held {
   holderCivId: number;
   captive: Captive;
 }
+
+const b = () => CONFIG.bandits;
 
 const CAMP_NAMES = ['the Wolfshead', 'the Black Hollow', 'Crowsnest', 'the Red Wood', 'Gallows Hill', 'the Outlaws’ Den', 'Ravenscar', 'the Hidden Glen', 'Thornfell', 'the Broken Oak'];
 
@@ -83,6 +111,7 @@ export class BanditSystem {
   camps: BanditCamp[] = [];
   ships: PirateShip[] = [];
   posses: Posse[] = [];
+  parties: BanditParty[] = [];
   private held: Held[] = [];
   private nextId = 1;
   private robTold = new Map<number, number>();
@@ -102,7 +131,7 @@ export class BanditSystem {
       x: Math.floor(x) + 0.5,
       y: Math.floor(y) + 0.5,
       rogues: b.startRogues,
-      food: b.startRogues,
+      food: b.startRogues * 1.5,
       loot: 0,
       captives: [],
       raidIn: b.raidEveryMonths,
@@ -111,7 +140,7 @@ export class BanditSystem {
       grudge: new Map(),
     };
     this.camps.push(camp);
-    sim.emit({ kind: 'godPower', tick: sim.tick, text: `Outlaws made camp at ${camp.name}, ${sim.placeNear(x, y)}.` });
+    sim.emit({ kind: 'godPower', tick: sim.tick, text: `${camp.rogues} outlaws made camp at ${camp.name}, ${sim.placeNear(x, y)}. They will hunt the woods for food, lie in wait by the roads for traders, and raid villages without walls for grain, coin and captives to ransom.` });
     return camp;
   }
 
@@ -145,8 +174,10 @@ export class BanditSystem {
     for (const camp of this.camps) {
       this.rob(camp);
       this.recruit(camp);
-      // Eat; hungry rogues drift away.
-      camp.food -= camp.rogues * per;
+      this.hunt(camp);
+      this.ambush(camp);
+      // Eat; hungry rogues drift away. Those at camp find a little for themselves.
+      camp.food -= camp.rogues * per - this.atCamp(camp) * per * b.campForage;
       if (camp.food < 0) {
         camp.food = 0;
         camp.rogues -= Math.max(1, Math.floor(camp.rogues * b.leaveWhenHungry));
@@ -159,7 +190,8 @@ export class BanditSystem {
       }
       if (--camp.raidIn <= 0) {
         camp.raidIn = b.raidEveryMonths;
-        if (camp.rogues >= b.raidFrom) this.raid(camp);
+        // Raiders gather: if the hunters or the men by the road are still out, the raid waits for them.
+        if (camp.rogues >= b.raidFrom && !this.raid(camp)) camp.raidIn = 1;
       }
       if (--camp.ransomIn <= 0) {
         camp.ransomIn = b.ransomEveryMonths;
@@ -189,6 +221,7 @@ export class BanditSystem {
         camp.captives = [];
         camp.rogues = 0;
         this.ships = this.ships.filter((s) => s.campId !== camp.id);
+        this.parties = this.parties.filter((p) => p.campId !== camp.id);
         this.camps = this.camps.filter((c) => c !== camp);
         break;
       }
@@ -196,6 +229,7 @@ export class BanditSystem {
     // Camps with nobody left are abandoned; their captives walk home.
     for (const camp of this.camps) if (camp.rogues <= 0) this.breakUp(camp, null);
     this.camps = this.camps.filter((c) => c.rogues > 0);
+    this.moveParties();
     this.ransomHeld();
     this.sendPosses();
     this.movePosses();
@@ -208,16 +242,23 @@ export class BanditSystem {
 
   // ---------------------------------------------------------------- the camp's doings
 
-  /** Rogues lie in wait by the roads: traders passing close are robbed, and sometimes taken. */
+  /** Rogues at the camp fall on traders passing right by it. (Most robbing is done by parties out by the roads.) */
   private rob(camp: BanditCamp): void {
+    this.robAt(camp, camp.x, camp.y, b().ambushTiles, this.atCamp(camp));
+  }
+
+  /** Rogues waiting at a spot: traders passing close are robbed, and sometimes taken. */
+  private robAt(camp: BanditCamp, x: number, y: number, r: number, n: number): void {
     const sim = this.sim;
     const b = CONFIG.bandits;
-    const strength = Math.min(1, camp.rogues / b.robFullAt);
+    const strength = Math.min(1, n / (b.robFullAt / 2));
+    if (n <= 0) return;
     for (const c of sim.trade.caravans) {
-      if (Math.abs(c.x - camp.x) > b.robTiles || Math.abs(c.y - camp.y) > b.robTiles) continue;
+      if (this.gone.has(c)) continue;
+      if (Math.abs(c.x - x) > r || Math.abs(c.y - y) > r) continue;
       if (!sim.rng.chance(b.robChance * strength)) continue;
       if (sim.trade.fendOff(c, `outlaws from ${camp.name}`)) {
-        if (sim.rng.chance(0.5)) camp.rogues = Math.max(0, camp.rogues - 1);
+        if (sim.rng.chance(0.5)) this.lose1(camp, x, y);
         continue;
       }
       this.plunder(camp, c);
@@ -264,48 +305,69 @@ export class BanditSystem {
   }
 
   /** A raid on a nearby village with no walls: food, coins and people carried off. */
-  private raid(camp: BanditCamp): void {
+  private raid(camp: BanditCamp): boolean {
     const sim = this.sim;
     const b = CONFIG.bandits;
+    // They pick a village they can take: small and near, not one that will drive them off.
+    const n = Math.floor(this.atCamp(camp) * b.raidShare);
     let best: Village | null = null;
-    let bestD = b.raidTiles;
+    let bestScore = Infinity;
     for (const v of sim.villages) {
       if (sim.forts.fortOf(v)?.tiles.some((t) => !t.rising && t.hp > 0)) continue;
       const d = Math.hypot(v.x - camp.x, v.y - camp.y);
-      if (d < bestD) {
-        bestD = d;
+      if (d > b.raidTiles) continue;
+      const risk = v.population / (Math.max(1, n) * b.villagersPerRogue);
+      if (risk > 0.7) continue;
+      const score = risk + (d / b.raidTiles) * 0.3;
+      if (score < bestScore) {
+        bestScore = score;
         best = v;
       }
     }
-    if (!best) return;
-    // The villagers fight back: a raid on a big village may fail.
-    // A watch out on its round sees them coming.
-    const watch = sim.patrols.guarding(best) ? CONFIG.patrols.raidGuard : 0;
-    if (sim.rng.chance(Math.min(0.9, best.population / (camp.rogues * b.villagersPerRogue) + watch))) {
-      const lost = Math.max(1, Math.floor(camp.rogues * 0.15));
+    if (!best) return true;
+    if (this.parties.some((p) => p.campId === camp.id)) return false;
+    this.send(camp, 'raid', n, best.x + 0.5, best.y + 0.5, 0, best.id);
+    return true;
+  }
+
+  /** Raiders reach the village: the villagers fight back, and a raid on a big village may fail. A watch out on its round sees them coming. */
+  private raidArrives(camp: BanditCamp, p: BanditParty, v: Village): void {
+    const sim = this.sim;
+    const b = CONFIG.bandits;
+    const watch = sim.patrols.guarding(v) ? CONFIG.patrols.raidGuard : 0;
+    if (sim.rng.chance(Math.min(0.9, v.population / (p.n * b.villagersPerRogue) + watch))) {
+      const lost = Math.min(p.n, Math.max(1, Math.floor(p.n * 0.2)));
+      p.n -= lost;
       camp.rogues -= lost;
-      if ((this.robTold.get(-best.id) ?? -99) < sim.tick - 48) {
-        this.robTold.set(-best.id, sim.tick);
-        sim.emit({ kind: 'banditNews', tick: sim.tick, text: `Outlaws from ${camp.name} tried to raid ${best.name}, but the villagers drove them off and ${lost} of them were killed.` });
+      if ((this.robTold.get(-v.id) ?? -99) < sim.tick - 48) {
+        this.robTold.set(-v.id, sim.tick);
+        sim.emit({ kind: 'banditNews', tick: sim.tick, text: `Outlaws from ${camp.name} tried to raid ${v.name}, but the villagers drove them off${lost === 1 ? ', killing one of them' : ` and ${lost} of them were killed`}.` });
       }
       return;
     }
-    this.strike(camp, best, 'raided');
+    this.strike(camp, v, 'raided', p);
   }
 
-  private strike(camp: BanditCamp, v: Village, how: string): void {
+  private strike(camp: BanditCamp, v: Village, how: string, p?: BanditParty): void {
     const sim = this.sim;
     const b = CONFIG.bandits;
-    const food = Math.min(v.food * b.raidFoodShare, camp.rogues * 2);
+    const n = p?.n ?? camp.rogues;
+    const food = Math.min(v.food * b.raidFoodShare, n * 2);
     v.food -= food;
-    camp.food += food;
-    const coins = Math.min(v.coins * b.raidCoinShare, camp.rogues * 3);
+    const coins = Math.min(v.coins * b.raidCoinShare, n * 3);
     v.coins -= coins;
-    camp.loot += coins;
-    const taken = Math.min(v.population - 1, sim.rng.int(1, Math.max(1, Math.floor(camp.rogues / 6))));
-    if (taken > 0) {
-      v.population -= taken;
-      camp.captives.push({ charId: null, count: taken, civId: v.civId, homeId: v.id, ransom: b.ransomCommon * taken, refused: 0 });
+    const taken = Math.min(v.population - 1, sim.rng.int(1, Math.max(1, Math.floor(n / 6))));
+    const cap: Captive | null = taken > 0 ? { charId: null, count: taken, civId: v.civId, homeId: v.id, ransom: b.ransomCommon * taken, refused: 0 } : null;
+    if (taken > 0) v.population -= taken;
+    // Raiders on foot carry it home; pirates load it straight onto the ship.
+    if (p) {
+      p.food += food;
+      p.loot += coins;
+      if (cap) p.captives.push(cap);
+    } else {
+      camp.food += food;
+      camp.loot += coins;
+      if (cap) camp.captives.push(cap);
     }
     v.mood = Math.max(0, v.mood - 10);
     camp.grudge.set(v.civId, (camp.grudge.get(v.civId) ?? 0) + 3);
@@ -373,6 +435,9 @@ export class BanditSystem {
   private breakUp(camp: BanditCamp, by: string | null): void {
     for (const c of camp.captives) this.free(c);
     camp.captives = [];
+    // Rogues out from the camp scatter when they find it burned; whoever they carried off goes home.
+    for (const p of this.parties) if (p.campId === camp.id) for (const c of p.captives) this.free(c);
+    this.parties = this.parties.filter((p) => p.campId !== camp.id);
     for (const s of this.ships) if (s.campId === camp.id) s.path = [];
     this.ships = this.ships.filter((s) => s.campId !== camp.id);
     if (by) this.sim.emit({ kind: 'banditNews', tick: this.sim.tick, text: `Soldiers of ${by} stormed ${camp.name}, burned the outlaws' camp and freed the captives held there.` });
@@ -472,7 +537,7 @@ export class BanditSystem {
         continue;
       }
       // The fight at the camp.
-      const odds = p.soldiers / (p.soldiers + camp.rogues * b.rogueStrength);
+      const odds = p.soldiers / (p.soldiers + Math.max(1, this.atCamp(camp)) * b.rogueStrength);
       const civName = sim.civ(p.civId)?.name ?? '?';
       if (sim.rng.chance(odds)) {
         const lost = Math.floor(p.soldiers * (1 - odds) * 0.5);
@@ -494,6 +559,149 @@ export class BanditSystem {
     }
     this.camps = this.camps.filter((c) => c.rogues > 0);
     this.posses = this.posses.filter((p) => p.soldiers > 0);
+  }
+
+  // ---------------------------------------------------------------- parties out from the camp
+
+  /** Rogues at the camp now, not out hunting, robbing or raiding. */
+  atCamp(camp: BanditCamp): number {
+    let out = 0;
+    for (const p of this.parties) if (p.campId === camp.id) out += p.n;
+    return Math.max(0, camp.rogues - out);
+  }
+
+  private send(camp: BanditCamp, kind: BanditParty['kind'], n: number, tx: number, ty: number, wait: number, targetId?: number): void {
+    this.parties.push({ id: this.nextId++, campId: camp.id, kind, n, x: camp.x, y: camp.y, prevX: camp.x, prevY: camp.y, tx, ty, phase: 'out', wait, targetId, food: 0, loot: 0, captives: [] });
+  }
+
+  /** A rogue lost near a spot: from the party there if there is one, else from the camp. */
+  private lose1(camp: BanditCamp, x: number, y: number): void {
+    const p = this.parties.find((q) => q.campId === camp.id && Math.hypot(q.x - x, q.y - y) < 1);
+    if (p) p.n = Math.max(0, p.n - 1);
+    camp.rogues = Math.max(0, camp.rogues - 1);
+  }
+
+  /** Short of food: a few go out after game in the woods and meadows nearby. */
+  private hunt(camp: BanditCamp): void {
+    const sim = this.sim;
+    const B = b();
+    const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    if ((camp.raidIn <= 3 && camp.rogues >= B.raidFrom) || camp.food >= camp.rogues * per * B.huntFrom || this.parties.some((p) => p.campId === camp.id && p.kind === 'hunt')) return;
+    const n = Math.min(B.hunters, this.atCamp(camp) - 1);
+    if (n < 1) return;
+    const W = sim.world.width;
+    for (let tries = 0; tries < 12; tries++) {
+      const a = sim.rng.next() * Math.PI * 2;
+      const r = 3 + sim.rng.next() * 4;
+      const x = Math.floor(camp.x + Math.cos(a) * r);
+      const y = Math.floor(camp.y + Math.sin(a) * r);
+      if (x < 0 || y < 0 || x >= W || y >= sim.world.height) continue;
+      const t = sim.world.tiles[y * W + x];
+      if (t !== Tile.Forest && t !== Tile.Grassland) continue;
+      this.send(camp, 'hunt', n, x + 0.5, y + 0.5, B.huntMonths);
+      return;
+    }
+  }
+
+  /** A party goes to lie in wait by the nearest road, out of sight, for traders and tax carts. */
+  private ambush(camp: BanditCamp): void {
+    const sim = this.sim;
+    const B = b();
+    if (camp.raidIn <= 3 || this.parties.some((p) => p.campId === camp.id && p.kind === 'ambush')) return;
+    const n = Math.max(3, Math.floor(this.atCamp(camp) * B.ambushShare));
+    if (this.atCamp(camp) - n < 2) return;
+    const W = sim.world.width;
+    let best: Point | null = null;
+    let bd = Infinity;
+    const R = B.robTiles + 6;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const x = Math.floor(camp.x) + dx;
+      const y = Math.floor(camp.y) + dy;
+      if (x < 0 || y < 0 || x >= W || y >= sim.world.height || !sim.trade.isRoad(y * W + x) || sim.owner[y * W + x] > 0 && sim.village(sim.owner[y * W + x]) && Math.hypot(sim.village(sim.owner[y * W + x])!.x - x, sim.village(sim.owner[y * W + x])!.y - y) < 8) continue;
+      const d = dx * dx + dy * dy + sim.rng.next() * 6;
+      if (d < bd) {
+        bd = d;
+        best = { x, y };
+      }
+    }
+    if (!best) return;
+    // Off the road a little, behind the bushes.
+    const ox = Math.sign(camp.x - best.x - 0.5) * 0.6;
+    const oy = Math.sign(camp.y - best.y - 0.5) * 0.6;
+    this.send(camp, 'ambush', n, best.x + 0.5 + ox, best.y + 0.5 + oy, B.ambushMonths);
+  }
+
+  /** Parties walk out, do their work, and walk home with what they got. */
+  private moveParties(): void {
+    const sim = this.sim;
+    const B = b();
+    const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    for (const p of this.parties) {
+      p.prevX = p.x;
+      p.prevY = p.y;
+      const camp = this.camps.find((c) => c.id === p.campId);
+      if (!camp || p.n <= 0) {
+        p.n = 0;
+        continue;
+      }
+      if (p.phase === 'out') {
+        if (p.kind === 'raid') {
+          const v = sim.village(p.targetId ?? -1);
+          if (!v) {
+            p.phase = 'back';
+            continue;
+          }
+          p.tx = v.x + 0.5;
+          p.ty = v.y + 0.5;
+          if (this.walk(p, p.tx, p.ty, 2.5)) {
+            this.raidArrives(camp, p, v);
+            p.phase = 'back';
+          }
+          continue;
+        }
+        if (this.walk(p, p.tx, p.ty, 0.2)) p.phase = 'wait';
+        continue;
+      }
+      if (p.phase === 'wait') {
+        if (p.kind === 'hunt') p.food += p.n * per * B.huntYield;
+        if (p.kind === 'ambush') this.robAt(camp, p.x, p.y, B.ambushTiles, p.n);
+        if (--p.wait <= 0) p.phase = 'back';
+        continue;
+      }
+      // Home: what they carry goes into the camp's stores.
+      if (this.walk(p, camp.x, camp.y, 0.6)) {
+        camp.food += p.food;
+        camp.loot += p.loot;
+        camp.captives.push(...p.captives);
+        p.captives = [];
+        p.n = 0;
+      }
+    }
+    this.parties = this.parties.filter((p) => p.n > 0);
+  }
+
+  /** A step toward a spot, around water and cliffs. True once there. */
+  private walk(p: BanditParty, tx: number, ty: number, near: number): boolean {
+    const d = Math.hypot(tx - p.x, ty - p.y);
+    if (d <= near) return true;
+    const step = Math.min(d, b().partyTilesPerMonth);
+    const a0 = Math.atan2(ty - p.y, tx - p.x);
+    for (const da of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) {
+      const nx = p.x + Math.cos(a0 + da) * step;
+      const ny = p.y + Math.sin(a0 + da) * step;
+      if (!walkable(this.sim.world, Math.floor(nx), Math.floor(ny))) continue;
+      p.x = nx;
+      p.y = ny;
+      return Math.hypot(tx - p.x, ty - p.y) <= near;
+    }
+    // Stuck: they give up and head home (or, heading home, just get there).
+    if (p.phase === 'back') {
+      p.x = tx;
+      p.y = ty;
+      return true;
+    }
+    p.phase = 'back';
+    return false;
   }
 
   // ---------------------------------------------------------------- pirates

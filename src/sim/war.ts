@@ -99,6 +99,17 @@ export interface Column {
   done: boolean;
 }
 
+/**
+ * Can archers stand on this stretch of wall? Not one still going up (a footing, a half-built palisade):
+ * it keeps people out, but there is no walkway to shoot from. A palisade being rebuilt in stone stands
+ * as a palisade in the meantime, and still serves.
+ */
+function mountable(t: WallTile): boolean {
+  if (t.hp <= 0) return false;
+  if (!t.rising) return true;
+  return t.hp >= CONFIG.forts.palisadeHp * (t.tower ? CONFIG.forts.towerShare : 1);
+}
+
 export interface War {
   id: number;
   attackerId: number;
@@ -1660,7 +1671,7 @@ export class WarSystem {
     const fx = foes.reduce((a, o) => a + o.x, 0) / foes.length;
     const fy = foes.reduce((a, o) => a + o.y, 0) / foes.length;
     let t = s.wallGoal !== undefined ? sim.forts.at(s.wallGoal % W, Math.floor(s.wallGoal / W))?.tile : undefined;
-    if (!t || t.hp <= 0) {
+    if (!t || !mountable(t)) {
       const taken = new Set<number>();
       for (const o of this.soldiers) {
         if (o === s) continue;
@@ -1670,7 +1681,7 @@ export class WarSystem {
       let best: WallTile | undefined;
       let bd = Infinity;
       for (const c of fort.tiles) {
-        if (c.hp <= 0 || c.gate || taken.has(c.y * W + c.x)) continue;
+        if (!mountable(c) || c.gate || taken.has(c.y * W + c.x)) continue;
         if (!walkable(sim.world, c.x + c.inX, c.y + c.inY) || sim.forts.solid(c.x + c.inX, c.y + c.inY)) continue;
         const d = Math.hypot(c.x + 0.5 - fx, c.y + 0.5 - fy) + Math.hypot(c.x - s.x, c.y - s.y) * 0.3;
         if (d < bd) {
@@ -1718,6 +1729,8 @@ export class WarSystem {
     };
     // The wall under them gave way: they fall.
     if (!at || at.tile.hp <= 0) return down(CONFIG.forts.fallHurt);
+    // Battered down below what can be stood on: they climb down while they can.
+    if (!mountable(at.tile)) return down(0);
     if (!war || war.over || s.routed || s.state === 'return') return down(0);
     if (s.stunUntil >= this.substep) return true;
     const w = CONFIG.war;
@@ -2118,7 +2131,7 @@ export class WarSystem {
       const fort = v ? sim.forts.fortOf(v) : undefined;
       if (!v || !fort || !fort.towers) continue;
       for (const t of fort.tiles) {
-        if (!t.tower || t.hp <= 0) continue;
+        if (!t.tower || !mountable(t)) continue; // an unfinished tower has no one up top
         const probe = { x: t.x + 0.5, y: t.y + 0.5, civId: v.civId } as Soldier;
         const foe = this.nearestEnemy(probe, grid, w.towerRange);
         if (!foe || foe.civId !== war.attackerId) continue;
