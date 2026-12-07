@@ -906,7 +906,7 @@ export const CONFIG = {
 
   // Forests: woodcutters fell them; left alone they grow back.
   forests: {
-    woodPerTile: 7.5, // timber standing on a forest tile (2-3 trees drawn, so about 2.5-4 wood a tree)
+    woodPerTile: 15, // timber standing on a forest tile (2-3 trees drawn, so 5-7 wood a tree)
     regrowPerYear: 2, // (the original rate) a forest tile thickens again this much a year, up to the full amount
     regrowAfterYears: 40, // a felled tile nobody lives on turns back to forest after about this long...
     regrowChancePerYear: 0.03, // ...with this chance each year once it has been that long

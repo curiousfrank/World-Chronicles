@@ -773,7 +773,8 @@ export class Sim {
       // (A newly founded village is still putting up its first huts: its people wait for them.)
       const settling = this.tick - v.foundedTick < m.settleYears * CONFIG.time.ticksPerYear;
       const homeless = settling ? 0 : Math.max(0, v.population - Math.floor(room * (1 + m.crowdMax)));
-      if (v.population <= room || v.population < 20 || (v.mood >= m.leaveBelowMood && homeless === 0)) continue;
+      // (Even a hamlet's homeless go: with no timber to mend its roofs, nobody can stay.)
+      if (v.population <= room || (homeless === 0 && (v.population < 20 || v.mood >= m.leaveBelowMood))) continue;
       const share = v.mood < m.leaveBelowMood ? m.leaveSharePerYear * Math.min(1, (m.leaveBelowMood - v.mood) / 20) : 0;
       let n = Math.min(v.population - room, Math.max(homeless, Math.ceil(v.population * share)));
       if (n <= 0) continue;

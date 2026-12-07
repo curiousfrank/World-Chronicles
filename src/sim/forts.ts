@@ -81,6 +81,9 @@ export class FortSystem {
   /** Tile index -> wall tile, for blocking movement. */
   private byTile = new Map<number, { fort: Fort; tile: WallTile }>();
   private nextFortId = 1;
+  /** Walled areas whose gates the plunderers of a sacked town hold, until this month. */
+  private heldUntil = new Map<number, number>();
+
   /** Walled areas whose people are sallying out: their gates open for them even with enemies near. */
   readonly sallying = new Set<number>();
   /** Goes up whenever any wall is built, moved or broken, so march maps are redrawn. */
@@ -178,11 +181,25 @@ export class FortSystem {
   gates(soldiers: readonly { x: number; y: number; civId: number; hp: number }[]): void {
     const g = CONFIG.forts;
     for (const f of this.forts.values()) {
-      // A town that has fallen and is being sacked: its gates stand open.
+      // A town that has yielded: its gates stand open.
       const fallen = f.villageIds.some((id) => {
         const v = this.sim.village(id);
-        return !!v && (!!this.sim.war.sacks.of(v) || this.sim.war.yielded(v));
+        return !!v && this.sim.war.yielded(v);
       });
+      // A town being sacked: the plunderers hold its gates, and open and shut them for their own,
+      // until the last of them has marched out. Then the gates are the town's again.
+      let keeper = f.civId;
+      for (const id of f.villageIds) {
+        const v = this.sim.village(id);
+        if (!v) continue;
+        const reach = f.tiles.reduce((m, t) => Math.max(m, Math.hypot(t.x - v.x, t.y - v.y)), 0);
+        const sack = this.sim.war.sacks.sacks.find((s) => s.villageId === id);
+        if (!sack) continue;
+        // Plunderers still within the walls; the last of them have a month to march out through the gate.
+        const inside = soldiers.some((s) => s.civId === sack.civId && s.hp > 0 && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) < Math.max(3, reach - 0.8));
+        if (!sack.done || inside) this.heldUntil.set(f.id, this.sim.tick + 1);
+        if (!sack.done || inside || this.sim.tick <= (this.heldUntil.get(f.id) ?? -1)) keeper = sack.civId;
+      }
       for (const t of f.tiles) {
         if (!t.gate || t.hp <= 0) continue;
         if (fallen) {
@@ -199,11 +216,11 @@ export class FortSystem {
           const dy = s.y - cy;
           if (Math.abs(dx) > g.gateEnemyTiles || Math.abs(dy) > g.gateEnemyTiles) continue;
           const d = Math.hypot(dx, dy);
-          if (s.civId === f.civId) {
+          if (s.civId === keeper) {
             if (d <= g.gateCallTiles) friend = true;
           } else if (d <= g.gateEnemyTiles) foe = true;
         }
-        if (friend && (!foe || this.sallying.has(f.id))) t.open = Math.min(1, t.open + g.gateOpenPerSubstep);
+        if (friend && (!foe || (keeper === f.civId && this.sallying.has(f.id)))) t.open = Math.min(1, t.open + g.gateOpenPerSubstep);
         else t.open = Math.max(0, t.open - (foe ? 1 : g.gateOpenPerSubstep));
       }
     }
