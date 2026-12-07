@@ -101,7 +101,7 @@ export const CONFIG = {
     // ranged: shoots (range in tiles); kit: what one soldier's gear costs, once.
     classes: {
       spear: { name: 'spearmen', tech: null, hp: 8, damage: [1, 3], pace: 1, kit: { wood: 1 } },
-      archer: { name: 'archers', tech: 'archery', hp: 6, damage: [1, 2], pace: 1, ranged: 4.5, kit: { wood: 2 } },
+      archer: { name: 'archers', tech: 'archery', hp: 6, damage: [1, 2], pace: 1, ranged: 3, kit: { wood: 2 } },
       sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { iron: 1, wood: 1 } },
       pike: { name: 'pikemen', tech: 'bronze', hp: 9, damage: [1, 3], pace: 0.9, kit: { wood: 3 } },
       horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1 } },
@@ -650,7 +650,7 @@ export const CONFIG = {
     archerFalloff: 0.2, // ...minus this much at the longest range
     arrowDamage: [1, 2],
     archerMeleeDamage: 0.5, // archers are poor at hand-to-hand fighting
-    towerRange: 5, // towers on a besieged town's walls shoot this far
+    towerRange: 4.5, // towers on a besieged town's walls shoot this far
     towerHit: 0.35,
 
     ringTiles: 3, // besiegers who box a town in stand this far outside its walls
@@ -970,11 +970,26 @@ export const CONFIG = {
     engineLingerSubsteps: 12, // a finished or stuck engine is left standing this long
   },
 
+  // Town watches: a few armed townsfolk walking a round of the outskirts, fields and work camps.
+  patrols: {
+    men: 2, // walk each round...
+    extraManFrom: 200, // ...one more from a town this big (and one more with barracks)
+    minPeople: 40, // towns smaller than this keep no watch
+    alwaysFrom: 120, // from this size a town keeps a watch anyway; smaller ones only with outlaws near
+    outlawTiles: 30, // outlaw camps this close make a town keep a watch
+    dutyMonths: 12, // months of wages paid up front for a watch
+    beatTurns: 0.45, // a watch walks this share of the way round the town, then back
+    restMonths: 4, // months before the next watch goes out
+    wagePerManMonth: 0.15, // coins, paid up front from the town's purse
+    tilesPerMonth: 3.5,
+    raidGuard: 0.35, // a watch out on its round makes an outlaw raid this much more likely to be driven off
+  },
+
   // A siege of a walled town. The besiegers do not throw themselves at the walls: they camp out of bowshot,
   // ring the town with their own palisade so nothing gets in, build rams and siege towers (and catapults,
   // once they know how), and only then storm, through a breach or over the wall.
   siege: {
-    safeTiles: 7.5, // besiegers keep this far outside the walls until they storm (wall archers reach 6, towers 5)
+    safeTiles: 6, // besiegers keep this far outside the walls until they storm (wall archers reach 4.5, crossbows 5, towers 4.5)
     linesWorkPerTile: 0.6, // soldier-months to raise one tile of the siege palisade round the town
     engineShare: 0.4, // share of the besiegers' work that goes on engines (the rest digs the lines)
     ramWork: 30, // soldier-months to build a battering ram
@@ -983,7 +998,7 @@ export const CONFIG = {
     maxRams: 1,
     maxTowers: 2,
     maxCatapults: 2,
-    catapultRange: 9, // catapults lob stones from this far: beyond the archers on the walls
+    catapultRange: 7, // catapults lob stones from this far: beyond the archers on the walls
     catapultHit: 0.55,
     catapultDamage: [10, 16] as [number, number],
     stormOutnumber: 4, // with this many times the defenders, they storm at once with ladders

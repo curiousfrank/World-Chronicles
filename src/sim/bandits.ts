@@ -67,6 +67,8 @@ export interface Posse {
   prevX: number;
   prevY: number;
   fromId: number;
+  /** arming: a month at home taking up arms; out: marching on the camp; home: walking back to disarm. */
+  phase?: 'arming' | 'out' | 'home';
 }
 
 /** Prisoners held by a nation (taken in war), to be ransomed back. */
@@ -260,7 +262,9 @@ export class BanditSystem {
     }
     if (!best) return;
     // The villagers fight back: a raid on a big village may fail.
-    if (sim.rng.chance(Math.min(0.8, best.population / (camp.rogues * b.villagersPerRogue)))) {
+    // A watch out on its round sees them coming.
+    const watch = sim.patrols.guarding(best) ? CONFIG.patrols.raidGuard : 0;
+    if (sim.rng.chance(Math.min(0.9, best.population / (camp.rogues * b.villagersPerRogue) + watch))) {
       const lost = Math.max(1, Math.floor(camp.rogues * 0.15));
       camp.rogues -= lost;
       if ((this.robTold.get(-best.id) ?? -99) < sim.tick - 48) {
@@ -402,7 +406,7 @@ export class BanditSystem {
         const n = Math.min(Math.floor(from.population * b.posseShare), Math.ceil(camp.rogues * b.posseOdds));
         if (n < Math.ceil(camp.rogues * 0.8)) continue; // not enough men to risk it
         from.population -= n;
-        this.posses.push({ id: this.nextId++, civId, campId: camp.id, soldiers: n, x: from.x + 0.5, y: from.y + 0.5, prevX: from.x + 0.5, prevY: from.y + 0.5, fromId: from.id });
+        this.posses.push({ id: this.nextId++, civId, campId: camp.id, soldiers: n, x: from.x + 0.5, y: from.y + 0.5, prevX: from.x + 0.5, prevY: from.y + 0.5, fromId: from.id, phase: 'arming' });
         const gov = sim.governors.person(from);
         sim.emit({ kind: 'banditNews', tick: sim.tick, text: `${gov ? `${gov.name} ${gov.family}, governor of ${from.name},` : sim.civ(civId)?.name ?? '?'} sent ${n} soldiers to root out the outlaws of ${camp.name}.` });
         break;
@@ -418,12 +422,27 @@ export class BanditSystem {
       p.prevY = p.y;
       const camp = this.camps.find((c) => c.id === p.campId);
       const home = sim.village(p.fromId);
-      if (!camp) {
-        // Nothing left to fight: home.
-        if (home) {
-          home.population += p.soldiers;
+      // First they take up arms at home.
+      if (p.phase === 'arming') {
+        p.phase = 'out';
+        continue;
+      }
+      // Nothing left to fight, or the fight is over: they walk home, lay down their arms and go back to work.
+      if (!camp || p.phase === 'home') {
+        p.phase = 'home';
+        if (!home) {
           p.soldiers = 0;
+          continue;
         }
+        const dh = Math.hypot(home.x + 0.5 - p.x, home.y + 0.5 - p.y);
+        if (dh > 1) {
+          const step = Math.min(dh, b.posseTilesPerMonth);
+          p.x += ((home.x + 0.5 - p.x) / dh) * step;
+          p.y += ((home.y + 0.5 - p.y) / dh) * step;
+          continue;
+        }
+        home.population += p.soldiers;
+        p.soldiers = 0;
         continue;
       }
       const d = Math.hypot(camp.x - p.x, camp.y - p.y);
@@ -452,10 +471,9 @@ export class BanditSystem {
         camp.rogues = Math.max(1, camp.rogues - Math.floor(lost * 0.5));
         p.soldiers -= lost;
         sim.emit({ kind: 'banditNews', tick: sim.tick, text: `The soldiers of ${civName} sent against ${camp.name} were beaten back; ${lost} of them did not come home.` });
-        this.posses = this.posses.filter((q) => q !== p);
       }
-      if (home) home.population += p.soldiers;
-      p.soldiers = 0;
+      // The survivors march home.
+      p.phase = 'home';
     }
     this.camps = this.camps.filter((c) => c.rogues > 0);
     this.posses = this.posses.filter((p) => p.soldiers > 0);

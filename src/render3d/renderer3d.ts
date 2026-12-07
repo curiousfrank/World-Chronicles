@@ -690,7 +690,7 @@ export class Renderer3D {
     // Work sites, fields and pastures reach well past the town, so look further out for their villages.
     const reach = Math.max(120, 14 * this.camera.tilePx);
     for (const vil of sim.villages) if (this.onScreen(vil.x + 0.5, vil.y + 0.5, reach)) this.addWorkSites(sim, vil);
-    for (const vil of visibleVillages) this.addVillagers(sim, vil);
+    for (const vil of visibleVillages) this.addVillagers(vil);
     this.addOutposts(sim);
     // Walls whose town is off screen can still reach into view.
     for (const fort of sim.forts.forts.values()) {
@@ -719,6 +719,7 @@ export class Renderer3D {
     }
     this.chiefSpots.clear();
     this.addWar(sim);
+    for (const vil of sim.villages) this.addPatrol(sim, vil);
     this.addChiefs(sim);
     this.cubes.end();
     this.glow.end();
@@ -2313,13 +2314,12 @@ export class Renderer3D {
     });
   }
 
-  private addVillagers(sim: Sim, vil: Village): void {
+  private addVillagers(vil: Village): void {
     const actors = this.actors.actors(vil.id);
     const carriers = this.actors.carriers(vil.id);
     this.circlesDrawn += actors.length + carriers.length;
     for (const c of carriers) if (c.state !== 'home') this.addCarrier(c, vil.color);
     for (const c of this.actors.carts(vil.id)) this.addHaulCart(c, vil.color);
-    this.addPatrol(sim, vil);
     for (const a of actors) {
       if (a.state === 'atHome') continue;
       this.addActor(a, vil.color, this.moodFace(vil.mood));
@@ -2337,19 +2337,33 @@ export class Renderer3D {
     return CONFIG.voxel.figureTiles * this.camera.tilePx >= CONFIG.people.facesFromFigurePx;
   }
 
-  /** A pair of watchmen walking a slow round of the outskirts, where houses and fields lie outside the walls. */
+  /**
+   * The town watch: armed townsfolk taking up their spears at the square, walking out through the
+   * gate and round the outskirts and work camps in single file, then back in to lay them down.
+   */
   private addPatrol(sim: Sim, vil: Village): void {
-    if (sim.forts.outskirts(vil) <= 0 || vil.alarm > 0.3) return;
-    const r = townSpread(sim, vil) + 0.6;
     const t = performance.now() / 1000;
-    const pace = this.walkSpeed > 0 ? 0.05 : 0;
+    const fr = this.tickFraction;
     const s = this.figSize('soldier');
-    for (let k = 0; k < 2; k++) {
-      const a = t * pace + vil.id + k * 0.09;
-      const x = vil.x + 0.5 + Math.cos(a) * r;
-      const z = vil.y + 0.5 + Math.sin(a) * r;
-      const yaw = Math.atan2(-Math.sin(a), Math.cos(a));
-      addFigure(this.cubes, x, this.groundAt(x, z), z, yaw, s, vil.color, { role: 'soldier', moving: pace > 0, phase: t * 7 + k });
+    for (const p of sim.patrols.patrols) {
+      if (p.villageId !== vil.id) continue;
+      const x = p.prevX + (p.x - p.prevX) * fr;
+      const z = p.prevY + (p.y - p.prevY) * fr;
+      if (!this.onScreen(x, z)) continue;
+      const still = p.phase === 'arming' || p.phase === 'disarming';
+      const dx = p.x - p.prevX;
+      const dz = p.y - p.prevY;
+      const moving = !still && this.walkSpeed > 0 && Math.hypot(dx, dz) > 0.01;
+      const yaw = moving ? Math.atan2(dx, dz) : (p.id * 1.7) % (Math.PI * 2);
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      for (let k = 0; k < p.men; k++) {
+        // Walking: in single file. At the square: in a little knot, half of them still getting their kit on.
+        const px = still ? x + Math.cos(k * 2.1 + p.id) * 0.35 : x - fx * k * 0.32;
+        const pz = still ? z + Math.sin(k * 2.1 + p.id) * 0.35 : z - fz * k * 0.32;
+        const role = still && k >= p.men / 2 ? 'idle' : k === p.men - 1 && p.men >= 3 ? 'archer' : 'soldier';
+        addFigure(this.cubes, px, this.groundAt(px, pz), pz, still ? yaw + k * 1.3 : yaw, s, vil.color, { role, moving, phase: t * 7 + k, female: (p.id * 7 + k * 13) % 10 < 3, hair: HAIR_COLOURS[(p.id * 3 + k) % HAIR_COLOURS.length] });
+      }
     }
   }
 

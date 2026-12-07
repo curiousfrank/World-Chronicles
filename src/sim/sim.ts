@@ -11,6 +11,7 @@ import { TILE_NAMES, Tile } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { FireSystem } from './fire';
+import { PatrolSystem } from './patrols';
 import { BanditSystem } from './bandits';
 import { WarSystem, pairKey } from './war';
 import { FortSystem } from './forts';
@@ -262,6 +263,7 @@ export class Sim {
   readonly war: WarSystem;
   readonly fire: FireSystem;
   readonly bandits: BanditSystem;
+  readonly patrols: PatrolSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
   readonly outposts: OutpostSystem;
@@ -361,6 +363,7 @@ export class Sim {
     this.buildings = new BuildingSystem(this);
     this.fire = new FireSystem(this);
     this.bandits = new BanditSystem(this);
+    this.patrols = new PatrolSystem(this);
   }
 
   /**
@@ -468,6 +471,7 @@ export class Sim {
     this.war.monthly();
     this.trade.monthly();
     this.bandits.monthly();
+    this.patrols.monthly();
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
     this.tick++;
@@ -751,7 +755,7 @@ export class Sim {
     // People hiding from a battle nearby don't work the fields.
     const out = 1 - v.alarm;
     // Scholars at their books don't work the fields.
-    const workers = Math.max(0, v.population * e.workingShare - this.scholarsIn(v)) * out;
+    const workers = Math.max(0, v.population * e.workingShare - this.scholarsIn(v) - this.patrols.away(v)) * out;
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food;
     const t = CONFIG.tech;
