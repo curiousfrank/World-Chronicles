@@ -3,6 +3,7 @@
 
 import { CONFIG } from '../config';
 import { townLots } from './town';
+import { fieldTiles } from './sites';
 import { OutpostSystem } from './outposts';
 import { Rng } from './rng';
 import { generateWorld, tileAt, walkable, type World } from './world';
@@ -139,6 +140,9 @@ export interface Village {
   alarm: number;
   /** Coins in the village purse. */
   coins: number;
+  /** Fields it has made (each one tile of fertile land), and work done on the next. */
+  farms: number;
+  farmWork: number;
   /** Its haul carts have a horse team: loads reach town faster. */
   horseCart?: boolean;
 }
@@ -663,7 +667,37 @@ export class Sim {
       const blockaded = foe !== null && this.war.navy.ships.some((s) => s.civId === foe && Math.abs(s.x - v.x) < CONFIG.sea.blockadeTiles && Math.abs(s.y - v.y) < CONFIG.sea.blockadeTiles);
       seaOut = blockaded ? 0 : Math.max(out, CONFIG.sea.besiegedFishShare);
     }
-    return Math.min(v.landFood * factor * farming * out, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food * out + fish * seaOut + this.animals.tameFood(v) - this.animals.fodder(v);
+    // Fields give the most; the wild land still gives a little to foragers. Only so many hands to work them.
+    return Math.min(this.fieldFood(v) + v.landFood * CONFIG.farms.forageShare, workers * e.foodPerWorker) * factor * farming * out + this.animals.hunt(v).food * out + fish * seaOut + this.animals.tameFood(v) - this.animals.fodder(v);
+  }
+
+  /** Food a year a village's fields give, before bonuses: a set yield per field, less in drought. */
+  fieldFood(v: Village): number {
+    const F = CONFIG.farms;
+    const W = this.world.width;
+    let n = 0;
+    for (const t of fieldTiles(this, v)) n += this.inDrought(t % W, Math.floor(t / W)) ? F.droughtShare : 1;
+    return n * F.fieldYield;
+  }
+
+  /** Clear and plough new fields when the old ones will not feed everyone (and the herds) with room to grow. */
+  private makeFields(v: Village): void {
+    const F = CONFIG.farms;
+    const e = CONFIG.economy;
+    const need = (v.population * e.foodEatenPerPerson + this.animals.fodder(v)) * F.wantFoodShare - v.landFood * F.forageShare;
+    const have = fieldTiles(this, v).length;
+    if (have * F.fieldYield >= need || v.farms >= F.maxFields) {
+      v.farmWork = 0;
+      return;
+    }
+    // Is there fertile land left for another field?
+    if (have < v.farms || fieldTiles(this, v, v.farms + 1).length <= v.farms) return;
+    const wood = v.store.wood >= F.woodPerField;
+    v.farmWork += Math.max(1, v.population * F.clearShare) * (1 - v.alarm) * (wood ? 1 : F.noWoodSpeed);
+    if (v.farmWork < F.workPerField) return;
+    v.farmWork -= F.workPerField;
+    if (wood) v.store.wood -= F.woodPerField;
+    v.farms++;
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */
@@ -673,6 +707,7 @@ export class Sim {
 
     this.resources.monthly(v);
     this.buildings.monthly(v);
+    this.makeFields(v);
 
     // Food.
     const produced = this.foodProduced(v);
@@ -1108,6 +1143,8 @@ export class Sim {
       deathsThisYear: 0,
       surplus: 0,
       landFood: 0,
+      farms: CONFIG.farms.startFarms,
+      farmWork: 0,
       peakPopulation: population,
       surplusYears: 0,
       lastSettlersTick: -Infinity,

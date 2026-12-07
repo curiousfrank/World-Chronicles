@@ -5,6 +5,7 @@
 // Work sites sit outside the town: the woodcutters' camp at a forest tile past
 // the edge of the houses, quarries and mines on their deposits.
 
+import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import type { Ore } from './resources';
 import { Tile } from './tiles';
@@ -111,24 +112,43 @@ function nearGrass(sim: Sim, v: Village, beyond: number, skip: Set<number>, orDe
 
 const fieldCache = new Map<number, { key: string; tiles: number[] }>();
 
-/** Farm field tiles: grass just outside town, more of them for a bigger village. */
-export function fieldTiles(sim: Sim, v: Village): number[] {
+/**
+ * Farm field tiles: one for each field the village has made, on fertile grassland
+ * just past its houses (never sand, forest or rock). Fewer when it runs out of good land.
+ */
+export function fieldTiles(sim: Sim, v: Village, want: number = v.farms): number[] {
   const spread = townSpread(sim, v);
-  const n = Math.min(12, 2 + Math.floor(v.population / 60));
+  const n = Math.min(CONFIG.farms.maxFields, Math.max(0, Math.floor(want)));
   const key = `${sim.claimVersion}|${Math.round(spread)}|${n}`;
   const c = fieldCache.get(v.id);
   if (c && c.key === key) return c.tiles;
-  const tiles: number[] = [];
-  const skip = new Set<number>();
-  // Keep the pasture's tile clear.
+  // Grassland past the houses, on the village's own land or open land nobody holds,
+  // and nearer this village than any other: the nearest first.
+  const W = sim.world.width;
+  const H = sim.world.height;
   const p = pastureTile(sim, v);
-  if (p >= 0) skip.add(p);
-  for (let k = 0; k < n; k++) {
-    const i = nearGrass(sim, v, spread + 0.8, skip);
-    if (i < 0) break;
-    tiles.push(i);
-    skip.add(i);
+  const R = Math.ceil(spread) + CONFIG.farms.reachTiles;
+  const found: [number, number][] = [];
+  for (let y = Math.max(0, v.y - R); y <= Math.min(H - 1, v.y + R); y++) {
+    for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
+      const i = y * W + x;
+      if (i === p || sim.world.tiles[i] !== Tile.Grassland) continue;
+      const own = sim.owner[i];
+      if (own !== 0 && own !== v.id) continue;
+      const d = Math.hypot(x - v.x, y - v.y);
+      if (d < spread + 0.8 || d > R) continue;
+      let mine = true;
+      for (const o of sim.villages) {
+        if (o !== v && Math.hypot(o.x - x, o.y - y) < d) {
+          mine = false;
+          break;
+        }
+      }
+      if (mine) found.push([i, d + (own === v.id ? 0 : 0.5)]);
+    }
   }
+  found.sort((a, b) => a[1] - b[1]);
+  const tiles = found.slice(0, n).map(([i]) => i);
   fieldCache.set(v.id, { key, tiles });
   return tiles;
 }

@@ -2230,8 +2230,15 @@ export class WarSystem {
       // Besiegers set roofs alight. A cruel chief burns more readily.
       const atkCiv = sim.civ(war.attackerId);
       const cruel = atkCiv && sim.char(atkCiv.chiefId).trait === 'cruel';
-      if (target.huts > 0 && sim.rng.chance(w.burnChancePerMonth + (cruel ? w.cruelBurnBonus : 0))) {
-        this.burn(target, 1, war);
+      // Houses outside the walls are easy pickings: looted and burned first, and far more often.
+      const outskirts = sim.forts.outskirts(target);
+      if (target.huts > 0 && sim.rng.chance(w.burnChancePerMonth + (cruel ? w.cruelBurnBonus : 0) + (outskirts > 0 ? w.outskirtBurnChance : 0))) {
+        this.burn(target, outskirts > 0 ? Math.min(outskirts, w.outskirtBurnHouses) : 1, war);
+      }
+      // Fields round the town are trampled, grazed bare by the horses, or fired: the crop feeds the besiegers.
+      if (target.farms > 0 && sim.rng.chance(CONFIG.farms.trampleChance)) {
+        target.farms--;
+        if (war.camp) war.campFood = (war.campFood ?? 0) + CONFIG.farms.fieldYield * 0.5;
       }
       const work = (this.siege.get(target.id) ?? 0) + attackers;
       this.siege.set(target.id, work);

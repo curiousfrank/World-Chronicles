@@ -266,6 +266,23 @@ export const CONFIG = {
     footLoadShare: 0.5, // a trader with no horse to ride and pack carries only this share of a full load
   },
 
+  // Farms: food comes from fields, one tile each, on fertile grassland. Each gives a set yield, so a town
+  // must make enough fields to feed its people (and more to grow), and its land runs out.
+  farms: {
+    startFarms: 3, // settlers clear this many fields when they found a village
+    fieldYield: 12, // food a year from one field, before farming tech, windmills and the chief
+    forageShare: 0.25, // what people still forage, hunt and gather from the wild land (share of its old worth)
+    woodPerField: 4, // fences and a plough for each new field...
+    workPerField: 8, // ...and worker-months to clear and plough it
+    clearShare: 0.04, // share of people clearing new fields when more are needed
+    noWoodSpeed: 0.5, // without wood, fields are cleared at this speed (and cost nothing)
+    wantFoodShare: 1.6, // fields are made until they grow this share of what people and herds eat
+    droughtShare: 0.4, // a field in drought gives this share
+    maxFields: 90,
+    reachTiles: 7, // fields lie at most this far past the houses
+    trampleChance: 0.35, // each month of siege, besiegers trample or burn a field outside the walls
+  },
+
   // Paved roads: a village's road crew lays stone on its busiest tracks, a tile at a time.
   roads: {
     trackSpeed: 1.25, // feet and wheels go this much faster on a worn dirt track...
@@ -550,6 +567,8 @@ export const CONFIG = {
     sackedShare: 0.3, // share of people lost when a village is captured
     burnChancePerMonth: 0.25, // chance each month of siege that besiegers burn a hut
     cruelBurnBonus: 0.2, // ...more under a cruel chief
+    outskirtBurnChance: 0.45, // ...and far more when houses stand outside the walls
+    outskirtBurnHouses: 2, // ...burning this many at a time
     burnedOnCapture: 0.2, // share of huts burned when a village is taken
     fireMonths: 4, // how long a fire burns on the map
   },
@@ -808,12 +827,15 @@ export const CONFIG = {
     stoneHuts: 38, // ...and replaces it with stone walls, once also this old:
     stoneAgeYears: 50,
     keepHuts: 56, // a capital this big builds a stone keep
-    palisadeWoodPerTile: 1.5, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
-    stoneWallPerTile: 2, // stone for each stretch when stone walls move out round a growing town
+    palisadeWoodPerTile: 6, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
+    stoneWallPerTile: 10, // stone for each stretch when stone walls move out round a growing town
+    expandMinOutside: 6, // a town thinks of moving its walls out once this many houses stand outside them...
+    expandOutsideShare: 0.4, // ...and they are this share of the houses inside
+    expandReserve: 1.5, // ...and only with this much more than the cost in store
     towerWood: 30, // watch towers on a palisade cost wood...
     towerStone: 40, // ...and on stone walls, stone
-    stoneWallStone: 80, // stone a town uses to build its stone walls (needs Stone Walls)
-    keepStone: 120, // ...and a keep (needs Castles)
+    stoneWallStone: 220, // stone a town uses to build its stone walls (needs Stone Walls)
+    keepStone: 200, // ...and a keep (needs Castles)
     keepIron: 20,
     footingShare: 0.25, // a new stretch of wall starts this high (a ditch and footing), and is raised over time
     wallBuilderShare: 0.04, // share of a town's people at work on its walls

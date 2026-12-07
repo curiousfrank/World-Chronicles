@@ -689,7 +689,7 @@ export class Renderer3D {
     // Work sites, fields and pastures reach well past the town, so look further out for their villages.
     const reach = Math.max(120, 14 * this.camera.tilePx);
     for (const vil of sim.villages) if (this.onScreen(vil.x + 0.5, vil.y + 0.5, reach)) this.addWorkSites(sim, vil);
-    for (const vil of visibleVillages) this.addVillagers(vil);
+    for (const vil of visibleVillages) this.addVillagers(sim, vil);
     this.addOutposts(sim);
     // Walls whose town is off screen can still reach into view.
     for (const fort of sim.forts.forts.values()) {
@@ -1582,9 +1582,8 @@ export class Renderer3D {
   private addBuildings(sim: Sim, vil: Village, sites: ReturnType<typeof workSites>): void {
     const works = sim.buildings.of(vil);
     const W = sim.world.width;
-    if (works.built.has('fields')) {
-      fieldTiles(sim, vil).forEach((t, i) => this.addField((t % W) + 0.5, Math.floor(t / W) + 0.5, i));
-    }
+    // Every field the village has made, out on the grass past the houses.
+    fieldTiles(sim, vil).forEach((t, i) => this.addField((t % W) + 0.5, Math.floor(t / W) + 0.5, i));
     for (const id of ['windmill', 'lodge', 'pasture', 'granary', 'market', 'storehouse'] as BuildingId[]) {
       if (!works.built.has(id)) continue;
       const spot = this.buildingSpot(sim, vil, id, sites);
@@ -1960,12 +1959,13 @@ export class Renderer3D {
     });
   }
 
-  private addVillagers(vil: Village): void {
+  private addVillagers(sim: Sim, vil: Village): void {
     const actors = this.actors.actors(vil.id);
     const carriers = this.actors.carriers(vil.id);
     this.circlesDrawn += actors.length + carriers.length;
     for (const c of carriers) if (c.state !== 'home') this.addCarrier(c, vil.color);
     for (const c of this.actors.carts(vil.id)) this.addHaulCart(c, vil.color);
+    this.addPatrol(sim, vil);
     for (const a of actors) {
       if (a.state === 'atHome') continue;
       this.addActor(a, vil.color, this.moodFace(vil.mood));
@@ -1981,6 +1981,22 @@ export class Renderer3D {
   /** Faces are drawn only when figures are big enough on screen to read them. */
   private get facesShown(): boolean {
     return CONFIG.voxel.figureTiles * this.camera.tilePx >= CONFIG.people.facesFromFigurePx;
+  }
+
+  /** A pair of watchmen walking a slow round of the outskirts, where houses and fields lie outside the walls. */
+  private addPatrol(sim: Sim, vil: Village): void {
+    if (sim.forts.outskirts(vil) <= 0 || vil.alarm > 0.3) return;
+    const r = townSpread(sim, vil) + 0.6;
+    const t = performance.now() / 1000;
+    const pace = this.walkSpeed > 0 ? 0.05 : 0;
+    const s = this.figSize('soldier');
+    for (let k = 0; k < 2; k++) {
+      const a = t * pace + vil.id + k * 0.09;
+      const x = vil.x + 0.5 + Math.cos(a) * r;
+      const z = vil.y + 0.5 + Math.sin(a) * r;
+      const yaw = Math.atan2(-Math.sin(a), Math.cos(a));
+      addFigure(this.cubes, x, this.groundAt(x, z), z, yaw, s, vil.color, { role: 'soldier', moving: pace > 0, phase: t * 7 + k });
+    }
   }
 
   /** A haul cart: four wheels, a bed piled with logs or ore, pulled by a villager or a horse. */

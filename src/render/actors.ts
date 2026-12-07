@@ -12,7 +12,7 @@ import { Tile } from '../sim/tiles';
 import { housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
 import { CONFIG } from '../config';
 import type { Ore } from '../sim/resources';
-import { storeSpot, workSites, type WorkSite } from '../sim/sites';
+import { fieldTiles, storeSpot, workSites, type WorkSite } from '../sim/sites';
 
 export type Job = 'farmer' | 'gatherer' | 'builder' | 'idle';
 type State = 'toWork' | 'working' | 'toHome' | 'atHome' | 'wander';
@@ -370,7 +370,9 @@ export class ActorLayer {
   private workSpot(sim: Sim, v: Village, job: Job): [number, number] {
     const wt = this.workTiles(sim, v);
     const w = sim.world.width;
-    let list = job === 'farmer' ? wt.fields : wt.woods;
+    // Farmers go out to the village's own fields.
+    const own = job === 'farmer' ? fieldTiles(sim, v) : [];
+    let list = job === 'farmer' ? (own.length ? own : wt.fields) : wt.woods;
     if (list.length === 0) list = wt.any;
     if (list.length === 0) return [v.x + 0.5 + (Math.random() - 0.5) * 3, v.y + 0.5 + (Math.random() - 0.5) * 3];
     const i = list[Math.floor(Math.random() * list.length)];
@@ -499,6 +501,12 @@ export class ActorLayer {
         break;
       case 'toHome':
         t = this.homeSpot(sim, v, a);
+        // Living outside the walls with soldiers coming: run in behind them, to the square.
+        if (this.hiding(v)) {
+          const walled = sim.forts.walledHouses(v);
+          const n = housesDrawn(sim, v);
+          if (walled !== null && n > 0 && a.home % n >= walled) t = [v.x + 0.5 + (Math.random() - 0.5) * 2.2, v.y + 0.5 + (Math.random() - 0.5) * 2.2];
+        }
         break;
       case 'wander': {
         // Stroll the streets and the square.

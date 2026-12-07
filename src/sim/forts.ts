@@ -216,7 +216,14 @@ export class FortSystem {
       const hadStone = (old?.level ?? 0) >= 2;
       const canStone = hadStone || (tech.knows(v.civId, 'stoneWalls') && v.store.stone >= f.stoneWallStone);
       // Every wall must be paid for: a palisade in wood (by its length), towers in wood or stone.
-      const ring = this.ringFor(v);
+      // Walls once built stay where they are: houses that go up beyond them are the outskirts, until the
+      // town decides it is worth the great cost of moving its walls out round them.
+      const drawn = housesDrawn(sim, v);
+      const walled = old ? Math.min(old.houses, drawn) : drawn;
+      const outside = drawn - walled;
+      const wantOut = !!old && outside >= Math.max(f.expandMinOutside, walled * f.expandOutsideShare);
+      let ring = old ? (wantOut ? this.ringFor(v, drawn) : old.ring) : this.ringFor(v, drawn);
+      let houses = old ? (wantOut ? drawn : walled) : drawn;
       const length = 8 * ring;
       const hadWall = (old?.level ?? 0) >= 1;
       const canPalisade = hadWall || (tech.knows(v.civId, 'palisades') && v.store.wood >= length * f.palisadeWoodPerTile);
@@ -226,10 +233,20 @@ export class FortSystem {
       const canTowers = !!old?.towers || (tech.knows(v.civId, 'watchTowers') && Object.entries(towerCost).every(([g, n]) => (v.store as Record<string, number>)[g] >= n));
       const towers = level > 0 && v.huts >= f.towerHuts && canTowers;
       // A longer wall round a bigger town costs more: wood for a palisade, stone for stone walls.
-      const grow = old && old.level === level ? Math.max(0, ring - old.ring) * 8 : 0;
+      let grow = old && old.level === level ? Math.max(0, ring - old.ring) * 8 : 0;
       const growGood = level === 2 ? 'stone' : 'wood';
       const growCost = grow * (level === 2 ? f.stoneWallPerTile : f.palisadeWoodPerTile);
-      if (old && grow > 0 && v.store[growGood] < growCost) continue; // can't afford to move the walls out yet
+      // Raising stone walls is done on the old line: moving out is a separate decision.
+      if (old && old.level !== level) {
+        ring = old.ring;
+        houses = walled;
+      }
+      // Only with plenty to spare: the outskirts wait outside until then.
+      if (old && grow > 0 && v.store[growGood] < growCost * f.expandReserve) {
+        grow = 0;
+        ring = old.ring;
+        houses = walled;
+      }
       // (Paying for stone walls and a keep in the same year needs stone for both.)
       const canKeep = !!old?.keep || (tech.knows(v.civId, 'castles') && v.store.stone >= f.keepStone + (hadStone ? 0 : f.stoneWallStone) && v.store.iron >= f.keepIron);
       const keep = level === 2 && civ?.capitalId === v.id && v.huts >= f.keepHuts && canKeep;
@@ -241,7 +258,6 @@ export class FortSystem {
         }
         continue;
       }
-      const houses = housesDrawn(sim, v);
       if (old && old.level >= level && old.ring === ring && old.houses === houses && old.towers === towers && old.keep === keep) continue;
       if (besieged && old) continue; // no building works under siege
       const now: TownWorks = {
@@ -269,6 +285,7 @@ export class FortSystem {
       // Only the bigger works make the Chronicle: a capital's first palisade, stone walls, a keep.
       const worthTelling = what === 'stoneWalls' || what === 'keep' || (what === 'palisade' && civ?.capitalId === v.id);
       if (what && worthTelling && civ) sim.emit({ kind: 'fortBuilt', tick: sim.tick, villageName: v.name, civName: civ.name, what });
+      if (old && grow > 0 && civ && civ.capitalId === v.id) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${v.name} spent ${Math.round(growCost)} ${growGood} moving its walls out round ${outside} houses that had stood outside them.` });
     }
     if (changed) this.rebuild();
   }
@@ -278,9 +295,20 @@ export class FortSystem {
     this.rebuild();
   }
 
-  /** The ring just outside the town's houses. */
-  private ringFor(v: Village): number {
-    const n = housesDrawn(this.sim, v);
+  /** How many of a town's houses stand inside its walls (the nearest ones), or null with no walls. */
+  walledHouses(v: Village): number | null {
+    const w = this.works.get(v.id);
+    return w ? w.houses : null;
+  }
+
+  /** Houses standing outside the walls: the outskirts. */
+  outskirts(v: Village): number {
+    const w = this.walledHouses(v);
+    return w === null ? 0 : Math.max(0, housesDrawn(this.sim, v) - w);
+  }
+
+  /** The ring just outside the town's first n houses. */
+  private ringFor(v: Village, n: number): number {
     let r = 1;
     for (let i = 0; i < n; i++) {
       const [x, y] = houseSpot(this.sim, v, i);
