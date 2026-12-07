@@ -779,7 +779,7 @@ export const CONFIG = {
     siegeOutnumber: 2, // attackers must outnumber defenders near a village this many times over to besiege it
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
     captureShareOfPopulation: 0.5, // (no longer used for capture: see holdMonths)
-    holdMonths: 2, // a town falls once the enemy has held its square (and keep) unopposed this many months (longer with a keep)
+    holdMonths: 4, // a town falls once the enemy has held its square (and keep) unopposed this many months (longer with a keep)
     holdMin: 3, // soldiers it takes to hold the square
     sackedShare: 0.3, // share of people lost when a village is captured
     burnChancePerMonth: 0.25, // chance each month of siege that besiegers burn a hut

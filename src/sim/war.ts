@@ -141,6 +141,8 @@ export interface War {
   sallyReady?: number;
   /** A raid: burn and loot the town and go home, rather than take it and hold it. */
   raid?: boolean;
+  /** The town has given up (and why): its gates stand open, and it is spared the sack once taken. */
+  yielded?: string;
   /** Months the besieged town has been out of food. */
   starving?: number;
   /** The besiegers' camp: where it stands, and how far its palisade is built (0 to 1). */
@@ -2085,6 +2087,18 @@ export class WarSystem {
     return this.wars.some((w) => !w.over && w.targetId === v.id && (w.lines ?? 0) >= 1);
   }
 
+  /** A town that has given up: it opens its gates, and the attackers have only to march in and hold its square. */
+  private yieldTown(war: War, v: Village, why: string): void {
+    if (war.yielded !== undefined) return;
+    war.yielded = why;
+    this.sim.emit({ kind: 'roadNews', tick: this.sim.tick, text: `${v.name}, ${why}, opened its gates to the soldiers of ${this.sim.civ(war.attackerId)?.name ?? 'the enemy'}. It is theirs once they hold its square.` });
+  }
+
+  /** Has this town given up and opened its gates? */
+  yielded(v: Village): boolean {
+    return this.wars.some((w) => !w.over && w.targetId === v.id && w.yielded !== undefined);
+  }
+
   /**
    * A besieged town gives up before it is starved or worn away to nothing: when it has lost too many
    * of its people, or has gone hungry for months, and no army is on the road to relieve it.
@@ -2097,8 +2111,8 @@ export class WarSystem {
     const starving = (war.starving ?? 0) >= (relief ? S.surrenderStarveRelief : S.surrenderStarveMonths);
     if (!worn && !starving) return false;
     const why = starving ? 'with its granaries empty' : `having lost ${from - v.population} of its ${from} people`;
-    this.capture(war, v, `${why}${relief ? '' : ' and no help coming'}`);
-    return true;
+    this.yieldTown(war, v, `${why}${relief ? '' : ' and no help coming'}`);
+    return false;
   }
 
   /**
@@ -2859,17 +2873,16 @@ export class WarSystem {
       else war.starving = Math.max(0, (war.starving ?? 0) - 1);
       this.sallies(war, target);
       this.siegeCamp(war, target, ringers);
-      if ((war.starving ?? 0) >= w.starveSurrenderMonths) {
+      if ((war.starving ?? 0) >= w.starveSurrenderMonths && war.yielded === undefined) {
         sim.emit({ kind: 'townStarved', tick: sim.tick, villageName: target.name, attacker: sim.civ(war.attackerId)?.name ?? '?' });
-        this.capture(war, target);
-        continue;
+        this.yieldTown(war, target, 'starved into submission');
       }
       // How many lived there when the siege began: a town on its knees asks for terms.
       if (ringers >= 3 && war.siegeFromPop === undefined) war.siegeFromPop = target.population;
       if (war.siegeFromPop !== undefined && this.surrender(war, target, reach)) continue;
       // The ruler hears of it, and weighs sending an army to lift the siege.
       if (ringers >= 3 && !war.raid) this.relieve(war, target, ringers, reach);
-      if (investing && fort) {
+      if (investing && fort && war.yielded === undefined) {
         if (ringers < 3) {
           // The besiegers are gone or beaten: their lines are pulled down by the townsfolk.
           if ((war.lines ?? 0) > 0) {
@@ -2922,9 +2935,7 @@ export class WarSystem {
       const holding = attackers >= w.holdMin && defenders === 0;
       const held = (this.siege.get(target.id) ?? 0) + (holding ? 1 : 0);
       this.siege.set(target.id, held);
-      if (held >= this.holdNeed(target) || target.population <= 2) {
-        this.capture(war, target);
-      }
+      if (held >= this.holdNeed(target)) this.capture(war, target, war.yielded);
     }
   }
 

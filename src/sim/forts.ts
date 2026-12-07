@@ -181,7 +181,7 @@ export class FortSystem {
       // A town that has fallen and is being sacked: its gates stand open.
       const fallen = f.villageIds.some((id) => {
         const v = this.sim.village(id);
-        return !!v && !!this.sim.war.sacks.of(v);
+        return !!v && (!!this.sim.war.sacks.of(v) || this.sim.war.yielded(v));
       });
       for (const t of f.tiles) {
         if (!t.gate || t.hp <= 0) continue;

@@ -1956,12 +1956,20 @@ export class Renderer3D {
         break;
       case 'brewery':
         house(x, z, 0.56, 0.42, 0.3, WALL, SHINGLE);
+        // The malt kiln: a square tower with a pointed cowl, venting steam.
+        b.box(x - 0.2, g + 0.36, z - 0.08, 0.18, 0.72, 0.18, WALL);
+        b.box(x - 0.2, g + 0.76, z - 0.08, 0.22, 0.08, 0.22, SHINGLE_DARK);
+        b.box(x - 0.2, g + 0.84, z - 0.08, 0.12, 0.08, 0.12, SHINGLE_DARK);
+        smoke(x - 0.2, g + 0.9, z - 0.08, 2);
         for (let k = 0; k < 3; k++) b.box(x - 0.18 + k * 0.14, g + 0.06, z + 0.32, 0.1, 0.12, 0.1, BARREL);
         b.box(x - 0.11, g + 0.17, z + 0.32, 0.1, 0.1, 0.1, BARREL);
         break;
       case 'smokehouse':
         house(x, z, 0.34, 0.34, 0.26, LOG_DARK, SHINGLE_DARK);
-        smoke(x, g + 0.44, z, 4);
+        // A raised louvre along the ridge, and hams hung under the eaves.
+        b.box(x, g + 0.5, z, 0.12, 0.08, 0.3, LOG_DARK);
+        for (let k = 0; k < 3; k++) b.box(x - 0.1 + k * 0.1, g + 0.2, z + 0.2, 0.05, 0.08, 0.04, rgb('#8a3a2a'));
+        smoke(x, g + 0.56, z, 4);
         break;
       case 'fishery':
         // Drying racks hung with fish, and a pile of nets.
@@ -1979,8 +1987,11 @@ export class Renderer3D {
         for (let k = 0; k < 4; k++) b.box(x - 0.3 + k * 0.2, g + 0.25, z - 0.27 + (k % 2) * 0.3, 0.03, 0.03, 0.03, FIRE_ORANGE);
         break;
       case 'dairy':
-        house(x, z, 0.5, 0.36, 0.24, WALL, THATCH_DARK);
-        for (let k = 0; k < 3; k++) b.box(x - 0.15 + k * 0.1, g + 0.06, z + 0.28, 0.06, 0.12, 0.06, STONE_LIGHT);
+        house(x - 0.12, z - 0.12, 0.42, 0.3, 0.22, WALL, THATCH_DARK);
+        for (let k = 0; k < 3; k++) b.box(x - 0.3 + k * 0.1, g + 0.06, z + 0.1, 0.06, 0.12, 0.06, STONE_LIGHT);
+        // A milking pen with a cow in it.
+        for (const [ox, oz, w, d] of [[0.25, 0.08, 0.34, 0.02], [0.25, 0.4, 0.34, 0.02], [0.08, 0.24, 0.02, 0.32], [0.42, 0.24, 0.02, 0.32]] as [number, number, number, number][]) b.box(x + ox, g + 0.07, z + oz, w, 0.04, d, POLE);
+        addAnimal(this.cubes, x + 0.25, g, z + 0.24, 1.2, this.figSize('trader') * 0.7, 'cattle', 0, false, true, vil.id + 3);
         break;
       case 'builders': {
         // The builders' yard: a lean-to shed, a crane of poles, timber and dressed stone stacked ready; bigger with each size.
@@ -2038,6 +2049,10 @@ export class Renderer3D {
         b.box(x + 0.02, g + 0.07, z + 0.24, 0.1, 0.06, 0.05, IRON);
         b.box(x + 0.02, g + 0.03, z + 0.24, 0.05, 0.06, 0.04, LOG_DARK);
         smoke(x + 0.22, g + 0.26, z + 0.2, 2);
+        // A lean-to roof over the forge, and a quenching tub.
+        b.box(x + 0.22, g + 0.34, z + 0.2, 0.26, 0.03, 0.26, SHINGLE_DARK);
+        b.box(x + 0.34, g + 0.17, z + 0.32, 0.02, 0.34, 0.02, POLE);
+        b.box(x + 0.38, g + 0.05, z + 0.06, 0.1, 0.1, 0.1, BARREL);
         if (id === 'armourer') {
           // A suit of mail on a stand.
           b.box(x - 0.3, g + 0.14, z + 0.22, 0.02, 0.28, 0.02, POLE);
@@ -2051,13 +2066,20 @@ export class Renderer3D {
         break;
       }
       case 'fletcher':
-        house(x, z, 0.42, 0.34, 0.24, WALL, THATCH);
-        for (let k = 0; k < 3; k++) b.box(x - 0.12 + k * 0.08, g + 0.1, z + 0.26, 0.04, 0.2, 0.04, ARROW_SHAFT);
+        house(x - 0.08, z - 0.06, 0.38, 0.3, 0.22, WALL, THATCH);
+        // A rack of arrow shafts drying, and bundles of feathers.
+        b.box(x - 0.08, g + 0.2, z + 0.24, 0.36, 0.02, 0.02, POLE);
+        for (let k = 0; k < 7; k++) b.box(x - 0.24 + k * 0.053, g + 0.12, z + 0.25, 0.012, 0.22, 0.012, ARROW_SHAFT);
         b.box(x + 0.28, g + 0.16, z + 0.2, 0.02, 0.2, 0.14, rgb('#e8dcc0'));
         b.box(x + 0.29, g + 0.17, z + 0.2, 0.01, 0.06, 0.06, rgb('#b8322a'));
         break;
       case 'weaver':
-        house(x, z, 0.46, 0.36, 0.26, WALL, THATCH);
+        house(x, z - 0.06, 0.46, 0.32, 0.26, WALL, THATCH);
+        // A line of dyed cloth hung out to dry.
+        b.box(x - 0.34, g + 0.18, z + 0.36, 0.02, 0.36, 0.02, POLE);
+        b.box(x + 0.34, g + 0.18, z + 0.36, 0.02, 0.36, 0.02, POLE);
+        b.box(x, g + 0.35, z + 0.36, 0.68, 0.01, 0.01, ROPE);
+        for (let k = 0; k < 4; k++) b.box(x - 0.24 + k * 0.16, g + 0.26, z + 0.36, 0.12, 0.16, 0.005, k % 2 ? flag : [rgb('#c9a23a'), rgb('#6f8fc9')][k / 2]);
         // Bolts of cloth in the doorway, in the town's colour.
         for (let k = 0; k < 3; k++) b.box(x - 0.14 + k * 0.1, g + 0.04, z + 0.28, 0.08, 0.08, 0.16, k === 1 ? flag : rgb('#e8e2d6'));
         break;
@@ -2071,11 +2093,25 @@ export class Renderer3D {
         b.box(x + 0.15, g + 0.05, z + 0.2, 0.18, 0.1, 0.18, BARREL);
         break;
       case 'warehouse':
-        house(x, z, 0.74, 0.5, 0.32, TIMBER, SHINGLE);
-        for (let k = 0; k < 3; k++) b.box(x - 0.24 + k * 0.24, g + 0.06, z + 0.33, 0.12, 0.12, 0.12, PLANK_DARK);
+        house(x, z, 0.74, 0.5, 0.44, TIMBER, SHINGLE);
+        // Great double doors, a hoist beam over a loft door, crates and sacks waiting.
+        b.box(x - 0.12, g + 0.16, z + 0.255, 0.24, 0.3, 0.01, PLANK_DARK);
+        b.box(x + 0.2, g + 0.36, z + 0.255, 0.1, 0.1, 0.01, PLANK_DARK);
+        b.box(x + 0.2, g + 0.47, z + 0.3, 0.03, 0.03, 0.12, LOG_DARK);
+        b.box(x + 0.2, g + 0.36, z + 0.35, 0.005, 0.2, 0.005, ROPE);
+        for (let k = 0; k < 3; k++) b.box(x - 0.26 + k * 0.13, g + 0.06, z + 0.36, 0.1, 0.12, 0.1, PLANK);
+        for (let k = 0; k < 2; k++) b.box(x + 0.14 + k * 0.12, g + 0.05, z + 0.38, 0.1, 0.1, 0.08, rgb('#cdb98a'));
         break;
       case 'inn':
         house(x, z, 0.56, 0.44, 0.44, WALL, SHINGLE);
+        // The upper floor jutting out over the street, half-timbered, with a row of windows.
+        b.box(x, g + 0.36, z + 0.25, 0.6, 0.16, 0.06, WALL);
+        for (let k = 0; k < 4; k++) b.box(x - 0.22 + k * 0.147, g + 0.36, z + 0.281, 0.02, 0.16, 0.005, TIMBER);
+        for (let k = 0; k < 3; k++) b.box(x - 0.15 + k * 0.15, g + 0.37, z + 0.282, 0.06, 0.06, 0.005, WINDOW);
+        b.box(x - 0.18, g + 0.62, z - 0.1, 0.08, 0.2, 0.08, STONE_DARK);
+        smoke(x - 0.18, g + 0.74, z - 0.1, 2);
+        // A water trough for the travellers' horses.
+        b.box(x + 0.36, g + 0.04, z - 0.05, 0.08, 0.08, 0.24, PLANK_DARK);
         // A hanging sign and a lantern.
         b.box(x + 0.32, g + 0.34, z + 0.22, 0.12, 0.02, 0.02, POLE);
         b.box(x + 0.36, g + 0.28, z + 0.22, 0.08, 0.1, 0.01, flag);
@@ -2084,7 +2120,11 @@ export class Renderer3D {
       case 'mint':
         house(x, z, 0.5, 0.42, 0.34, STONE_LIGHT, STONE_DARK, true);
         b.box(x, g + 0.3, z + 0.215, 0.5, 0.03, 0.01, GOLD);
-        b.box(x, g + 0.48, z, 0.1, 0.1, 0.1, GOLD);
+        // A squat strong-tower at the corner, topped in gold, and a stamped coin over the door.
+        b.box(x + 0.24, g + 0.3, z - 0.16, 0.16, 0.6, 0.16, STONE_LIGHT);
+        b.box(x + 0.24, g + 0.64, z - 0.16, 0.12, 0.08, 0.12, GOLD);
+        b.box(x, g + 0.25, z + 0.222, 0.08, 0.08, 0.01, GOLD);
+        b.box(x - 0.08, g + 0.1, z + 0.22, 0.04, 0.2, 0.01, IRON);
         break;
       case 'library':
         // A tall stone hall with a blue-slate roof, arched windows, and a reading bench out front.
@@ -2146,14 +2186,21 @@ export class Renderer3D {
         smoke(x + 0.2, g + 0.44, z - 0.12, 2);
         break;
       case 'apothecary':
-        house(x, z, 0.4, 0.34, 0.28, WALL, THATCH);
-        for (let k = 0; k < 3; k++) b.box(x - 0.12 + k * 0.12, g + 0.24, z + 0.18, 0.04, 0.08, 0.02, CROP_GREEN);
+        house(x - 0.1, z - 0.08, 0.36, 0.3, 0.28, WALL, THATCH);
+        for (let k = 0; k < 3; k++) b.box(x - 0.22 + k * 0.12, g + 0.24, z + 0.08, 0.04, 0.08, 0.02, CROP_GREEN);
+        // Raised herb beds in rows, each a different green.
+        for (let k = 0; k < 3; k++) b.box(x + 0.3, g + 0.04, z - 0.24 + k * 0.2, 0.18, 0.08, 0.12, [rgb('#6e9a4a'), rgb('#9ab85a'), rgb('#4f7a3a')][k]);
         b.box(x + 0.26, g + 0.05, z + 0.18, 0.14, 0.1, 0.14, rgb('#6e9a4a'));
         break;
       case 'hospital':
-        house(x, z, 0.74, 0.44, 0.34, STONE_LIGHT, SHINGLE_DARK, true);
-        b.box(x, g + 0.3, z + 0.225, 0.12, 0.03, 0.01, rgb('#f4efe2'));
-        b.box(x, g + 0.3, z + 0.225, 0.03, 0.12, 0.01, rgb('#f4efe2'));
+        house(x, z - 0.14, 0.74, 0.3, 0.34, STONE_LIGHT, SHINGLE_DARK, true);
+        // Two wings round a cloister garden with a well of fresh water.
+        house(x - 0.3, z + 0.2, 0.16, 0.38, 0.26, STONE_LIGHT, SHINGLE_DARK, true);
+        house(x + 0.3, z + 0.2, 0.16, 0.38, 0.26, STONE_LIGHT, SHINGLE_DARK, true);
+        b.box(x, g + 0.01, z + 0.2, 0.4, 0.02, 0.34, CROP_GREEN);
+        b.box(x, g + 0.05, z + 0.2, 0.08, 0.08, 0.08, STONE);
+        b.box(x, g + 0.3, z + 0.015, 0.12, 0.03, 0.01, rgb('#f4efe2'));
+        b.box(x, g + 0.3, z + 0.015, 0.03, 0.12, 0.01, rgb('#f4efe2'));
         break;
       case 'garden':
         for (const [ox, oz, w, d] of [[0, -0.36, 0.8, 0.06], [0, 0.36, 0.8, 0.06], [-0.36, 0, 0.06, 0.8], [0.36, 0, 0.06, 0.8]] as [number, number, number, number][]) b.box(x + ox, g + 0.05, z + oz, w, 0.1, d, rgb('#3f6a32'));
@@ -2173,14 +2220,23 @@ export class Renderer3D {
         b.box(x, g + 0.08, z + 0.12, 0.5, 0.03, 0.1, PLANK);
         break;
       case 'barracks':
-        house(x, z, 0.76, 0.4, 0.3, TIMBER, SHINGLE_DARK);
+        house(x, z - 0.12, 0.76, 0.32, 0.3, TIMBER, SHINGLE_DARK);
+        // A rack of spears by the door, and a beaten-earth drill ground before it.
+        b.box(x, g + 0.008, z + 0.28, 0.76, 0.016, 0.3, DUST);
+        b.box(x - 0.26, g + 0.2, z + 0.08, 0.24, 0.02, 0.02, POLE);
+        for (let k = 0; k < 5; k++) b.box(x - 0.36 + k * 0.05, g + 0.17, z + 0.09, 0.012, 0.34, 0.012, IRON);
         b.box(x + 0.42, g + 0.4, z, 0.03, 0.8, 0.03, POLE);
         b.box(x + 0.52, g + 0.72, z, 0.18, 0.12, 0.01, flag);
         break;
       case 'armoury':
-        house(x, z, 0.5, 0.4, 0.34, STONE, STONE_DARK, true);
-        b.box(x, g + 0.22, z + 0.205, 0.14, 0.14, 0.01, IRON);
-        b.box(x, g + 0.22, z + 0.21, 0.06, 0.06, 0.01, flag);
+        // A squat, windowless stone keep with battlements: the town's arms under lock.
+        b.box(x, g + 0.28, z, 0.48, 0.56, 0.42, STONE);
+        for (let k = 0; k < 4; k++) {
+          b.box(x - 0.18 + k * 0.12, g + 0.6, z - 0.19, 0.07, 0.08, 0.04, STONE_DARK);
+          b.box(x - 0.18 + k * 0.12, g + 0.6, z + 0.19, 0.07, 0.08, 0.04, STONE_DARK);
+        }
+        b.box(x, g + 0.12, z + 0.215, 0.12, 0.22, 0.01, IRON);
+        b.box(x, g + 0.36, z + 0.215, 0.14, 0.14, 0.01, flag);
         break;
       case 'stable': {
         // An open-fronted stable with stalls, and a horse looking out.

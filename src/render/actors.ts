@@ -597,6 +597,47 @@ export class ActorLayer {
     return houseSpot(sim, v, newHouse ? n : Math.max(0, n - 1));
   }
 
+  /**
+   * Everything the town's builders are at now: halls and workshops going up, houses being mended
+   * after a fire, walls rising or being patched, and the next house. Each builder takes one.
+   */
+  jobSites(sim: Sim, v: Village): [number, number][] {
+    const out: [number, number][] = [];
+    const w = sim.buildings.peek(v);
+    if (w) {
+      for (const p of w.projects) {
+        let s: [number, number] | undefined;
+        if (p.id === 'quarry' || p.id === 'mine') {
+          const d = sim.resources.deposit(p.depositId);
+          if (d) s = [d.x + 0.2, d.y + 0.78];
+        } else s = w.spots.get(p.id);
+        if (s) out.push(p.level > 1 ? [s[0] + 0.3, s[1] + 0.3] : s);
+      }
+    }
+    // Houses being mended (not while still burning).
+    const dmg = sim.fire.damaged(v);
+    if (dmg) {
+      let k = 0;
+      for (const [i, st] of dmg) {
+        if (st.fire > 0 || st.hp >= 100 || i >= housesDrawn(sim, v)) continue;
+        out.push(houseSpot(sim, v, i));
+        if (++k >= 4) break;
+      }
+    }
+    // Walls going up, or being patched.
+    const fort = sim.forts.fortOf(v);
+    if (fort) {
+      let k = 0;
+      for (const t of fort.tiles) {
+        if (t.hp >= (t.maxHp ?? Infinity) || !fort.villageIds.includes(v.id)) continue;
+        out.push([t.x + 0.5 + t.inX * 0.6, t.y + 0.5 + t.inY * 0.6]);
+        if (++k >= 3) break;
+      }
+    }
+    if (v.buildProgress > 0 || out.length === 0) out.push(this.siteSpot(sim, v));
+    return out;
+  }
+
   /** Keep each village's figures in step with the sim, then move them. */
   update(sim: Sim, dt: number, perFigure: number, visible: (v: Village) => boolean): void {
     const p = CONFIG.people;
@@ -767,11 +808,13 @@ export class ActorLayer {
     while (list.length > count) list.splice(Math.floor(Math.random() * list.length), 1);
 
     // How many of each job the village needs right now.
-    const building = v.buildProgress > 0;
+    // Building, mending or walling: anything on the builders' list.
+    const jobs = this.jobSites(sim, v).length - (v.buildProgress > 0 ? 0 : 1);
+    const building = v.buildProgress > 0 || jobs > 0;
     // Children out of doors only play about; the grown-ups do the work.
     const kidsN = Math.round(count * kids);
     const grown = count - kidsN;
-    const builders = building ? Math.max(1, Math.round(grown * CONFIG.huts.builderShare)) : 0;
+    const builders = building ? Math.min(Math.floor(grown / 3) || 1, Math.max(1, jobs, Math.round(grown * CONFIG.huts.builderShare))) : 0;
     const workers = Math.min(grown - builders, Math.round(grown * CONFIG.economy.workingShare));
     const wt = this.workTiles(sim, v);
     const fieldShare = wt.fields.length + wt.woods.length > 0 ? wt.fields.length / (wt.fields.length + wt.woods.length) : 1;
@@ -832,8 +875,13 @@ export class ActorLayer {
     let t: [number, number];
     switch (a.state) {
       case 'toWork':
-        t = a.job === 'builder' ? this.siteSpot(sim, v) : this.workSpot(sim, v, a.job);
-        if (a.job === 'builder') t = [t[0] + (Math.random() - 0.5) * 0.7, t[1] + 0.35 + Math.random() * 0.2];
+        if (a.job === 'builder') {
+          // Each builder to a job of their own, spread round the site.
+          const jobs = this.jobSites(sim, v);
+          t = jobs[Math.floor(Math.random() * jobs.length)];
+          const ang = Math.random() * Math.PI * 2;
+          t = [t[0] + Math.cos(ang) * 0.32, t[1] + Math.sin(ang) * 0.32];
+        } else t = this.workSpot(sim, v, a.job);
         break;
       case 'toHome':
         t = this.homeSpot(sim, v, a);
