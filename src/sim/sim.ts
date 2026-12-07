@@ -197,7 +197,7 @@ export type SimEvent =
   | { kind: 'capitalMoved'; tick: number; civName: string; oldName: string; newName: string; chiefName: string }
   | { kind: 'warDeclared'; tick: number; attacker: string; defender: string; attackerChief: CharSnap; defenderChief: CharSnap; target: string; cause: string }
   | { kind: 'battle'; tick: number; attacker: string; defender: string; placeName: string }
-  | { kind: 'villageCaptured'; tick: number; villageName: string; winner: string; loser: string; winnerChief: CharSnap; sacked: number; wasCapital: boolean }
+  | { kind: 'villageCaptured'; tick: number; villageName: string; winner: string; loser: string; winnerChief: CharSnap; sacked: number; wasCapital: boolean; terms?: string }
   | { kind: 'warEnded'; tick: number; attacker: string; defender: string; result: string; deadAttackers: number; deadDefenders: number; years: number }
   | { kind: 'chiefRidesOut'; tick: number; civName: string; chief: CharSnap }
   | { kind: 'armyBroke'; tick: number; civName: string; fled: number }
@@ -218,7 +218,7 @@ export type SimEvent =
   | { kind: 'villagersFled'; tick: number; villageName: string; walled: boolean }
   | { kind: 'traderTurnedBack'; tick: number; villageName: string; besieger: string }
   | { kind: 'townStarved'; tick: number; villageName: string; attacker: string }
-  | { kind: 'sallyOut'; tick: number; villageName: string; defenders: number; attackers: number }
+  | { kind: 'sallyOut'; tick: number; villageName: string; defenders: number; attackers: number; why?: 'hungry' | 'strong' | 'relief' }
   | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
   | { kind: 'outpostSpent'; tick: number; villageName: string }

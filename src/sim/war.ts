@@ -26,6 +26,8 @@ export function troop(k: TroopClass) {
 
 export interface Soldier {
   id: number;
+  /** Called up to relieve a besieged town: the town's id. */
+  relieving?: number;
   /** Better aim and better steel from the town's ranges, smiths and yards. */
   drill?: number;
   edge?: number;
@@ -141,6 +143,11 @@ export interface War {
   /** A walled town: months spent investing it, how far the siege lines round it are dug (0 to 1),
    *  work put into engines not yet built, and whether the storm has begun. */
   investMonths?: number;
+  /** People in the besieged town when the siege began. */
+  siegeFromPop?: number;
+  /** The defending ruler's mind on the besieged town: when they last weighed it, and what they chose. */
+  reliefAt?: number;
+  relief?: 'sent' | 'abandoned';
   lines?: number;
   engineWork?: number;
   storm?: boolean;
@@ -459,22 +466,24 @@ export class WarSystem {
   }
 
   /** Take soldiers from a civilization's villages and send them out. */
-  private raise(war: War, civId: number): void {
+  private raise(war: War, civId: number, share = CONFIG.war.soldierShare, cap = Infinity, skip?: Village): number {
     const sim = this.sim;
     const w = CONFIG.war;
     const target = sim.village(war.targetId);
-    if (!target) return;
+    if (!target) return 0;
     // Only towns that can get their men to the fight: on the target's land, or for a war
     // across the sea, on the land of the port the fleet sails from.
     const plan = civId === war.attackerId ? this.navy.planOf(war.id) : undefined;
     const port = plan ? sim.village(plan.portId) : undefined;
     const land = this.navy.landOf(port ?? target);
+    let raised = 0;
     for (const v of sim.villagesOf(civId)) {
+      if (v === skip) continue;
       if (v.population < w.minVillageToRaise) continue;
       if (this.navy.landOf(v) !== land) continue;
       const already = this.soldiers.filter((s) => s.homeId === v.id).length;
       // A disloyal village sends fewer men, or none; and every man taken costs the crown some loyalty.
-      let want = Math.floor(v.population * w.soldierShare * sim.loyalty.compliance(v)) - already;
+      let want = Math.floor(v.population * share * sim.loyalty.compliance(v)) - already;
       if (want > 0) sim.loyalty.conscripted(v, want);
       const levy = new Map<TroopClass, number>();
       let levied = 0;
@@ -482,9 +491,11 @@ export class WarSystem {
         levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
         levied++;
       }
+      want = Math.min(want, cap - raised);
       while (want-- > 0) {
-        if (this.soldiersOf(civId).length >= w.maxSoldiersPerCiv) return;
-        if (this.soldiers.length >= w.maxSoldiersInWorld) return;
+        if (this.soldiersOf(civId).length >= w.maxSoldiersPerCiv) return raised;
+        if (this.soldiers.length >= w.maxSoldiersInWorld) return raised;
+        raised++;
         v.population--;
         const jx = (sim.rng.next() - 0.5) * 2.5;
         const jy = (sim.rng.next() - 0.5) * 2.5;
@@ -500,6 +511,7 @@ export class WarSystem {
         levied++;
       }
     }
+    return raised;
   }
 
   /** Kit a village keeps for its trained soldiers, by class: weapons put away in peace. */
@@ -873,6 +885,24 @@ export class WarSystem {
         break;
       }
       if (fed) continue;
+      // Further off, a supply train from the nearest well-stocked town of their own, if one is near enough:
+      // the wagon drivers eat on the road too, so it costs more the further it goes. Not once they turn for home.
+      if (s.state !== 'return' && !s.routed) {
+        let best: Village | undefined;
+        let bd = sup.trainTiles;
+        for (const v of owns(s.civId)) {
+          const d = Math.hypot(v.x - s.x, v.y - s.y);
+          if (d < bd && v.food >= need * per * (1 + d / sup.trainCostPerTiles) + v.population * per * 6) {
+            bd = d;
+            best = v;
+          }
+        }
+        if (best) {
+          best.food -= need * per * (1 + bd / sup.trainCostPerTiles);
+          s.food = sup.maxMonths;
+          continue;
+        }
+      }
       // The besiegers' camp, stocked by its foraging parties.
       const sw = this.wars.find((x) => x.id === s.warId);
       if (sw?.camp && (sw.campFood ?? 0) > 0 && s.civId === sw.attackerId && Math.hypot(sw.camp.x - s.x, sw.camp.y - s.y) <= CONFIG.war.camp.feedTiles) {
@@ -1746,6 +1776,23 @@ export class WarSystem {
     return fort && fort.tiles.some((t) => !t.rising && t.hp > 0) ? fort : undefined;
   }
 
+  /** Defenders on the march to a besieged town from outside: a relief army (between the given distances). */
+  private reliefCount(war: War, v: Village, from: number, to = Infinity): number {
+    let n = 0;
+    for (const s of this.soldiers) {
+      if (s.civId !== war.defenderId || s.hp <= 0 || s.routed || s.relieving !== v.id || s.state !== 'march' || s.goalId !== v.id) continue;
+      const d = Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5);
+      if (d > from && d <= to) n++;
+    }
+    return n;
+  }
+
+  /** How far out from a town a siege reaches: past its walls, the besiegers' lines and their camp. */
+  private siegeReach(v: Village): number {
+    const fort = this.standingFort(v);
+    return fort ? this.wallRadius(fort, v) + CONFIG.siege.safeTiles + CONFIG.war.camp.radius + 4 : CONFIG.town.maxRadius + 12;
+  }
+
   /** How far a town's walls reach from its square. */
   private wallRadius(fort: Fort, v: Village): number {
     let r = 0;
@@ -1756,6 +1803,90 @@ export class WarSystem {
   /** A town shut in by closed siege lines: nothing gets in or out. */
   cutOff(v: Village): boolean {
     return this.wars.some((w) => !w.over && w.targetId === v.id && (w.lines ?? 0) >= 1);
+  }
+
+  /**
+   * A besieged town gives up before it is starved or worn away to nothing: when it has lost too many
+   * of its people, or has gone hungry for months, and no army is on the road to relieve it.
+   */
+  private surrender(war: War, v: Village, reach: number): boolean {
+    const S = CONFIG.siege;
+    const from = war.siegeFromPop ?? v.population;
+    const relief = this.reliefCount(war, v, reach) > 0;
+    const worn = v.population < from * (relief ? S.surrenderShareRelief : S.surrenderShare);
+    const starving = (war.starving ?? 0) >= (relief ? S.surrenderStarveRelief : S.surrenderStarveMonths);
+    if (!worn && !starving) return false;
+    const why = starving ? 'with its granaries empty' : `having lost ${from - v.population} of its ${from} people`;
+    this.capture(war, v, `${why}${relief ? '' : ' and no help coming'}`);
+    return true;
+  }
+
+  /**
+   * A town is besieged, and its ruler must decide whether to try to save it. They weigh what the town
+   * is worth to the realm against what they can raise from their other towns and the besiegers' numbers:
+   * a big or important town is worth an army, a small one may be left to its fate, and no ruler marches
+   * men to certain death. They weigh it again every few months while the siege lasts.
+   */
+  private relieve(war: War, v: Village, besiegers: number, reach: number): void {
+    const sim = this.sim;
+    const S = CONFIG.siege;
+    const civ = sim.civ(war.defenderId);
+    if (!civ) return;
+    if (war.reliefAt !== undefined && sim.tick - war.reliefAt < S.reliefReviewMonths) return;
+    war.reliefAt = sim.tick;
+    const capital = sim.village(civ.capitalId);
+    const ruler = sim.char(civ.chiefId);
+    const trait = ruler?.alive ? ruler.trait : undefined;
+    const who = ruler?.alive ? `${ruler.name} of ${civ.name}` : `The lords of ${civ.name}`;
+    const seat = capital && capital !== v ? capital.name : 'the other towns';
+    const inField = this.reliefCount(war, v, reach);
+    const garrison = this.soldiers.filter((s) => s.civId === civ.id && s.hp > 0 && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) <= reach).length;
+    // An army already on the road, or a garrison strong enough to break out by itself: let them do their work.
+    if (inField >= besiegers * S.reliefOdds || garrison >= besiegers * CONFIG.war.sallyStrongRatio) return;
+    // What the town is worth: its people's share of the realm, its size, whether it is the seat. A kind ruler values its people more.
+    const share = v.population / Math.max(1, this.strength(civ));
+    const worthy = capital === v || v.population >= S.reliefWorthPeople || share >= S.reliefWorthShare * (trait === 'kind' ? 0.5 : 1);
+    // How many the rest of the realm could send.
+    const land = this.navy.landOf(v);
+    let avail = 0;
+    for (const o of sim.villagesOf(civ.id)) {
+      if (o === v || o.population < CONFIG.war.minVillageToRaise || this.navy.landOf(o) !== land) continue;
+      avail += Math.max(0, Math.floor(o.population * S.reliefShare * sim.loyalty.compliance(o)) - this.soldiers.filter((s) => s.homeId === o.id).length);
+    }
+    const room = CONFIG.war.maxSoldiersPerCiv - this.soldiersOf(civ.id).length;
+    avail = Math.min(avail, room);
+    // With a relief army coming, the garrison will sally out to meet it: they count too. But the army
+    // that marches must be worth the name: a handful of levies would only be cut down on the road.
+    const fresh = avail + inField;
+    avail = fresh >= besiegers * S.reliefOdds * 0.5 ? fresh + garrison : 0;
+    // The brave and the cruel will chance worse odds; a fool may not think it through at all.
+    const odds = S.reliefOdds * (trait === 'brave' || trait === 'cruel' ? 0.75 : 1);
+    const heed = trait !== 'foolish' || war.relief === 'sent' || sim.rng.chance(0.5);
+    const hopeful = avail >= besiegers * odds;
+    if (worthy && hopeful && heed) {
+      const need = Math.ceil(besiegers * S.reliefOutnumber) - inField;
+      const before = this.nextId;
+      const raised = need > 0 ? this.raise(war, civ.id, S.reliefShare, need, v) : 0;
+      for (const s of this.soldiers) if (s.id >= before) s.relieving = v.id;
+      if (raised > 0) {
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: war.relief === 'sent'
+          ? `${v.name} still held out against ${besiegers} besiegers. ${who} called up ${raised} more men to break the siege.`
+          : `Word reached ${seat} that ${v.name} was besieged by ${besiegers} men. ${who} judged it worth saving, and called up ${raised} men from across the realm to march to its relief.` });
+        war.relief = 'sent';
+        return;
+      }
+    }
+    // Help already sent and spent: the ruler does not take back the word given. Said once is enough.
+    if (war.relief) return;
+    war.relief = 'abandoned';
+    const why = !worthy
+      ? `judged it not worth the cost of an army`
+      : !heed
+        ? `could not be roused to act`
+        : room <= 0
+          ? `had no more men to send, with the whole army already ${garrison > besiegers / 2 ? `shut up inside its walls` : 'in the field'}`
+          : `could not raise enough men against ${besiegers} besiegers`;
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${v.name} was besieged, but ${who} ${why}, and left it to hold out alone.` });
   }
 
   /** Still investing a walled town: not yet storming it. */
@@ -2396,8 +2527,20 @@ export class WarSystem {
         this.capture(war, target);
         continue;
       }
+      // How many lived there when the siege began: a town on its knees asks for terms.
+      if (ringers >= 3 && war.siegeFromPop === undefined) war.siegeFromPop = target.population;
+      if (war.siegeFromPop !== undefined && this.surrender(war, target, reach)) continue;
+      // The ruler hears of it, and weighs sending an army to lift the siege.
+      if (ringers >= 3 && !war.raid) this.relieve(war, target, ringers, reach);
       if (investing && fort) {
-        if (ringers < 3) continue;
+        if (ringers < 3) {
+          // The besiegers are gone or beaten: their lines are pulled down by the townsfolk.
+          if ((war.lines ?? 0) > 0) {
+            if ((war.lines ?? 0) >= 1) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `The siege lines round ${target.name} were broken, and food came in through the gates again.` });
+            war.lines = Math.max(0, (war.lines ?? 0) - 0.25);
+          }
+          continue;
+        }
         this.invest(war, target, fort, ringers, garrison);
         // Outside the walls nothing is safe: houses beyond them are looted and burned, the fields trampled.
         const outside = sim.forts.outskirts(target);
@@ -2456,9 +2599,12 @@ export class WarSystem {
     const fort = sim.forts.fortOf(target);
     if (!fort) return;
     const near = (s: Soldier, r: number) => Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < r;
-    const defenders = this.soldiers.filter((s) => s.civId === war.defenderId && s.hp > 0 && !s.routed && near(s, CONFIG.town.maxRadius + 12)).length;
-    const attackers = this.soldiers.filter((s) => s.civId === war.attackerId && s.hp > 0 && near(s, CONFIG.town.maxRadius + 12)).length;
+    const R = this.siegeReach(target);
+    const defenders = this.soldiers.filter((s) => s.civId === war.defenderId && s.hp > 0 && !s.routed && near(s, R)).length;
+    const attackers = this.soldiers.filter((s) => s.civId === war.attackerId && s.hp > 0 && near(s, R)).length;
     if (war.sally) {
+      // Once at grips with the besiegers, they fight it out rather than turn back on the hour.
+      if (this.soldiers.some((s) => s.civId === war.defenderId && s.hp > 0 && s.state === 'fight' && near(s, R))) war.sally.until = Math.max(war.sally.until, sim.tick + 2);
       const beaten = defenders < war.sally.from * w.sallyBreakShare;
       if (beaten || sim.tick >= war.sally.until || attackers === 0) {
         war.sally = null;
@@ -2469,10 +2615,13 @@ export class WarSystem {
       return;
     }
     const hungry = (war.starving ?? 0) >= 1 || target.food < target.population * w.sallyFoodShare;
-    if (!hungry || attackers === 0 || defenders < Math.max(4, attackers * w.sallyMinRatio) || sim.tick < (war.sallyReady ?? 0)) return;
+    // The garrison also sallies when it far outnumbers the besiegers, or when a relief army comes near: to strike them between the two.
+    const strong = defenders >= attackers * w.sallyStrongRatio;
+    const relief = this.reliefCount(war, target, R, R + 18) > 0;
+    if (!(hungry || strong || relief) || attackers === 0 || defenders < Math.max(4, attackers * w.sallyMinRatio) || sim.tick < (war.sallyReady ?? 0)) return;
     war.sally = { from: defenders, until: sim.tick + w.sallyMonths };
     sim.forts.sallying.add(fort.id);
-    sim.emit({ kind: 'sallyOut', tick: sim.tick, villageName: target.name, defenders, attackers });
+    sim.emit({ kind: 'sallyOut', tick: sim.tick, villageName: target.name, defenders, attackers, why: relief ? 'relief' : hungry ? 'hungry' : 'strong' });
   }
 
   /** Out through the nearest gate and at the besiegers. */
@@ -2480,7 +2629,8 @@ export class WarSystem {
     const sim = this.sim;
     const fort = sim.forts.fortOf(goal);
     // The besiegers' main body.
-    const foes = this.soldiers.filter((o) => o.civId === war.attackerId && o.hp > 0 && Math.hypot(o.x - goal.x, o.y - goal.y) < CONFIG.town.maxRadius + 12);
+    const R = this.siegeReach(goal);
+    const foes = this.soldiers.filter((o) => o.civId === war.attackerId && o.hp > 0 && Math.hypot(o.x - goal.x, o.y - goal.y) < R);
     if (foes.length === 0) return;
     let target = foes[0];
     let bd = Infinity;
@@ -2539,7 +2689,7 @@ export class WarSystem {
     return Math.min(1, work / Math.max(1, v.population * CONFIG.war.captureShareOfPopulation * (CONFIG.keep.hold[v.keepLevel] ?? 1)));
   }
 
-  private capture(war: War, v: Village): void {
+  private capture(war: War, v: Village, terms?: string): void {
     const sim = this.sim;
     const winner = sim.civ(war.attackerId);
     const loser = sim.civ(war.defenderId);
@@ -2548,8 +2698,9 @@ export class WarSystem {
       this.sack(war, v, winner);
       return;
     }
-    const sacked = Math.floor(v.population * CONFIG.war.sackedShare);
-    this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
+    // A town that opens its gates on terms is spared the sack and the torch.
+    const sacked = terms ? 0 : Math.floor(v.population * CONFIG.war.sackedShare);
+    if (!terms) this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
     // A timber keep often goes up in flames with the town; the work on a new one is lost.
     v.keepWork = 0;
     if (v.keepLevel === 1 && sim.rng.chance(CONFIG.keep.burnChance)) v.keepLevel = 0;
@@ -2557,7 +2708,7 @@ export class WarSystem {
     v.deathsThisYear += sacked;
     this.siege.delete(v.id);
     const wasCapital = loser.capitalId === v.id;
-    sim.emit({ kind: 'villageCaptured', tick: sim.tick, villageName: v.name, winner: winner.name, loser: loser.name, winnerChief: snap(sim.char(winner.chiefId)), sacked, wasCapital });
+    sim.emit({ kind: 'villageCaptured', tick: sim.tick, villageName: v.name, winner: winner.name, loser: loser.name, winnerChief: snap(sim.char(winner.chiefId)), sacked, wasCapital, terms });
 
     // The village changes hands, and the walls are redrawn around both peoples' towns.
     v.civId = winner.id;

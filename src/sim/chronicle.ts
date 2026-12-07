@@ -144,7 +144,7 @@ export class Chronicle {
           this.add(year, e.kind, this.pick(VILLAGE_BURNED, e));
           break;
         case 'villageCaptured':
-          this.add(year, e.kind, this.pick(e.wasCapital ? CAPITAL_CAPTURED : VILLAGE_CAPTURED, e));
+          this.add(year, e.kind, e.terms ? `${e.villageName}${e.wasCapital ? `, the seat of ${e.loser}` : ''}, ${e.terms}, opened its gates to ${e.winner} on terms. The town was spared the sack, and its people bowed to ${titled(e.winnerChief)}.` : this.pick(e.wasCapital ? CAPITAL_CAPTURED : VILLAGE_CAPTURED, e));
           break;
         case 'warEnded':
           this.add(year, e.kind, warEndedText(e, this.rng));
@@ -259,7 +259,11 @@ export class Chronicle {
           this.add(year, e.kind, `Soldiers of ${e.raider} came upon the ${e.what === 'wood' ? 'logging' : 'mining'} camp of ${e.villageName} and burned it.`);
           break;
         case 'sallyOut':
-          this.add(year, e.kind, `Hungry and desperate, ${e.defenders} defenders of ${e.villageName} threw open the gates and sallied out against ${e.attackers} besiegers.`);
+          this.add(year, e.kind, e.why === 'relief'
+            ? `Seeing the relief army on the road, ${e.defenders} defenders of ${e.villageName} threw open the gates and sallied out to catch ${e.attackers} besiegers between them.`
+            : e.why === 'strong'
+              ? `${e.defenders} defenders of ${e.villageName} sallied out to break the siege and drive off ${e.attackers} besiegers.`
+              : `Hungry and desperate, ${e.defenders} defenders of ${e.villageName} threw open the gates and sallied out against ${e.attackers} besiegers.`);
           break;
         case 'sallyBroken':
           this.add(year, e.kind, `The sally from ${e.villageName} was beaten back. The defenders fled behind the walls to wait for help.`);

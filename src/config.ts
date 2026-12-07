@@ -585,6 +585,8 @@ export const CONFIG = {
       maxMonths: 18, // most a soldier can carry
       campEat: 0.5, // camped (besieging, holding ground) a soldier eats this much of a month's ration
       homeTiles: 20, // a town of their own this close feeds them
+      trainTiles: 70, // further off, wagons bring food up from a town of their own this close...
+      trainCostPerTiles: 30, // ...at the cost of one more ration eaten on the road for every this many tiles
       depotTiles: 10, // the beach camp of a war over the sea feeds those this close
       pillageTiles: 7, // enemy towns this close are stripped of food
       forage: 0.9, // months of food a soldier finds in a month on good land...
@@ -658,7 +660,8 @@ export const CONFIG = {
     starveSurrenderMonths: 8,
     sallyFoodShare: 0.15, // a besieged town with less food than this share of its people (a few weeks) thinks of sallying out
     sallyMinRatio: 0.4, // ...if it has at least this many soldiers for each besieger
-    sallyMonths: 3, // a sally lasts at most this long
+    sallyStrongRatio: 1.5, // a garrison this many times the besiegers' numbers sallies out to break the siege, hungry or not
+    sallyMonths: 15, // a sally lasts at most this long (it takes months to march out to the siege lines)
     sallyBreakShare: 0.65, // it breaks and falls back once fewer than this share of those who went out are left
     sallyCooldownMonths: 8, // after a sally fails, the town waits this long before trying again // a besieged town out of food this many months gives in
     siegeOutnumber: 2, // attackers must outnumber defenders near a village this many times over to besiege it
@@ -1027,6 +1030,16 @@ export const CONFIG = {
     catapultDamage: [10, 16] as [number, number],
     stormOutnumber: 4, // with this many times the defenders, they storm at once with ladders
     maxInvestMonths: 24, // after this long, they storm with whatever they have...
+    surrenderShare: 0.65, // a besieged town asks for terms when it is down to this share of its people...
+    surrenderShareRelief: 0.4, // ...or this, holding on, when a relief army is on the way
+    surrenderStarveMonths: 2, // months without food before it gives up...
+    surrenderStarveRelief: 5, // ...or with help coming
+    reliefShare: 0.14, // most of its towns' people a nation will call up to relieve a besieged town
+    reliefOutnumber: 1.3, // the relief army it aims to send, against the besiegers' numbers
+    reliefOdds: 0.8, // a ruler won't send men to certain death: needs at least this share of the besiegers' numbers
+    reliefWorthShare: 0.06, // a town worth saving holds at least this share of the nation's people...
+    reliefWorthPeople: 150, // ...or at least this many people
+    reliefReviewMonths: 6, // how often the ruler weighs it again while the siege goes on
     tiredStormRatio: 1.5, // ...if they outnumber the garrison this much
     breachStormRatio: 0.6, // through a breach they storm even somewhat outnumbered
     engineStormRatio: 0.9, // with rams and towers ready, nearly even numbers will do
