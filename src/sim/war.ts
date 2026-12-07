@@ -830,7 +830,8 @@ export class WarSystem {
 
   /** Step toward a point, if the land there can be walked on. */
   private moveToward(s: Soldier, tx: number, ty: number): boolean {
-    const step = CONFIG.war.moveTilesPerSubstep;
+    // On the road between towns, armies keep a marching pace; in the fight they move at fighting pace.
+    const step = CONFIG.war.moveTilesPerSubstep * (s.state === 'march' || s.state === 'return' ? CONFIG.war.marchPace : 1);
     const dx = tx - s.x;
     const dy = ty - s.y;
     const d = Math.hypot(dx, dy);

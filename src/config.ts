@@ -3,10 +3,10 @@
 
 export const CONFIG = {
   world: {
-    width: 128,
-    height: 128,
+    width: 256,
+    height: 256,
     // Height noise: bigger scale = bigger, smoother landmasses.
-    heightScale: 37,
+    heightScale: 64,
     heightOctaves: 4,
     // How strongly the map edges are pushed down into ocean (island shape).
     edgeFalloff: 0.7,
@@ -14,7 +14,7 @@ export const CONFIG = {
     waterLevel: 0.33,
     mountainLevel: 0.78,
     // Moisture noise decides desert / grassland / forest on land.
-    moistureScale: 29,
+    moistureScale: 50,
     moistureOctaves: 3,
     desertBelow: 0.36,
     forestAbove: 0.6,
@@ -56,7 +56,7 @@ export const CONFIG = {
     herdSize: { deer: [8, 16], boar: [5, 10], cattle: [8, 18], horse: [6, 14], sheep: [10, 20] } as Record<string, [number, number]>,
     growthPerYear: { deer: 0.2, boar: 0.25, cattle: 0.12, horse: 0.1, sheep: 0.18 } as Record<string, number>,
     maxOverStart: 1.25, // a herd grows to at most this times its biggest starting size, then splits
-    maxHerds: 110,
+    maxHerds: 700,
     foodPerAnimal: { deer: 5, boar: 4, cattle: 9, horse: 7, sheep: 3 } as Record<string, number>,
     huntShare: 0.04, // share of a village's people who hunt, when there is game nearby
     killsPerHunterPerYear: 0.8,
@@ -243,8 +243,8 @@ export const CONFIG = {
     minDistance: 16, // settlers look for land at least this far from any village, so towns have room to grow ...
     maxDistance: 28, // ... up to this far, on foot
     maxWalkTicks: 64, // settlers give up and go home after this many months
-    maxVillagesPerCiv: 6,
-    maxVillagesInWorld: 30,
+    maxVillagesPerCiv: 20,
+    maxVillagesInWorld: 120,
   },
 
   war: {
@@ -263,13 +263,14 @@ export const CONFIG = {
     soldierShare: 0.15, // share of a village's people who go to war
     minVillageToRaise: 25, // smaller villages send no soldiers
     maxSoldiersPerCiv: 180,
-    maxSoldiersInWorld: 600,
+    maxSoldiersInWorld: 1200,
 
     soldierHp: 8,
     hitChance: 0.5,
     damage: [1, 3],
     substepsPerTick: 2, // soldiers act this many times per month
     moveTilesPerSubstep: 0.28,
+    marchPace: 2.5, // armies on the march between towns cover this many times the fighting pace (the world is big)
     sightTiles: 3, // soldiers charge enemies this close
     reachTiles: 0.45, // and strike when this close
     knockbackTiles: 0.18, // a soldier who is hit is pushed back this far
@@ -388,7 +389,7 @@ export const CONFIG = {
     peoplePerCircleZoomedOut: 10, // zoomed out, one figurine stands for this many people
     minCirclesPerVillage: 2,
     maxCircles: 2000,
-    minTilePx: 3,
+    minTilePx: 1.6,
     maxTilePx: 140,
     zoomStep: 1.15,
     keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
