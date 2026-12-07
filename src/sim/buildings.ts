@@ -14,6 +14,7 @@ import type { TechId } from './tech';
 import type { Good } from './resources';
 import { pastureSpot, shipyardSpot } from './sites';
 import { reserveLot } from './town';
+import { pairKey } from './war';
 
 export type BuildingId =
   | 'camp' | 'lodge' | 'fields' | 'granary' | 'storehouse' | 'pasture' | 'quarry' | 'mine' | 'windmill' | 'market' | 'shipyard'
@@ -26,7 +27,7 @@ export type BuildingId =
   // Trade and money
   | 'warehouse' | 'inn' | 'mint'
   // Faith, health and the good life
-  | 'chapel' | 'church' | 'well' | 'bathhouse' | 'apothecary' | 'hospital' | 'garden' | 'fountain' | 'statue' | 'festival'
+  | 'library' | 'chapel' | 'church' | 'well' | 'bathhouse' | 'apothecary' | 'hospital' | 'garden' | 'fountain' | 'statue' | 'festival'
   // War
   | 'barracks' | 'stable' | 'range' | 'yard' | 'armoury' | 'tourney';
 
@@ -89,6 +90,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'inn', name: 'roadside inn', tech: 'currency', cost: { wood: 40, stone: 15 }, work: 35, place: 'edge', minPeople: 80 },
   { id: 'mint', name: 'royal mint', tech: 'currency', cost: { stone: 60, iron: 10 }, work: 60, place: 'town', minPeople: 200, capital: true },
   // Faith, health and the good life.
+  { id: 'library', name: 'library', tech: 'writing', cost: { wood: 30, stone: 30 }, work: 40, place: 'town', minPeople: 90 },
   { id: 'chapel', name: 'chapel', tech: 'faith', cost: { wood: 30, stone: 20 }, work: 35, place: 'town', minPeople: 60 },
   { id: 'church', name: 'church', tech: 'faith', cost: { stone: 90, wood: 30 }, work: 90, place: 'town', minPeople: 300, needs: ['chapel'] },
   { id: 'well', name: 'well', tech: 'stoneTools', cost: { stone: 10, wood: 5 }, work: 12, place: 'square', minPeople: 40 },
@@ -108,9 +110,24 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'tourney', name: 'tournament grounds', tech: 'chivalry', cost: { wood: 60 }, work: 45, place: 'edge', minPeople: 300, needs: ['stable'] },
 ];
 
+export type Category = 'food' | 'materials' | 'metal' | 'war' | 'cloth' | 'trade' | 'mood' | 'health' | 'learning';
+
+/** What each newer building is for, so a town can weigh what it needs. */
+export const CATEGORY: Record<string, Category> = {
+  bakery: 'food', fishery: 'food', smokehouse: 'food', orchard: 'food', dairy: 'food',
+  sawmill: 'materials', kiln: 'materials', charcoal: 'materials',
+  smelter: 'metal', smithy: 'metal',
+  armourer: 'war', weaponsmith: 'war', fletcher: 'war', barracks: 'war', stable: 'war', range: 'war', yard: 'war', armoury: 'war', tourney: 'war',
+  weaver: 'cloth', tannery: 'cloth',
+  warehouse: 'trade', inn: 'trade', mint: 'trade',
+  brewery: 'mood', chapel: 'mood', church: 'mood', garden: 'mood', fountain: 'mood', statue: 'mood', festival: 'mood',
+  well: 'health', bathhouse: 'health', apothecary: 'health', hospital: 'health',
+  library: 'learning',
+};
+
 /** The newer buildings, in the order a growing town thinks of them. */
 export const CIVIC: BuildingId[] = [
-  'well', 'smithy', 'chapel', 'fishery', 'orchard', 'charcoal', 'smokehouse', 'dairy', 'weaver', 'tannery', 'fletcher', 'bakery',
+  'well', 'library', 'smithy', 'chapel', 'fishery', 'orchard', 'charcoal', 'smokehouse', 'dairy', 'weaver', 'tannery', 'fletcher', 'bakery',
   'smelter', 'sawmill', 'inn', 'barracks', 'kiln', 'range', 'stable', 'apothecary', 'brewery', 'garden', 'yard', 'armoury',
   'fountain', 'bathhouse', 'statue', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'festival', 'hospital', 'church', 'tourney',
 ];
@@ -204,7 +221,7 @@ export class BuildingSystem {
     }
     // Quarries and mines are many and ordinary: only the others make the Chronicle, and only some of them.
     const firstInNation = !this.sim.villagesOf(v.civId).some((o) => o !== v && this.has(o, t.id));
-    if ((t.id === 'windmill' || t.id === 'market' || t.id === 'granary' || t.id === 'shipyard' || t.id === 'church' || t.id === 'mint' || t.id === 'hospital' || t.id === 'tourney' || t.id === 'statue') && firstInNation) this.sim.emit({ kind: 'buildingBuilt', tick: this.sim.tick, villageName: v.name, building: t.name });
+    if ((t.id === 'library' || t.id === 'windmill' || t.id === 'market' || t.id === 'granary' || t.id === 'shipyard' || t.id === 'church' || t.id === 'mint' || t.id === 'hospital' || t.id === 'tourney' || t.id === 'statue') && firstInNation) this.sim.emit({ kind: 'buildingBuilt', tick: this.sim.tick, villageName: v.name, building: t.name });
     if (t.id === 'pasture') this.sim.animals.tame(v);
     w.project = null;
   }
@@ -278,11 +295,49 @@ export class BuildingSystem {
     return [v.x + 0.5, v.y + 1.2];
   }
 
+  /** How much this town needs a kind of building right now. */
+  private need(v: Village, cat: Category): number {
+    const sim = this.sim;
+    const eaten = v.population * CONFIG.economy.foodEatenPerPerson;
+    switch (cat) {
+      case 'food':
+        return v.food <= 0 || v.surplus < 0 ? 3 : v.surplus < eaten * 0.2 ? 2 : 0.6;
+      case 'war': {
+        const atWar = sim.war.enemyOf(v.civId) !== null;
+        const chief = sim.chiefOf(v);
+        const bold = chief && (chief.trait === 'brave' || chief.trait === 'cruel') ? 0.6 : 0;
+        const border = sim.livingCivs().some((o) => o.id !== v.civId && sim.metPairs.has(pairKey(o.id, v.civId))) ? 0.5 : 0;
+        return (atWar ? 2.5 : 0.5) + bold + border;
+      }
+      case 'mood':
+        return v.mood < 45 ? 2.5 : v.mood < 65 ? 1.5 : 0.4;
+      case 'health':
+        return sim.plagueIn(v) ? 3 : v.population > 300 ? 1.8 : v.population > 150 ? 1.1 : 0.4;
+      case 'materials':
+        return v.store.wood < sim.resources.cap(v, 'wood') * 0.3 || v.store.stone < 30 ? 1.6 : 0.8;
+      case 'metal':
+        return sim.resources.depositsOf(v).some((d) => d.kind === 'iron' || d.kind === 'copper') ? 1.6 : 0.6;
+      case 'trade':
+        return v.coins > 100 || this.has(v, 'market') ? 1.3 : 0.6;
+      case 'learning':
+        return 0.6 + sim.studyDriveOf(v.civId) * 1.6;
+      default:
+        return 1;
+    }
+  }
+
+  /** Each town has its own leanings: a fixed liking for some buildings over others. */
+  private taste(v: Village, id: BuildingId): number {
+    let h = v.id * 2654435761;
+    for (let i = 0; i < id.length; i++) h = (h ^ id.charCodeAt(i)) * 16777619;
+    return 0.75 + ((h >>> 0) % 1000) / 2000;
+  }
+
   /** Can this newer building go up here at all (the land, the town, what it already has)? */
   private suits(v: Village, id: BuildingId): boolean {
     const sim = this.sim;
     const t = buildingType(id);
-    if (v.population < (t.minPeople ?? 0)) return false;
+    if (v.population < (t.minPeople ?? 0) * CONFIG.buildings.minPeopleFactor) return false;
     if (t.needs && !t.needs.every((n) => this.has(v, n))) return false;
     if (t.capital && sim.civ(v.civId)?.capitalId !== v.id) return false;
     switch (id) {
@@ -352,7 +407,15 @@ export class BuildingSystem {
       if (knows(kind) && this.affordable(v, kind)) return { id: kind, depositId: d.id, level: 1 };
     }
     wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
-    for (const id of CIVIC) if (this.suits(v, id)) wants.push(id);
+    // The newer buildings: only so many for a town of its size, and the ones its situation calls for first.
+    const have = CIVIC.filter((id) => w.built.has(id)).length;
+    if (have < CONFIG.buildings.civicSlotsBase + v.population / CONFIG.buildings.civicPeoplePerSlot) {
+      const scored = CIVIC.filter((id) => !w.built.has(id) && this.suits(v, id))
+        .map((id) => ({ id, score: this.need(v, CATEGORY[id]) * this.taste(v, id) }))
+        .filter((s) => s.score >= CONFIG.buildings.minNeed)
+        .sort((a, b) => b.score - a.score);
+      for (const s of scored) wants.push(s.id);
+    }
     for (const id of wants) {
       if (id === 'lodge' && sim.animals.hunt(v).hunters === 0) continue;
       if (id === 'pasture' && (!sim.animals.tameable(v) || !pastureSpot(sim, v))) continue;

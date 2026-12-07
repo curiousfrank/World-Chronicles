@@ -192,9 +192,13 @@ export const CONFIG = {
   // Everyday buildings.
   buildings: {
     minPeople: 25, // villages smaller than this build nothing but huts
-    busyFrom: 80, // towns this big start their next building as soon as the last is done
+    busyFrom: 50, // towns this big start their next building as soon as the last is done
+    minPeopleFactor: 0.65,
+    civicSlotsBase: 2, // a town has room and hands for this many of the newer buildings...
+    civicPeoplePerSlot: 90, // ...and one more for each this many people
+    minNeed: 0.55, // and only builds one it needs at least this much // the newer buildings' town-size needs are scaled by this
     edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
-    builderShareOnWorks: 0.5, // while a building goes up, this share of the builders work on it (as well as on huts)
+    builderShareOnWorks: 0.8, // while a building goes up, this share of the builders work on it (as well as on huts)
     campBonus: 0.5, // woodcutters' camp: this much more wood
     lodgeBonus: 0.4, // hunting lodge: hunters catch this much more
     windmillBonus: 0.15, // windmill: this much more food from the fields
@@ -217,7 +221,7 @@ export const CONFIG = {
   tech: {
     coastSeaInterest: 60, // how much a coastal people leans toward sea technologies (100 = what its chief leans to)
     smallLandTiles: 4000, // a nation on less land than this (coast to coast) turns to the sea
-    pointsPerPerson: 0.025, // research points a person earns a year
+    pointsPerPerson: 0.03, // research points a person earns a year
     costByAge: [50, 220, 600, 1400], // points to learn a technology of each age
     traitFactor: { wise: 1.35, foolish: 0.7, kind: 1, cruel: 1, brave: 1 } as Record<string, number>,
     wiseHeroBonus: 0.1,
@@ -347,6 +351,16 @@ export const CONFIG = {
     hospitalDeaths: 0.5,
     hospitalFamine: 0.3, // fewer famine deaths
     wellFire: 0.5, // fires put out faster
+  },
+
+  // Scholars: a nation that needs to catch up (or can spare the hands) sets people to study in its libraries.
+  scholars: {
+    perLibrary: 10, // scholars one library holds (more for a bigger one)
+    maxShare: 0.05, // never more than this share of a town's people
+    pointsEach: 0.8, // research points a scholar earns in a year (an ordinary person: tech.pointsPerPerson)
+    wage: 0.25, // coins a year each, from the town purse
+    calm: 0.5, // how keen a nation at peace and fed is on study (0 to 1)
+    behind: 0.5, // ...and how much keener when a neighbour is an age ahead
   },
 
   // The royal keep: the capital's seat, where the royal family lives. A timber keep first, rebuilt in stone later.

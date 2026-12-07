@@ -19,7 +19,7 @@ export type TechId =
   | 'masonry' | 'stoneWalls' | 'castles'
   | 'mining' | 'bronze' | 'iron' | 'currency'
   | 'fishing' | 'shipbuilding' | 'navigation'
-  | 'faith' | 'medicine';
+  | 'faith' | 'medicine' | 'writing';
 
 export type Age = 0 | 1 | 2 | 3;
 export const AGE_NAMES = ['Stone Age', 'Bronze Age', 'Iron Age', 'Medieval Age'];
@@ -50,6 +50,7 @@ export const TECHS: Tech[] = [
   { id: 'husbandry', name: 'Animal Husbandry', age: 1, lane: 'animals', needs: ['hunting'], gives: 'tamed herds' },
   { id: 'masonry', name: 'Masonry', age: 1, lane: 'stone', needs: ['stoneTools'], gives: 'quarries' },
   { id: 'bronze', name: 'Bronze Working', age: 1, lane: 'metal', needs: ['mining'], needsLand: 'copper', gives: 'bronze weapons' },
+  { id: 'writing', name: 'Writing', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'libraries and scholars' },
   { id: 'faith', name: 'Faith', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'chapels and churches' },
   { id: 'shipbuilding', name: 'Shipbuilding', age: 1, lane: 'sea', needs: ['fishing'], gives: 'boats' },
   { id: 'milling', name: 'Milling', age: 2, lane: 'food', needs: ['pottery'], gives: 'windmills' },
@@ -182,7 +183,10 @@ export class TechSystem {
       const h = this.sim.characters.get(id);
       if (h?.alive && h.trait === 'wise') factor += t.wiseHeroBonus;
     }
-    return people * t.pointsPerPerson * factor;
+    // Scholars in the libraries study far faster than ordinary folk pick things up.
+    let scholars = 0;
+    for (const v of this.sim.villagesOf(civ.id)) scholars += this.sim.scholarsIn(v);
+    return (people * t.pointsPerPerson + scholars * CONFIG.scholars.pointsEach) * factor;
   }
 
   /** Once a year: every nation studies, finishes what it was learning, and picks what is next. */

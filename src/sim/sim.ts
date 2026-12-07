@@ -473,6 +473,7 @@ export class Sim {
       this.leaveCrowdedTowns();
       this.buildings.yearly();
       this.plagueYear();
+      this.studyYear();
       this.yearlyExpansion();
       this.resources.yearly();
       this.outposts.yearly();
@@ -536,6 +537,41 @@ export class Sim {
       out.food += e.food;
     }
     return out;
+  }
+
+  /** How keen each nation is to set people to study this year (0 to 1). */
+  private studyDrive = new Map<number, number>();
+
+  studyDriveOf(civId: number): number {
+    return this.studyDrive.get(civId) ?? 0;
+  }
+
+  /** People studying in a town's libraries instead of working. */
+  scholarsIn(v: Village): number {
+    const lib = this.buildings.gain(v, 'library');
+    if (lib <= 0) return 0;
+    const S = CONFIG.scholars;
+    const drive = this.studyDrive.get(v.civId) ?? 0;
+    return Math.floor(Math.min(S.perLibrary * lib, v.population * S.maxShare) * drive);
+  }
+
+  /** Once a year: each nation decides how much it needs its scholars, and pays them. */
+  private studyYear(): void {
+    const S = CONFIG.scholars;
+    for (const civ of this.livingCivs()) {
+      const vs = this.villagesOf(civ.id);
+      const hungry = vs.some((v) => v.food <= 0 && v.surplus < 0);
+      const atWar = this.war.enemyOf(civ.id) !== null;
+      // Behind a people it has met by a whole age: study harder.
+      const mine = this.tech.age(civ.id);
+      const behind = this.livingCivs().some((o) => o !== civ && this.metPairs.has(pairKey(civ.id, o.id)) && this.tech.age(o.id) > mine);
+      let drive = hungry ? 0 : S.calm * (atWar ? 0.5 : 1) + (behind ? S.behind : 0);
+      const chief = this.char(civ.chiefId);
+      if (chief.trait === 'wise') drive += 0.2;
+      if (chief.trait === 'foolish') drive -= 0.2;
+      this.studyDrive.set(civ.id, Math.max(0, Math.min(1, drive)));
+      for (const v of vs) v.coins = Math.max(0, v.coins - this.scholarsIn(v) * S.wage);
+    }
   }
 
   /** Towns with plague, and the month it burns out. */
@@ -706,7 +742,8 @@ export class Sim {
     const e = CONFIG.economy;
     // People hiding from a battle nearby don't work the fields.
     const out = 1 - v.alarm;
-    const workers = v.population * e.workingShare * out;
+    // Scholars at their books don't work the fields.
+    const workers = Math.max(0, v.population * e.workingShare - this.scholarsIn(v)) * out;
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food;
     const t = CONFIG.tech;

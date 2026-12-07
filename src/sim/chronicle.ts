@@ -477,7 +477,7 @@ const BATTLE: Template<Ev<'battle'>>[] = [
   (e) => `Near ${e.placeName}, the first spears of the war between ${e.attacker} and ${e.defender} found their mark.`,
 ];
 
-const ORE_WORD: Record<string, string> = { stone: 'good stone', iron: 'iron', gold: 'gold', silver: 'silver' };
+const ORE_WORD: Record<string, string> = { stone: 'good stone', iron: 'iron', gold: 'gold', silver: 'silver', copper: 'copper', coal: 'coal' };
 const DEPOSIT_FOUND: Template<Ev<'depositFound'>>[] = [
   (e) => `Prospectors from ${e.villageName} found ${ORE_WORD[e.ore]} in the hills.`,
   (e) => `${e.fresh ? 'A fresh vein' : 'A seam'} of ${ORE_WORD[e.ore]} was found near ${e.villageName}.`,
@@ -501,7 +501,7 @@ const HUNTED_OUT: Template<Ev<'herdHuntedOut'>>[] = [
   (e) => `The hunters of ${e.villageName} killed the last of the ${HERD_WORD[e.animal]} nearby, and none came back.`,
   (e) => `No more ${HERD_WORD[e.animal]} were seen near ${e.villageName}: they had been hunted out.`,
 ];
-const WARE_WORD: Record<string, string> = { food: 'grain', wood: 'timber', stone: 'stone', iron: 'iron', gold: 'gold', silver: 'silver', wool: 'wool', leather: 'hides', horses: 'horses' };
+const WARE_WORD: Record<string, string> = { food: 'grain', wood: 'timber', stone: 'stone', iron: 'iron', gold: 'gold', silver: 'silver', copper: 'copper', coal: 'coal', wool: 'wool', leather: 'hides', horses: 'horses' };
 const TRADE_BEGAN: Template<Ev<'tradeBegan'>>[] = [
   (e) => `Traders from ${e.fromName} began carrying ${WARE_WORD[e.ware]} to ${e.toName}.`,
   (e) => `${e.toName} bought ${WARE_WORD[e.ware]} from the traders of ${e.fromName}.`,

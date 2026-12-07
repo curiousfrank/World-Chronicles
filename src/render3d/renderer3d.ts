@@ -1814,6 +1814,13 @@ export class Renderer3D {
         b.box(x, g + 0.3, z + 0.215, 0.5, 0.03, 0.01, GOLD);
         b.box(x, g + 0.48, z, 0.1, 0.1, 0.1, GOLD);
         break;
+      case 'library':
+        // A tall stone hall with a blue-slate roof, arched windows, and a reading bench out front.
+        house(x, z, 0.56, 0.44, 0.4, STONE_LIGHT, rgb('#4a5a7a'), true);
+        for (let k = 0; k < 3; k++) b.box(x - 0.18 + k * 0.18, g + 0.3, z + 0.225, 0.06, 0.14, 0.01, rgb('#e8c870'));
+        b.box(x, g + 0.06, z + 0.34, 0.3, 0.03, 0.08, PLANK);
+        b.box(x - 0.08, g + 0.09, z + 0.34, 0.08, 0.02, 0.06, rgb('#e8dcc0'));
+        break;
       case 'chapel':
       case 'church': {
         const big = id === 'church';
