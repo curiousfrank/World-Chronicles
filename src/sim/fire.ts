@@ -186,16 +186,11 @@ export class FireSystem {
       const can = Math.min(want, work * per * f.repairSpeed);
       // Timber for the mending, as for a new house.
       const wood = (can / 100) * CONFIG.huts.woodPerHut;
-      if (v.store.wood < wood) {
-        // No timber: patched up with what is to hand (mud, wattle, salvage), far more slowly.
-        const slow = Math.min(want, work * per * f.repairSpeed * CONFIG.huts.noWoodSpeed);
-        s.hp += slow;
-        work -= slow / (per * f.repairSpeed * CONFIG.huts.noWoodSpeed);
-      } else {
-        v.store.wood -= wood;
-        s.hp += can;
-        work -= can / (per * f.repairSpeed);
-      }
+      // No timber, no mending: the house waits until wood comes in.
+      if (v.store.wood < wood) break;
+      v.store.wood -= wood;
+      s.hp += can;
+      work -= can / (per * f.repairSpeed);
       if (s.hp >= 99.5) m.delete(i);
     }
     // Forget states of houses that are gone (the town shrank).
