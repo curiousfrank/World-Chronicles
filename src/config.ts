@@ -188,7 +188,7 @@ export const CONFIG = {
     moodGap: 5, // people leave a village whose mood is this much below a better one nearby
     sharePerYear: 0.05, // at most this share of its people move in a year
     maxTiles: 70, // to a village of their own people at most this far away
-    crowdMax: 0.3, // children are still born into full huts, up to this share more people than there are beds
+    crowdMax: 0.25, // children are still born into full houses, up to every house having its two children
     crowdMoodPerShare: 120, // mood lost per share of people without a proper roof (e.g. 20% over = -24)
     crowdMoodMax: 35,
     settleYears: 10, // people in a village younger than this wait for huts rather than leave
@@ -382,10 +382,10 @@ export const CONFIG = {
 
   // The royal keep: the capital's seat, where the royal family lives. A timber keep first, rebuilt in stone later.
   keep: {
-    woodHuts: 24, // a capital this big raises a timber keep...
+    woodHuts: 60, // a capital this big raises a timber keep...
     wood: 160, // ...for this much wood
     woodWork: 80, // ...and this many worker-months
-    stoneHuts: 56, // a capital this big rebuilds it in stone (needs Castles)
+    stoneHuts: 140, // a capital this big rebuilds it in stone (needs Castles)
     stone: 200,
     iron: 20,
     stoneWork: 180,
@@ -464,13 +464,16 @@ export const CONFIG = {
   },
 
   huts: {
-    woodPerHut: 9, // wood a new hut uses; without it, only poor mud huts go up, slowly
+    woodPerHut: 4, // wood a new family house uses; without it, only poor mud huts go up, slowly
     wagePerMonth: 0.5, // coins a hired builder is paid a month
     spendSharePerMonth: 0.03, // a village spends at most this share of its purse a month on hired builders
     maxHiredShare: 1, // and with coins hires up to this many builders again for each of its own
-    peoplePerHut: 8, // a house holds four grown-ups and four children
+    // One house, one family: two grown-ups and up to two children, though many households have fewer.
+    adultsPerHouse: 2,
+    childrenPerHouseMax: 2,
+    childrenPerHouse: 1.2, // children in the average household (some have none, some one, some two)
     builderShare: 0.25, // share of people who build
-    workMonthsPerHut: 28, // builder-months to put up one hut
+    workMonthsPerHut: 12, // builder-months to put up one family house
     buildersBase: 5, // at most this many builders work on a house at once...
     peoplePerExtraBuilder: 100, // ...plus one for every this many people in town
     noWoodSpeed: 0.3, // how fast huts go up with no wood for beams
@@ -520,7 +523,7 @@ export const CONFIG = {
     spawnFoodYears: 1, // Spawn Food gives each village this many years of food
     droughtYears: 3,
     droughtFoodFactor: 0.5, // land in a drought gives this share of its food
-    lightningHuts: [1, 3], // huts burned per village hit
+    lightningHuts: [2, 6], // houses burned per village hit
     lightningChiefDeathChance: 0.35,
   },
 
@@ -657,7 +660,7 @@ export const CONFIG = {
     formationBreakTiles: 9, // ranks break up this close to the town they are marching on // the leader waits when soldiers are this far from their places, on average
 
     // Archers. For now a people has bows once its capital is this big; later it will take the Archery technology.
-    archersFromHuts: 13,
+    archersFromHuts: 33,
     archerShare: 0.3, // share of soldiers who are archers
     archerRange: 4.5, // tiles an archer can shoot
     archerMinRange: 0.9, // closer than this, an archer has to fight hand to hand
@@ -684,7 +687,7 @@ export const CONFIG = {
     burnChancePerMonth: 0.25, // chance each month of siege that besiegers burn a hut
     cruelBurnBonus: 0.2, // ...more under a cruel chief
     outskirtBurnChance: 0.45, // ...and far more when houses stand outside the walls
-    outskirtBurnHouses: 2, // ...burning this many at a time
+    outskirtBurnHouses: 5, // ...burning this many at a time
     burnedOnCapture: 0.2, // share of huts burned when a village is taken
     fireMonths: 4, // how long a fire burns on the map
   },
@@ -771,7 +774,7 @@ export const CONFIG = {
     walkTilesPerSecond: 1.1,
     workSecondsMin: 3,
     workSecondsMax: 7,
-    childShare: 0.25, // share of idle figures drawn as children
+    childrenOutShare: 0.25, // children are out of doors this share of the time; the rest they stay home
     minFigurePx: 8, // figurines never get smaller than this many pixels tall
     facesFromFigurePx: 20, // faces are drawn once a grown-up figure is this many pixels tall
     happyAbove: 65, // village mood (0-100) above which its people smile
@@ -954,14 +957,14 @@ export const CONFIG = {
 
   // Town walls. For now towns fortify by size and age; later this will need technology.
   forts: {
-    palisadeHuts: 8, // a town this big raises a wooden palisade
-    towerHuts: 18, // ...and watch towers at its corners
-    stoneHuts: 38, // ...and replaces it with stone walls, once also this old:
+    palisadeHuts: 20, // a town this big raises a wooden palisade
+    towerHuts: 45, // ...and watch towers at its corners
+    stoneHuts: 95, // ...and replaces it with stone walls, once also this old:
     stoneAgeYears: 50,
-    keepHuts: 56, // a capital this big builds a stone keep
+    keepHuts: 140, // a capital this big builds a stone keep
     palisadeWoodPerTile: 4.8, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
     stoneWallPerTile: 8, // stone for each stretch when stone walls move out round a growing town
-    expandMinOutside: 6, // a town thinks of moving its walls out once this many houses stand outside them...
+    expandMinOutside: 15, // a town thinks of moving its walls out once this many houses stand outside them...
     expandOutsideShare: 0.4, // ...and they are this share of the houses inside
     expandReserve: 1.5, // ...and only with this much more than the cost in store
     keepInnerChance: [0, 0.3, 0.65], // moving out, a town may keep its old wall as an inner wall (palisade, stone),
@@ -1105,7 +1108,7 @@ export const CONFIG = {
   town: {
     hutsPerHouse: 1, // one house is drawn for each of the sim's huts
     blockLots: 2, // houses per side of a block; a street runs between blocks
-    maxRadius: 14, // a town never spreads further than this many tiles from its square
+    maxRadius: 18, // a town never spreads further than this many tiles from its square
     ruinMonths: 36, // burned houses leave ruins on the map this long
   },
 

@@ -1698,6 +1698,9 @@ export class Renderer3D {
   /** Where a building of this village stands (null if there is no room for it). */
   private buildingSpot(sim: Sim, vil: Village, id: BuildingId, sites: ReturnType<typeof workSites>): [number, number] | null {
     const W = sim.world.width;
+    // Everything but the fields, the pen and the camp has a tile of its own.
+    const own = sim.buildings.of(vil).spots.get(id);
+    if (own) return own;
     if (id === 'fields' || id === 'windmill') {
       const f = fieldTiles(sim, vil);
       if (f.length === 0) return null;
@@ -1710,8 +1713,6 @@ export class Renderer3D {
       if (!w) return null;
       return id === 'camp' ? [w.x + 0.25, w.y - 0.25] : [w.x - 0.55, w.y + 0.5];
     }
-    const own = sim.buildings.of(vil).spots.get(id);
-    if (own) return own;
     if (id === 'fishery') {
       const yard = shipyardSpot(sim, vil);
       return yard ? [yard.x + 0.5 - yard.dx * 0.6, yard.y + 0.5 - yard.dy * 0.6] : null;

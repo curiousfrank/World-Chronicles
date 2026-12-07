@@ -9,7 +9,8 @@
 
 import type { Sim, Village } from '../sim/sim';
 import { Tile } from '../sim/tiles';
-import { houseTiles, housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
+import { householdSize, houseTiles, housesDrawn, housesShown, houseSpot, townSpread, townStreets } from '../sim/town';
+import { structures, structuresKey } from '../sim/claims';
 import { CONFIG } from '../config';
 import type { Ore } from '../sim/resources';
 import { fieldTiles, storeSpot, workSites, type WorkSite } from '../sim/sites';
@@ -79,6 +80,9 @@ export interface Carrier {
   phase: number;
   speed: number;
   moving: boolean;
+  /** The way round houses, buildings and walls to (tx, ty), and which target it was worked out for. */
+  path?: [number, number][];
+  pathTo?: string;
 }
 
 /** A cart wheeling loads from a work site's camp to the village store and back, pulled by hand or by a horse. */
@@ -96,6 +100,8 @@ export interface HaulCart {
   horse: boolean;
   phase: number;
   moving: boolean;
+  path?: [number, number][];
+  pathTo?: string;
 }
 
 /** Where gatherers pile their loads at a work site, and where its cart waits. */
@@ -181,7 +187,7 @@ export class ActorLayer {
   }
 
   /** The cart fills at the camp as loads come in, then is wheeled to town, unloaded, and taken back. */
-  private stepCart(sim: Sim, c: HaulCart, dt: number, home: [number, number], sites: WorkSite[], hiding: boolean): void {
+  private stepCart(sim: Sim, v: Village, c: HaulCart, dt: number, home: [number, number], sites: WorkSite[], hiding: boolean): void {
     if (dt <= 0) {
       c.moving = false;
       return;
@@ -201,21 +207,14 @@ export class ActorLayer {
       if (c.state === 'unload') c.full = Math.max(0, c.full - dt / 2);
       return;
     }
-    const dx = c.tx - c.x;
-    const dy = c.ty - c.y;
-    const d = Math.hypot(dx, dy);
     // A hand cart is slow, laden slower; a horse team goes at a trot; roads help both.
     const base = CONFIG.people.walkTilesPerSecond * (c.horse ? 1.6 : 0.6) * (c.full > 0.5 && !c.horse ? 0.75 : 1);
     const stepLen = base * dt * sim.trade.roadSpeed(c.x, c.y);
-    if (d > stepLen) {
-      c.x += (dx / d) * stepLen;
-      c.y += (dy / d) * stepLen;
+    if (this.moveAlong(sim, v, c, stepLen)) {
       c.moving = true;
       c.phase += stepLen * 9;
       return;
     }
-    c.x = c.tx;
-    c.y = c.ty;
     c.moving = false;
     switch (c.state) {
       case 'toCamp':
@@ -289,7 +288,7 @@ export class ActorLayer {
     return v.alarm >= CONFIG.war.alarm.walledShare * 0.8;
   }
 
-  private stepCarrier(c: Carrier, dt: number, dawn: boolean, home: [number, number], sites: WorkSite[], hiding = false): void {
+  private stepCarrier(sim: Sim, v: Village, c: Carrier, dt: number, dawn: boolean, home: [number, number], sites: WorkSite[], hiding = false): void {
     if (dt <= 0) {
       c.moving = false;
       return;
@@ -325,20 +324,13 @@ export class ActorLayer {
       c.moving = false;
       return;
     }
-    const dx = c.tx - c.x;
-    const dy = c.ty - c.y;
-    const d = Math.hypot(dx, dy);
     // A full load slows you down.
     const stepLen = c.speed * dt * (hiding ? 2.2 : c.carrying ? 0.8 : 1);
-    if (d > stepLen) {
-      c.x += (dx / d) * stepLen;
-      c.y += (dy / d) * stepLen;
+    if (this.moveAlong(sim, v, c, stepLen)) {
       c.moving = true;
       c.phase += stepLen * 9;
       return;
     }
-    c.x = c.tx;
-    c.y = c.ty;
     c.moving = false;
     const p = CONFIG.people;
     switch (c.state) {
@@ -416,7 +408,7 @@ export class ActorLayer {
 
   /** The town's walkable grid, rebuilt when houses go up or walls change. */
   private gridOf(sim: Sim, v: Village): TownGrid {
-    const key = `${housesDrawn(sim, v)}:${sim.forts.version}:${sim.claimVersion}`;
+    const key = `${housesDrawn(sim, v)}:${sim.forts.version}:${sim.claimVersion}:${structuresKey(sim)}:${sim.villages.map((o) => o.penAt).join(',')}`;
     const old = this.grids.get(v.id);
     if (old && old.key === key) return old;
     const R = CONFIG.town.maxRadius + 4;
@@ -428,12 +420,16 @@ export class ActorLayer {
     const h = Math.min(H, v.y + R + 1) - y0;
     const blocked = new Uint8Array(w * h);
     const houses = houseTiles(sim, v);
+    // Buildings, quarries, mines and pens are walked round too (the wall layer handles walls and gates).
+    const built = new Set<number>();
+    for (const [k, what] of structures(sim)) if (what !== 'wall') built.add(k);
+    for (const o of sim.villages) if (o.penAt >= 0) built.add(o.penAt);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
         const tx = x0 + x;
         const ty = y0 + y;
         const t = sim.world.tiles[ty * W + tx] as Tile;
-        if (t === Tile.Water || t === Tile.Mountains || houses.has(ty * W + tx) || sim.forts.solid(tx, ty)) blocked[y * w + x] = 1;
+        if (t === Tile.Water || t === Tile.Mountains || houses.has(ty * W + tx) || built.has(ty * W + tx) || sim.forts.solid(tx, ty)) blocked[y * w + x] = 1;
       }
     }
     const g = { key, x0, y0, w, h, blocked };
@@ -523,6 +519,36 @@ export class ActorLayer {
     return out;
   }
 
+  /**
+   * One step along the way to (tx, ty), round houses, buildings and walls rather than through them.
+   * The way is worked out again whenever the target changes. False once there.
+   */
+  private moveAlong(sim: Sim, v: Village, m: { x: number; y: number; tx: number; ty: number; path?: [number, number][]; pathTo?: string }, stepLen: number): boolean {
+    const to = `${m.tx.toFixed(2)},${m.ty.toFixed(2)}`;
+    if (!m.path || m.pathTo !== to) {
+      m.path = this.route(sim, v, m.x, m.y, m.tx, m.ty);
+      m.pathTo = to;
+    }
+    while (m.path.length > 1 && Math.hypot(m.path[0][0] - m.x, m.path[0][1] - m.y) <= stepLen) m.path.shift();
+    const [wx, wy] = m.path.length > 0 ? m.path[0] : [m.tx, m.ty];
+    const dx = wx - m.x;
+    const dy = wy - m.y;
+    const dl = Math.hypot(dx, dy);
+    if (dl + (m.path.length > 1 ? 1 : 0) > stepLen) {
+      const sl = Math.min(stepLen, dl);
+      if (dl > 0) {
+        m.x += (dx / dl) * sl;
+        m.y += (dy / dl) * sl;
+      }
+      return true;
+    }
+    m.x = m.tx;
+    m.y = m.ty;
+    m.path = undefined;
+    m.pathTo = undefined;
+    return false;
+  }
+
   /** The house being built: the next free lot in town (or the newest house, when it is being enlarged). */
   siteSpot(sim: Sim, v: Village): [number, number] {
     const n = housesShown(v.huts);
@@ -565,13 +591,13 @@ export class ActorLayer {
       if (cs.length > 0) {
         const home = storeSpot(sim, v);
         const sites = workSites(sim, v);
-        for (const c of cs) this.stepCarrier(c, dt, dawn, home, sites, this.hiding(v));
+        for (const c of cs) this.stepCarrier(sim, v, c, dt, dawn, home, sites, this.hiding(v));
       }
       const carts = this.carts(v.id);
       if (carts.length > 0) {
         const home = storeSpot(sim, v);
         const sites = workSites(sim, v);
-        for (const c of carts) this.stepCart(sim, c, dt, home, sites, this.hiding(v));
+        for (const c of carts) this.stepCart(sim, v, c, dt, home, sites, this.hiding(v));
       }
     }
     for (const id of this.byVillage.keys()) if (!alive.has(id)) this.byVillage.delete(id);
@@ -694,13 +720,18 @@ export class ActorLayer {
   private syncJobs(sim: Sim, v: Village, list: Actor[], perFigure: number, carriers: number): void {
     const p = CONFIG.people;
     // Carriers are drawn on their own, so the rest of the village is that many fewer.
-    const count = v.population <= 0 ? 0 : Math.max(CONFIG.view.minCirclesPerVillage, Math.ceil(v.population / perFigure) - carriers);
+    // Not everyone is out: each household keeps at least one grown-up at home, and children are out only now and then.
+    const { out, kids } = outdoors(sim, v);
+    const count = v.population <= 0 ? 0 : Math.max(CONFIG.view.minCirclesPerVillage, Math.ceil(out / perFigure) - carriers);
     while (list.length > count) list.splice(Math.floor(Math.random() * list.length), 1);
 
     // How many of each job the village needs right now.
     const building = v.buildProgress > 0;
-    const builders = building ? Math.max(1, Math.round(count * CONFIG.huts.builderShare)) : 0;
-    const workers = Math.round(count * CONFIG.economy.workingShare);
+    // Children out of doors only play about; the grown-ups do the work.
+    const kidsN = Math.round(count * kids);
+    const grown = count - kidsN;
+    const builders = building ? Math.max(1, Math.round(grown * CONFIG.huts.builderShare)) : 0;
+    const workers = Math.min(grown - builders, Math.round(grown * CONFIG.economy.workingShare));
     const wt = this.workTiles(sim, v);
     const fieldShare = wt.fields.length + wt.woods.length > 0 ? wt.fields.length / (wt.fields.length + wt.woods.length) : 1;
     const farmers = Math.round(workers * fieldShare);
@@ -722,7 +753,7 @@ export class ActorLayer {
         carrying: null,
         phase: Math.random() * Math.PI * 2,
         speed: p.walkTilesPerSecond * (0.8 + Math.random() * 0.4),
-        child: Math.random() < p.childShare,
+        child: Math.random() < kids,
         moving: false,
         face: 1,
       });
@@ -742,6 +773,17 @@ export class ActorLayer {
       if (!this.isNight) a.state = short === 'idle' ? 'wander' : 'toWork';
       a.timer = 0;
       this.pickTarget(sim, v, a);
+    }
+    // As many of the idle as there should be are children, and no more.
+    let haveKids = list.filter((a) => a.child).length;
+    for (const a of list) {
+      if (haveKids < kidsN && !a.child && a.job === 'idle') {
+        a.child = true;
+        haveKids++;
+      } else if (haveKids > kidsN && a.child) {
+        a.child = false;
+        haveKids--;
+      }
     }
   }
 
@@ -888,4 +930,21 @@ export class ActorLayer {
         break;
     }
   }
+}
+
+/**
+ * How many of a village's people are out of doors, and what share of those are children.
+ * A household is two grown-ups and its children: one grown-up at most goes out, the other
+ * keeps the house, and children are out only CONFIG.people.childrenOutShare of the time.
+ */
+export function outdoors(_sim: Sim, v: Village): { out: number; kids: number } {
+  const h = CONFIG.huts;
+  const size = householdSize();
+  const adults = v.population * (h.adultsPerHouse / size);
+  const children = v.population - adults;
+  // One grown-up of each household goes out; the other keeps the house.
+  const adultsOut = (adults / h.adultsPerHouse) * (h.adultsPerHouse - 1);
+  const kidsOut = children * CONFIG.people.childrenOutShare;
+  const out = adultsOut + kidsOut;
+  return { out, kids: out > 0 ? kidsOut / out : 0 };
 }

@@ -12,8 +12,9 @@ import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import type { TechId } from './tech';
 import type { Good } from './resources';
-import { pastureSpot, shipyardSpot } from './sites';
+import { claimed, ownSpot, pastureSpot, shipyardSpot } from './sites';
 import { reserveLot } from './town';
+import { touchClaims } from './claims';
 import { pairKey } from './war';
 
 export type BuildingId =
@@ -111,6 +112,9 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'tourney', name: 'tournament grounds', tech: 'chivalry', cost: { wood: 60 }, work: 45, place: 'edge', minPeople: 300, needs: ['stable'] },
 ];
 
+/** Buildings spread over land of their own that moves as the town grows: fields, the pen, the woodcutters' camp. */
+const SPREAD = new Set<BuildingId>(['fields', 'pasture', 'camp']);
+
 export type Category = 'food' | 'materials' | 'metal' | 'war' | 'cloth' | 'trade' | 'mood' | 'health' | 'learning';
 
 /** What each newer building is for, so a town can weigh what it needs. */
@@ -162,6 +166,11 @@ export class BuildingSystem {
 
   constructor(private sim: Sim) {}
 
+  /** A village's works, if it has any yet (never makes them). */
+  peek(v: Village): Works | undefined {
+    return this.byVillage.get(v.id);
+  }
+
   of(v: Village): Works {
     let w = this.byVillage.get(v.id);
     if (!w) {
@@ -211,7 +220,10 @@ export class BuildingSystem {
     w.project.progress += v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks * (1 - v.alarm);
     const t = buildingType(w.project.id);
     if (w.project.progress < this.workAt(t.id, w.project.level)) return;
-    if (t.perDeposit) w.pits.add(w.project.depositId);
+    if (t.perDeposit) {
+      w.pits.add(w.project.depositId);
+      touchClaims();
+    }
     else {
       w.built.add(t.id);
       w.levels.set(t.id, w.project.level);
@@ -235,7 +247,10 @@ export class BuildingSystem {
       // Pits on spent or lost deposits are abandoned.
       for (const d of [...w.pits]) {
         const dep = this.sim.resources.deposit(d);
-        if (!dep || dep.spentTick >= 0 || !this.sim.resources.depositsOf(v).includes(dep)) w.pits.delete(d);
+        if (!dep || dep.spentTick >= 0 || !this.sim.resources.depositsOf(v).includes(dep)) {
+          w.pits.delete(d);
+          touchClaims();
+        }
       }
       this.produce(v);
       if (w.project || v.population < CONFIG.buildings.minPeople) continue;
@@ -288,23 +303,40 @@ export class BuildingSystem {
     const next = this.choose(v);
     if (!next) return;
     const t = buildingType(next.id);
-    if (next.level === 1 && t.place && t.place !== 'own' && !w.spots.has(t.id)) {
-      const spot = t.place === 'square' ? this.squareSpot(v) : reserveLot(this.sim, v, t.place === 'edge' ? CONFIG.buildings.edgeLots : 0);
+    // Every building stands on a tile of its own, set aside before work starts.
+    if (next.level === 1 && !t.perDeposit && !w.spots.has(t.id) && !SPREAD.has(t.id)) {
+      const spot = this.spotFor(v, t);
       if (!spot) return;
       w.spots.set(t.id, spot);
+      touchClaims();
     }
     for (const [g, n] of Object.entries(this.costAt(next.id, next.level))) v.store[g as Good] -= n!;
     w.project = { id: next.id, depositId: next.depositId, level: next.level, progress: 0 };
   }
 
-  /** A spot on the square's corners for a well, fountain or statue. */
-  private squareSpot(v: Village): [number, number] {
+  /** Where a new building goes: the square, a lot in town or at its edge, or beside what it serves. */
+  private spotFor(v: Village, t: BuildingType): [number, number] | null {
+    const sim = this.sim;
+    if (t.id === 'shipyard') {
+      const s = shipyardSpot(sim, v);
+      return s ? [s.x + 0.5, s.y + 0.5] : null;
+    }
+    if (t.id === 'fishery') return ownSpot(sim, v, 'fishery');
+    if (t.id === 'windmill' || t.id === 'lodge') return ownSpot(sim, v, t.id) ?? reserveLot(sim, v, CONFIG.buildings.edgeLots);
+    if (t.place === 'square') return this.squareSpot(v);
+    // The granary, market and storehouse stand in town like the newer halls and workshops.
+    const place = t.place ?? 'town';
+    return reserveLot(sim, v, place === 'edge' ? CONFIG.buildings.edgeLots : 0);
+  }
+
+  /** A quarter of the square for a well, fountain or statue, clear of the flag in the middle. */
+  private squareSpot(v: Village): [number, number] | null {
     const used = [...this.of(v).spots.values()];
-    for (const [dx, dy] of [[0.72, 0.72], [-0.72, 0.72], [0.72, -0.72], [-0.72, -0.72]]) {
+    for (const [dx, dy] of [[0.27, 0.27], [-0.27, -0.27], [0.27, -0.27], [-0.27, 0.27]]) {
       const p: [number, number] = [v.x + 0.5 + dx, v.y + 0.5 + dy];
       if (!used.some((q) => Math.abs(q[0] - p[0]) < 0.1 && Math.abs(q[1] - p[1]) < 0.1)) return p;
     }
-    return [v.x + 0.5, v.y + 1.2];
+    return null;
   }
 
   /** How much this town needs a kind of building right now. */
@@ -417,6 +449,9 @@ export class BuildingSystem {
     // A deposit with nothing on it yet: dig it.
     for (const d of sim.resources.depositsOf(v)) {
       if (w.pits.has(d.id)) continue;
+      // Not where a house, building or wall already stands (fields and pens make way).
+      const on = claimed(sim).get(d.y * sim.world.width + d.x);
+      if (on && on !== 'field' && on !== 'pen' && on !== 'camp') continue;
       const kind: BuildingId = d.kind === 'stone' ? 'quarry' : 'mine';
       if (knows(kind) && this.affordable(v, kind)) return { id: kind, depositId: d.id, level: 1 };
     }

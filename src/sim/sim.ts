@@ -2,7 +2,7 @@
 // Pure logic: no drawing, no browser code. One tick = one in-game month.
 
 import { CONFIG } from '../config';
-import { townLots, townSpread } from './town';
+import { householdSize, townLots, townSpread } from './town';
 import { fieldStillGood, fieldTiles, newFieldTile, newPenTile, penStillGood } from './sites';
 import { OutpostSystem } from './outposts';
 import { Rng } from './rng';
@@ -757,9 +757,9 @@ export class Sim {
     return s;
   }
 
-  /** People who can live in a village's huts. */
+  /** People who can live in a village's houses: one family each, two grown-ups and their children (on average fewer than two). */
   housing(v: Village): number {
-    return Math.max(0, v.huts - this.fire.unfit(v)) * CONFIG.huts.peoplePerHut;
+    return Math.floor(Math.max(0, v.huts - this.fire.unfit(v)) * householdSize());
   }
 
   chiefOf(v: Village): Character | null {
@@ -830,14 +830,19 @@ export class Sim {
     // Fields stay where they were made. Only one the houses have spread over (or land lost to a
     // neighbour) is pulled up, and that costs wood and work: moving fields is never cheap.
     v.reach = Math.max(v.reach ?? 0, townSpread(this, v));
-    // Nobody clears new fields with an enemy army camped outside.
-    if (this.war.cutOff(v)) return;
+    // Fields a house, building or wall now stands on are gone, siege or no siege.
     const kept = v.fieldAt.filter((t) => fieldStillGood(this, v, t));
     const lost = v.fieldAt.length - kept.length;
     if (lost > 0) {
       v.fieldAt = kept;
       v.store.wood = Math.max(0, v.store.wood - lost * F.razeWood);
       v.farmWork -= lost * F.razeWork;
+    }
+    // Nobody clears new fields with an enemy army camped outside.
+    if (this.war.cutOff(v)) {
+      if (v.penAt >= 0 && !penStillGood(this, v, v.penAt)) v.penAt = -1;
+      v.farms = v.fieldAt.length;
+      return;
     }
     // Settlers clear their first fields as they found the village.
     if (!v.firstFields) {

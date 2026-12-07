@@ -6,7 +6,8 @@
 import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import { BUILDINGS, type BuildingId } from './buildings';
-import { houseSpot, housesDrawn, reserveExact } from './town';
+import { houseSpot, householdSize, housesDrawn, reserveExact } from './town';
+import { touchClaims } from './claims';
 
 export interface Ruin {
   id: number;
@@ -107,7 +108,7 @@ export class RuinSystem {
     r.takenById = v.id;
     const standingHuts = Math.floor(r.huts * (1 - r.decay));
     // Enough roofs for everyone, with a little room to grow.
-    const need = Math.ceil((v.population * R.roomShare) / CONFIG.huts.peoplePerHut);
+    const need = Math.ceil((v.population * R.roomShare) / householdSize());
     v.huts = Math.max(v.huts, Math.min(standingHuts, need));
     v.keepLevel = Math.max(v.keepLevel, r.decay < 0.5 ? Math.min(r.keepLevel, 1) : 0);
     // Workshops only if there are hands to work them, and the people know the craft.
@@ -120,10 +121,9 @@ export class RuinSystem {
       if (!sim.tech.knows(v.civId, def.tech)) continue;
       works.built.add(b.id);
       works.levels.set(b.id, 1);
-      if (def.place && def.place !== 'own') {
-        works.spots.set(b.id, [b.x, b.y]);
-        reserveExact(sim, v, [b.x, b.y]);
-      }
+      works.spots.set(b.id, [b.x, b.y]);
+      if (def.place !== 'own' && def.place !== 'square') reserveExact(sim, v, [b.x, b.y]);
+      touchClaims();
       took++;
     }
     // Old fields are cleared again quickly.

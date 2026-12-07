@@ -11,6 +11,12 @@ import type { Ore } from './resources';
 import { Tile } from './tiles';
 import { walkable } from './world';
 import { houseTiles, townSpread } from './town';
+import { claimedWith, structures, structuresKey, type Claim } from './claims';
+
+/** Every tile something already stands on: houses, buildings, walls, pits, fields, pens, camps, squares and store yards. */
+export function claimed(sim: Sim): Map<number, Claim> {
+  return claimedWith(sim, { houses: (v) => houseTiles(sim, v), camp: (v) => campTile(sim, v), yard: (v) => storeSpot(sim, v) });
+}
 
 export interface WorkSite {
   kind: 'wood' | Ore | 'hunt';
@@ -35,17 +41,21 @@ function own(sim: Sim): void {
 function campTile(sim: Sim, v: Village): number {
   own(sim);
   const spread = townSpread(sim, v);
-  const key = `${sim.claimVersion}|${Math.round(spread)}`;
+  const key = `${sim.claimVersion}|${Math.round(spread)}|${structuresKey(sim)}|${housesKey(sim, v)}`;
   const c = campCache.get(v.id);
   if (c && c.key === key) return c.tile;
   const W = sim.world.width;
+  const st = structures(sim);
+  const houses = houseTiles(sim, v);
   let best = -1;
   let bestD = Infinity;
   let near = -1;
   let nearD = Infinity;
   for (const i of sim.claims.get(v.id) ?? []) {
-    if (sim.world.tiles[i] !== Tile.Forest) continue;
+    if (sim.world.tiles[i] !== Tile.Forest || st.has(i) || houses.has(i)) continue;
     const d = Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y);
+    // Never on the square or the store yard beside it.
+    if (d < 1.5) continue;
     if (d >= spread + 1.5 && d < bestD) {
       bestD = d;
       best = i;
@@ -103,11 +113,12 @@ export function storeSpot(sim: Sim, v: Village): [number, number] {
 /** Nearest grass tile (or, failing that, dry open ground) a little way out of town; -1 if none. */
 function nearGrass(sim: Sim, v: Village, beyond: number, skip: Set<number>, orDesert = false): number {
   const W = sim.world.width;
+  const taken = claimed(sim);
   let best = -1;
   let bestD = Infinity;
   for (const i of sim.claims.get(v.id) ?? []) {
     const t = sim.world.tiles[i];
-    if (skip.has(i) || !(t === Tile.Grassland || (orDesert && t === Tile.Desert))) continue;
+    if (skip.has(i) || (taken.has(i) && i !== v.penAt) || !(t === Tile.Grassland || (orDesert && t === Tile.Desert))) continue;
     const d = Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y);
     if (d < beyond) continue;
     if (d < bestD) {
@@ -127,7 +138,7 @@ export function fieldTiles(_sim: Sim, v: Village): number[] {
 
 /** Is this field tile still fit to farm: fertile, still the village's or nobody's, and clear of the houses? */
 export function fieldStillGood(sim: Sim, v: Village, i: number): boolean {
-  if (i === v.penAt || sim.world.tiles[i] !== Tile.Grassland) return false;
+  if (i === v.penAt || sim.world.tiles[i] !== Tile.Grassland || structures(sim).has(i)) return false;
   const own = sim.owner[i];
   if (own !== 0 && own !== v.id) return false;
   // Only houses actually built over it force it out.
@@ -146,12 +157,13 @@ function farmEdge(sim: Sim, v: Village): number {
 export function newFieldTile(sim: Sim, v: Village): number {
   own(sim);
   const spread = farmEdge(sim, v) - 0.8;
-  const key = `${sim.claimVersion}|${Math.round(spread * 4)}|${v.fieldAt.length}|${v.penAt}|${sim.villages.length}`;
+  const key = `${sim.claimVersion}|${Math.round(spread * 4)}|${v.fieldAt.length}|${v.penAt}|${sim.villages.length}|${structuresKey(sim)}|${housesKey(sim, v)}`;
   const c = fieldCache.get(v.id);
   if (c && c.key === key) return c.tile;
   const W = sim.world.width;
   const H = sim.world.height;
   const taken = new Set(v.fieldAt);
+  const others = claimed(sim);
   const p = v.penAt >= 0 ? v.penAt : pastureTile(sim, v);
   const R = Math.ceil(spread) + CONFIG.farms.reachTiles;
   let best = -1;
@@ -159,7 +171,7 @@ export function newFieldTile(sim: Sim, v: Village): number {
   for (let y = Math.max(0, v.y - R); y <= Math.min(H - 1, v.y + R); y++) {
     for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
       const i = y * W + x;
-      if (i === p || taken.has(i) || sim.world.tiles[i] !== Tile.Grassland) continue;
+      if (i === p || taken.has(i) || others.has(i) || sim.world.tiles[i] !== Tile.Grassland) continue;
       const own = sim.owner[i];
       if (own !== 0 && own !== v.id) continue;
       const d = Math.hypot(x - v.x, y - v.y);
@@ -186,7 +198,7 @@ function pastureTile(sim: Sim, v: Village): number {
 /** Is the pen's tile still open ground of the village's, clear of the houses and the fields? */
 export function penStillGood(sim: Sim, v: Village, i: number): boolean {
   const t = sim.world.tiles[i];
-  if (!(t === Tile.Grassland || t === Tile.Desert) || v.fieldAt.includes(i)) return false;
+  if (!(t === Tile.Grassland || t === Tile.Desert) || v.fieldAt.includes(i) || structures(sim).has(i)) return false;
   const own = sim.owner[i];
   if (own !== 0 && own !== v.id) return false;
   return !houseTiles(sim, v).has(i);
@@ -196,7 +208,7 @@ export function penStillGood(sim: Sim, v: Village, i: number): boolean {
 export function newPenTile(sim: Sim, v: Village): number {
   own(sim);
   const spread = farmEdge(sim, v) - 1.2;
-  const key = `${sim.claimVersion}|${spread.toFixed(1)}|${sim.villages.length}|${v.fieldAt.length}`;
+  const key = `${sim.claimVersion}|${spread.toFixed(1)}|${sim.villages.length}|${v.fieldAt.length}|${structuresKey(sim)}|${housesKey(sim, v)}`;
   const c = pastureCache.get(v.id);
   if (c && c.key === key) return c.tile;
   const tile = findPasture(sim, v, spread, new Set(v.fieldAt));
@@ -216,12 +228,13 @@ function findPasture(sim: Sim, v: Village, spread: number, skip: Set<number>): n
   const W = sim.world.width;
   const H = sim.world.height;
   const R = Math.ceil(spread) + 5;
+  const taken = claimed(sim);
   let best = -1;
   let bestD = Infinity;
   for (let y = Math.max(0, v.y - R); y <= Math.min(H - 1, v.y + R); y++) {
     for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
       const i = y * W + x;
-      if (skip.has(i) || sim.world.tiles[i] !== Tile.Grassland || (sim.owner[i] !== 0 && sim.owner[i] !== v.id)) continue;
+      if (skip.has(i) || (taken.has(i) && i !== v.penAt) || sim.world.tiles[i] !== Tile.Grassland || (sim.owner[i] !== 0 && sim.owner[i] !== v.id)) continue;
       const d = Math.hypot(x - v.x, y - v.y);
       if (d < spread + 1.2 || d >= bestD) continue;
       if (sim.villages.some((o) => o !== v && Math.hypot(o.x - x, o.y - y) < d)) continue;
@@ -239,13 +252,32 @@ export function pastureSpot(sim: Sim, v: Village): [number, number] | null {
   return i >= 0 ? [(i % W) + 0.5, Math.floor(i / W) + 0.5] : null;
 }
 
-/**
- * Where a village builds its shipyard: the nearest shore tile (land beside the
- * water) within reach, and which way the water lies from it. Null if inland.
- */
-export function shipyardSpot(sim: Sim, v: Village): { x: number; y: number; dx: number; dy: number } | null {
+/** Which way the water lies from a shore tile, if it is one. */
+function waterSide(sim: Sim, x: number, y: number): [number, number] | null {
   const W = sim.world.width;
   const H = sim.world.height;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const nx = x + dx;
+    const ny = y + dy;
+    if (nx >= 0 && ny >= 0 && nx < W && ny < H && sim.world.tiles[ny * W + nx] === Tile.Water) return [dx, dy];
+  }
+  return null;
+}
+
+/**
+ * Where a village has its shipyard, or would build one: the nearest free shore tile
+ * (land beside the water) within reach, and which way the water lies from it. Null if inland.
+ */
+export function shipyardSpot(sim: Sim, v: Village): { x: number; y: number; dx: number; dy: number } | null {
+  const at = sim.buildings.peek(v)?.spots.get('shipyard');
+  if (at) {
+    const x = Math.floor(at[0]);
+    const y = Math.floor(at[1]);
+    const s = waterSide(sim, x, y);
+    if (s) return { x, y, dx: s[0], dy: s[1] };
+  }
+  const taken = claimed(sim);
+  const W = sim.world.width;
   const R = 5;
   let best: { x: number; y: number; dx: number; dy: number } | null = null;
   let bd = Infinity;
@@ -253,21 +285,72 @@ export function shipyardSpot(sim: Sim, v: Village): { x: number; y: number; dx: 
     for (let ox = -R; ox <= R; ox++) {
       const x = v.x + ox;
       const y = v.y + oy;
-      if (!walkable(sim.world, x, y)) continue;
+      if (!walkable(sim.world, x, y) || taken.has(y * W + x)) continue;
       const d = Math.hypot(ox, oy);
       if (d > R || d < 1.5 || d >= bd) continue;
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-        const nx = x + dx;
-        const ny = y + dy;
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H || sim.world.tiles[ny * W + nx] !== Tile.Water) continue;
-        best = { x, y, dx, dy };
+      const s = waterSide(sim, x, y);
+      if (!s) continue;
+      best = { x, y, dx: s[0], dy: s[1] };
+      bd = d;
+    }
+  }
+  return best;
+}
+
+/** The nearest free tile to (x, y) that passes `ok`, searching out to `R` tiles; null if none. */
+function freeNear(sim: Sim, x: number, y: number, R: number, ok: (tx: number, ty: number) => boolean): [number, number] | null {
+  const W = sim.world.width;
+  const H = sim.world.height;
+  const taken = claimed(sim);
+  let best: [number, number] | null = null;
+  let bd = Infinity;
+  for (let ty = Math.max(0, Math.floor(y) - R); ty <= Math.min(H - 1, Math.floor(y) + R); ty++) {
+    for (let tx = Math.max(0, Math.floor(x) - R); tx <= Math.min(W - 1, Math.floor(x) + R); tx++) {
+      if (taken.has(ty * W + tx) || !walkable(sim.world, tx, ty) || !ok(tx, ty)) continue;
+      const d = Math.hypot(tx + 0.5 - x, ty + 0.5 - y);
+      if (d < bd) {
         bd = d;
-        break;
+        best = [tx + 0.5, ty + 0.5];
       }
     }
   }
   return best;
 }
+
+/** The village's own land, or open land nobody holds, nearer this village than any other. */
+function mineToUse(sim: Sim, v: Village, tx: number, ty: number): boolean {
+  const own = sim.owner[ty * sim.world.width + tx];
+  if (own !== 0 && own !== v.id) return false;
+  const d = Math.hypot(tx - v.x, ty - v.y);
+  return !sim.villages.some((o) => o !== v && Math.hypot(o.x - tx, o.y - ty) < d);
+}
+
+/**
+ * A tile of its own for one of the older buildings, beside what it serves: the windmill
+ * by the fields, the hunting lodge by the woodcutters' camp at the forest edge, the
+ * fishery along the shore by the shipyard. Null when it has nothing to stand by yet
+ * (then it takes a lot at the edge of town).
+ */
+export function ownSpot(sim: Sim, v: Village, id: 'windmill' | 'lodge' | 'fishery'): [number, number] | null {
+  const W = sim.world.width;
+  const edge = townSpread(sim, v) + 0.8;
+  const out = (tx: number, ty: number) => Math.hypot(tx - v.x, ty - v.y) >= edge && mineToUse(sim, v, tx, ty);
+  if (id === 'windmill') {
+    if (v.fieldAt.length === 0) return null;
+    const t = v.fieldAt[0];
+    return freeNear(sim, (t % W) + 0.5, Math.floor(t / W) + 0.5, 3, (tx, ty) => out(tx, ty) && sim.world.tiles[ty * W + tx] !== Tile.Forest);
+  }
+  if (id === 'lodge') {
+    const c = campTile(sim, v);
+    if (c < 0) return null;
+    return freeNear(sim, (c % W) + 0.5, Math.floor(c / W) + 0.5, 3, out);
+  }
+  const yard = shipyardSpot(sim, v);
+  if (!yard) return null;
+  return freeNear(sim, yard.x + 0.5, yard.y + 0.5, 3, (tx, ty) => !!waterSide(sim, tx, ty) && !(tx === yard.x && ty === yard.y) && mineToUse(sim, v, tx, ty));
+}
+
+const housesKey = (sim: Sim, v: Village) => houseTiles(sim, v).size;
 
 export function resetSites(): void {
   fieldCache.clear();

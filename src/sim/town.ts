@@ -9,6 +9,7 @@
 import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import { walkable } from './world';
+import { structures, structuresKey } from './claims';
 
 /** Lots for each village, nearest first, as tile-space centres. */
 const lots = new Map<number, [number, number][]>();
@@ -114,11 +115,13 @@ export function townLots(sim: Sim, v: Village): [number, number][] {
     freeCache.clear();
   }
   const taken = reservedOf(sim).get(v.id);
-  if (!taken || taken.size === 0) return all;
-  const key = `${signature.length}|${all.length}|${taken.size}`;
+  // Lots under a wall, a building or a pit are no use for houses either.
+  const key = `${signature.length}|${all.length}|${taken?.size ?? 0}|${structuresKey(sim)}`;
   const c = freeCache.get(v.id);
   if (c && c.key === key) return c.lots;
-  const free = all.filter((p) => !taken.has(lotKey(p)));
+  const st = structures(sim);
+  const W = sim.world.width;
+  const free = all.filter((p) => !taken?.has(lotKey(p)) && !st.has(Math.floor(p[1]) * W + Math.floor(p[0])));
   freeCache.set(v.id, { key, lots: free });
   return free;
 }
@@ -205,4 +208,10 @@ export function resetTowns(): void {
   streets.clear();
   signature = '';
   checkedSim = null;
+}
+
+/** People in the average household: two grown-ups and their children. */
+export function householdSize(): number {
+  const h = CONFIG.huts;
+  return h.adultsPerHouse + Math.min(h.childrenPerHouseMax, h.childrenPerHouse);
 }

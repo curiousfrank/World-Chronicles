@@ -15,6 +15,7 @@
 import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import { housesDrawn, houseSpot } from './town';
+import { structures } from './claims';
 import { walkable } from './world';
 
 /** 0 none, 1 wooden palisade, 2 stone walls. */
@@ -93,6 +94,11 @@ export class FortSystem {
   /** Does this town have a stone keep? */
   hasKeep(v: Village): boolean {
     return v.keepLevel >= 2;
+  }
+
+  /** Every tile a wall (or gate) stands on. */
+  wallTiles(): Iterable<number> {
+    return this.byTile.keys();
   }
 
   /** The wall tile at a map tile, if any. */
@@ -371,6 +377,36 @@ export class FortSystem {
           mark(Math.floor(hx), Math.floor(hy));
         }
       }
+      // ...and never across a building or a pit: a wall that would run over one goes round it instead.
+      {
+        const built: number[] = [];
+        for (const [k, what] of structures(sim)) if (what !== 'wall') built.push(k);
+        for (let pass = 0; pass < 4; pass++) {
+          let grew = false;
+          for (const k of built) {
+            if (inside[k]) continue;
+            const kx = k % W;
+            const ky = (k - kx) / W;
+            if (!members.some((v) => Math.hypot(v.x - kx, v.y - ky) <= CONFIG.town.maxRadius + 2)) continue;
+            let near = false;
+            for (let dy = -1; dy <= 1 && !near; dy++) {
+              for (let dx = -1; dx <= 1; dx++) {
+                const x = kx + dx;
+                const y = ky + dy;
+                if (x >= 0 && y >= 0 && x < W && y < H && inside[y * W + x]) {
+                  near = true;
+                  break;
+                }
+              }
+            }
+            if (near) {
+              inside[k] = 1;
+              grew = true;
+            }
+          }
+          if (!grew) break;
+        }
+      }
       // ...with no holes left inside...
       {
         let x0 = W, y0 = H, x1 = -1, y1 = -1;
@@ -548,6 +584,26 @@ export class FortSystem {
             q.push(c - 1, c + 1, c - W, c + W);
           }
           for (let y = y0 + 1; y < y1; y++) for (let x = x0 + 1; x < x1; x++) if (!outside.has(y * W + x) && isIn(x, y)) core.add(y * W + x);
+          // The inner wall goes round buildings too, never over them.
+          {
+            const built: number[] = [];
+            for (const [k, what] of structures(sim)) if (what !== 'wall' && isIn(k % W, Math.floor(k / W))) built.push(k);
+            for (let pass = 0; pass < 4; pass++) {
+              let grew = false;
+              for (const k of built) {
+                if (core.has(k)) continue;
+                const kx = k % W;
+                const ky = (k - kx) / W;
+                let near = false;
+                for (let dy = -1; dy <= 1 && !near; dy++) for (let dx = -1; dx <= 1; dx++) if (core.has((ky + dy) * W + kx + dx)) near = true;
+                if (near) {
+                  core.add(k);
+                  grew = true;
+                }
+              }
+              if (!grew) break;
+            }
+          }
           innerOf.set(v.id, core);
           const inCore = (x: number, y: number) => core.has(y * W + x);
           for (const c of core) {
@@ -617,6 +673,14 @@ export class FortSystem {
         this.forts.set(fort.id, fort);
         for (const v of towns) this.byVillage.set(v.id, fort);
       }
+    }
+    // A new wall takes its tiles at once: fields and pens under it are given up.
+    for (const v of sim.villages) {
+      if (v.fieldAt.some((t) => this.byTile.has(t))) {
+        v.fieldAt = v.fieldAt.filter((t) => !this.byTile.has(t));
+        v.farms = v.fieldAt.length;
+      }
+      if (v.penAt >= 0 && this.byTile.has(v.penAt)) v.penAt = -1;
     }
     this.version++;
   }
