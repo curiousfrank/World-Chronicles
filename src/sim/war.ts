@@ -2175,7 +2175,9 @@ export class WarSystem {
     const ch = sim.char(s.charId!);
     const place = sim.nearestVillage(Math.floor(s.x), Math.floor(s.y))?.name ?? 'the borderlands';
     // Wounded and taken prisoner instead, to be ransomed (never the reigning chief).
-    if (s.leader === 'hero' && civ && sim.rng.chance(CONFIG.bandits.heroTakenChance)) {
+    // A royal who came to the throne while in the field falls as the chief, below.
+    const reigning = !!civ && civ.alive && civ.chiefId === ch.id;
+    if (s.leader === 'hero' && civ && !reigning && sim.rng.chance(CONFIG.bandits.heroTakenChance)) {
       const enemy = this.enemyOf(civ.id);
       if (enemy !== null) {
         sim.bandits.takePrisoner(enemy, ch.id, civ.id, s.homeId);
@@ -2183,14 +2185,14 @@ export class WarSystem {
         return;
       }
     }
-    if (s.leader === 'hero' && civ && !civ.heroIds.includes(ch.id)) {
+    if (s.leader === 'hero' && civ && !reigning && !civ.heroIds.includes(ch.id)) {
       // A prince, princess or governor who rode to war.
       ch.alive = false;
       civ.heirIds = civ.heirIds.filter((id) => id !== ch.id);
       sim.emit({ kind: 'royalFell', tick: sim.tick, civName: civ.name, who: snap(ch), placeName: place, governor: !!sim.governors.villageOf(ch.id) });
       return;
     }
-    if (s.leader === 'hero') {
+    if (s.leader === 'hero' && !reigning) {
       ch.alive = false;
       if (civ) {
         civ.heroIds = civ.heroIds.filter((id) => id !== ch.id);

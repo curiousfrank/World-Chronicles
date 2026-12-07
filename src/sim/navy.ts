@@ -389,9 +389,17 @@ export class NavySystem {
   private endPlan(plan: SeaPlan, sinkAll: boolean): void {
     for (const ship of this.ships) {
       if (ship.warId !== plan.warId) continue;
-      if (sinkAll) for (const id of ship.aboard) {
+      const port = this.sim.village(plan.portId);
+      for (const id of ship.aboard) {
         const so = this.sim.war.soldiers.find((s) => s.id === id);
-        if (so) so.hp = 0;
+        if (!so) continue;
+        so.aboard = undefined;
+        // Laid up with men still aboard: they go ashore at the home port, or are lost if it is gone.
+        if (sinkAll || !port) so.hp = 0;
+        else {
+          so.x = so.prevX = port.x + 0.5;
+          so.y = so.prevY = port.y + 0.5;
+        }
       }
       // Ships home and empty are laid up: their timber goes back to the yard.
       if (!sinkAll && ship.task !== 'patrol') {

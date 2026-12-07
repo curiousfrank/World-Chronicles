@@ -17,7 +17,7 @@ import { stageOf, type DamageStage } from '../sim/fire';
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
-import { addAnimal, addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
+import { addAnimal, addFigure, addMule, figureScale, HAIR_COLOURS, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
 import { civicSpots, fieldTiles, pastureSpot, resetSites, shipyardSpot, storeSpot, workSites } from '../sim/sites';
 import { CIVIC, type BuildingId } from '../sim/buildings';
 import type { TroopClass } from '../sim/war';
@@ -2390,7 +2390,23 @@ export class Renderer3D {
       phase: c.phase,
       working: c.state === 'work' && c.timer > 0,
       carrying: c.carrying,
+      ...this.lookOf(c, 0.25),
     });
+  }
+
+  /** Each person drawn is a man or a woman, with their own hair colour, picked once and kept. */
+  private looks = new WeakMap<object, { female: boolean; hair: [number, number, number] }>();
+  private lookOf(key: object, femaleChance: number): { female: boolean; hair: [number, number, number] } {
+    let l = this.looks.get(key);
+    if (!l) {
+      l = { female: Math.random() < femaleChance, hair: HAIR_COLOURS[Math.floor(Math.random() * HAIR_COLOURS.length)] };
+      this.looks.set(key, l);
+    }
+    return l;
+  }
+  private charLook(sim: Sim, charId: number): { female: boolean; hair: [number, number, number] } {
+    const ch = sim.char(charId);
+    return { female: ch.sex === 'f', hair: HAIR_COLOURS[charId % HAIR_COLOURS.length] };
   }
 
   private addActor(a: Actor, color: string, face: Mood3D | undefined): void {
@@ -2403,6 +2419,7 @@ export class Renderer3D {
       working: a.state === 'working' && a.timer > 0,
       carrying: a.carrying,
       face,
+      ...this.lookOf(a, 0.5),
     });
   }
 
@@ -2420,7 +2437,7 @@ export class Renderer3D {
       this.leaderTags.push({ x, y, h: g + s * (heir ? 1.2 : key.startsWith('q') ? 1.55 : 2.0), text: tag, crown });
       const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
       const cap = sim.villages.find((v) => v.x + 0.5 === cx && v.y + 0.5 === cy);
-      addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50) });
+      addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50), ...this.charLook(sim, chiefId) });
       if (heir) return;
       // A gold square at the chief's feet, to find them in a crowd.
       const r = s * 0.45;
@@ -2685,6 +2702,8 @@ export class Renderer3D {
         combat,
         face: !this.facesShown ? undefined : flash > 0 ? 'wince' : combat || so.state === 'fight' ? 'angry' : so.routed ? 'sad' : 'calm',
         crown: crowned,
+        // Leaders as they are; the townsfolk called to arms are men and women alike.
+        ...(so.charId !== null ? this.charLook(sim, so.charId) : this.lookOf(so, so.kind === 'militia' ? 0.4 : 0)),
       });
       this.cubes.tint = null;
     }

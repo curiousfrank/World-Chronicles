@@ -164,7 +164,7 @@ function runWorld(seed: number): Sim {
       checkNumber(`Soldier ${so.id} x`, so.x);
       checkNumber(`Soldier ${so.id} y`, so.y);
       if (!Number.isFinite(so.hp)) fail(`Soldier ${so.id} hp is ${so.hp}.`);
-      if (!isWalkable(sim.world.tiles[Math.floor(so.y) * sim.world.width + Math.floor(so.x)] as Tile)) fail(`Seed ${seed}: a soldier is standing in water or on a mountain.`);
+      if (so.aboard === undefined && !isWalkable(sim.world.tiles[Math.floor(so.y) * sim.world.width + Math.floor(so.x)] as Tile)) fail(`Seed ${seed}: a soldier is standing in water or on a mountain.`);
       if (!sim.civ(so.civId)?.alive) fail(`Seed ${seed}: a soldier of a dead people is still walking about.`);
     }
     for (const civ of sim.livingCivs()) {

@@ -71,7 +71,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'smokehouse', name: 'smokehouse', tech: 'pottery', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 60 },
   { id: 'orchard', name: 'orchard', tech: 'farming', cost: { wood: 15 }, work: 30, place: 'edge', minPeople: 70 },
   { id: 'dairy', name: 'dairy', tech: 'husbandry', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 60, needs: ['pasture'] },
-  { id: 'brewery', name: 'brewery', tech: 'milling', cost: { wood: 30, stone: 15 }, work: 30, place: 'town', minPeople: 120 },
+  { id: 'brewery', name: 'brewery', tech: 'milling', cost: { wood: 30, stone: 15 }, work: 30, place: 'town', minPeople: 120, needs: ['windmill'] },
   // Materials: planks, bricks and charcoal.
   { id: 'sawmill', name: 'sawmill', tech: 'masonry', cost: { wood: 40, stone: 10, iron: 2 }, work: 40, place: 'edge', minPeople: 90, needs: ['camp'] },
   { id: 'kiln', name: 'brick kiln', tech: 'pottery', cost: { wood: 20, stone: 25 }, work: 35, place: 'edge', minPeople: 100 },
@@ -87,10 +87,10 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'tannery', name: 'tannery', tech: 'husbandry', cost: { wood: 25, stone: 10 }, work: 30, place: 'edge', minPeople: 70 },
   // Trade and money.
   { id: 'warehouse', name: 'warehouse', tech: 'currency', cost: { wood: 50, stone: 40 }, work: 50, place: 'town', minPeople: 200, needs: ['storehouse'] },
-  { id: 'inn', name: 'roadside inn', tech: 'currency', cost: { wood: 40, stone: 15 }, work: 35, place: 'edge', minPeople: 80 },
-  { id: 'mint', name: 'royal mint', tech: 'currency', cost: { stone: 60, iron: 10 }, work: 60, place: 'town', minPeople: 200, capital: true },
+  { id: 'inn', name: 'roadside inn', tech: 'currency', cost: { wood: 40, stone: 15 }, work: 35, place: 'edge', minPeople: 80, needs: ['market'] },
+  { id: 'mint', name: 'royal mint', tech: 'currency', cost: { stone: 60, iron: 10 }, work: 60, place: 'town', minPeople: 200, capital: true, needs: ['market'] },
   // Faith, health and the good life.
-  { id: 'library', name: 'library', tech: 'writing', cost: { wood: 30, stone: 30 }, work: 40, place: 'town', minPeople: 90 },
+  { id: 'library', name: 'library', tech: 'writing', cost: { wood: 30, stone: 30 }, work: 40, place: 'town', minPeople: 120 },
   { id: 'chapel', name: 'chapel', tech: 'faith', cost: { wood: 30, stone: 20 }, work: 35, place: 'town', minPeople: 60 },
   { id: 'church', name: 'church', tech: 'faith', cost: { stone: 90, wood: 30 }, work: 90, place: 'town', minPeople: 300, needs: ['chapel'] },
   { id: 'well', name: 'well', tech: 'stoneTools', cost: { stone: 10, wood: 5 }, work: 12, place: 'square', minPeople: 40 },
@@ -99,8 +99,8 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'hospital', name: 'almshouse and hospital', tech: 'medicine', cost: { stone: 60, wood: 30 }, work: 60, place: 'town', minPeople: 250, needs: ['apothecary'] },
   { id: 'garden', name: 'gardens', tech: 'farming', cost: { wood: 10 }, work: 15, place: 'town', minPeople: 150 },
   { id: 'fountain', name: 'fountain', tech: 'masonry', cost: { stone: 30 }, work: 25, place: 'square', minPeople: 150, needs: ['well'] },
-  { id: 'statue', name: 'statue of a hero', tech: 'masonry', cost: { stone: 40 }, work: 30, place: 'square', minPeople: 200 },
-  { id: 'festival', name: 'festival square', tech: 'pottery', cost: { wood: 20, stone: 20 }, work: 25, place: 'town', minPeople: 220 },
+  { id: 'statue', name: 'statue of a hero', tech: 'masonry', cost: { stone: 40 }, work: 30, place: 'square', minPeople: 200, needs: ['fountain'] },
+  { id: 'festival', name: 'festival square', tech: 'pottery', cost: { wood: 20, stone: 20 }, work: 25, place: 'town', minPeople: 220, needs: ['market'] },
   // War: soldiers raised here are better trained and better armed.
   { id: 'barracks', name: 'barracks', tech: 'palisades', cost: { wood: 40, stone: 20 }, work: 40, place: 'town', minPeople: 120 },
   { id: 'stable', name: 'stables', tech: 'horseback', cost: { wood: 35 }, work: 30, place: 'edge', minPeople: 90 },

@@ -20,6 +20,72 @@ export interface Figure3DOpts {
   face?: Mood3D;
   /** A royal hero wears a crown. */
   crown?: boolean;
+  /** A woman: long hair, and a skirt unless in armour or soldier's kit. */
+  female?: boolean;
+  /** Hair colour, picked once per person. */
+  hair?: [number, number, number];
+}
+
+const STEEL_LIGHT = rgb('#d4dbe2');
+const SOLDIER_ROLES = new Set<Role3D>(['soldier', 'archer', 'swordsman', 'crossbowman', 'horseman', 'knight', 'pikeman', 'militia', 'warchief', 'hero']);
+const STEEL_DARK = rgb('#5b636b');
+const RIVET = rgb('#363b41');
+export const HAIR_COLOURS: [number, number, number][] = [rgb('#5a3b22'), rgb('#2a1f18'), rgb('#a8742e'), rgb('#d8b45a'), rgb('#8a3a1e'), rgb('#3b2a1e')];
+
+/** A rounded, Lego-style head: a short neck, a drum-shaped head (two crossed blocks) and a stud on top. */
+function addHead(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number) {
+  b.part(x, y, z, yaw, s, 0, 0.73, 0, 0, 0, 0, 0, 0.16, 0.04, 0.16, SKIN);
+  // A rounded drum, stepped in from a cross so its corners read as a curve, with softened top and bottom rims.
+  b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.29, 0.2, 0.17, SKIN);
+  b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.17, 0.2, 0.29, SKIN);
+  b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.245, 0.2, 0.245, SKIN);
+  b.part(x, y, z, yaw, s, 0, 0.75, 0, 0, 0, 0, 0, 0.22, 0.025, 0.22, SKIN);
+  b.part(x, y, z, yaw, s, 0, 0.97, 0, 0, 0, 0, 0, 0.22, 0.025, 0.22, SKIN);
+  b.part(x, y, z, yaw, s, 0, 0.995, 0, 0, 0, 0, 0, 0.13, 0.04, 0.13, SKIN);
+}
+
+/** Hair under any hat: a cap of it, and for a woman long locks down the back and sides. */
+function addHair(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, female: boolean, col: [number, number, number]) {
+  b.part(x, y, z, yaw, s, 0, 0.97, -0.02, 0, 0, 0, 0, 0.3, 0.06, 0.27, col);
+  b.part(x, y, z, yaw, s, 0, 0.9, -0.12, 0, 0, 0, 0, 0.28, 0.14, 0.06, col);
+  if (!female) {
+    // A short fringe so a man's hairline shows from the front.
+    b.part(x, y, z, yaw, s, 0, 0.955, 0.13, 0, 0, 0, 0, 0.27, 0.035, 0.04, col);
+    return;
+  }
+  // A woman: a parted fringe, locks framing the face down past the shoulders, and long hair down the back.
+  b.part(x, y, z, yaw, s, -0.07, 0.95, 0.13, 0, 0, 0, 0, 0.12, 0.05, 0.05, col);
+  b.part(x, y, z, yaw, s, 0.07, 0.95, 0.13, 0, 0, 0, 0, 0.12, 0.05, 0.05, col);
+  b.part(x, y, z, yaw, s, 0, 0.7, -0.15, 0, 0, 0, 0, 0.3, 0.5, 0.06, col);
+  for (const sx of [-1, 1]) {
+    b.part(x, y, z, yaw, s, sx * 0.165, 0.8, -0.03, 0, 0, 0, 0, 0.05, 0.36, 0.2, col);
+    b.part(x, y, z, yaw, s, sx * 0.16, 0.61, 0.02, 0, 0, 0, 0, 0.06, 0.1, 0.1, col);
+  }
+}
+
+/** Plate armour that reads as metal: a bright breastplate with a ridge, dark seams and rivets, a gorget, tassets at the hips. */
+function addPlate(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number) {
+  const P = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, c: [number, number, number]) => b.part(x, y, z, yaw, s, cx, cy, cz, 0, 0, 0, 0, sx, sy, sz, c);
+  P(0, 0.58, 0.005, 0.44, 0.3, 0.28, HELM);
+  // A raised ridge down the middle catching the light, and the lower plate lames.
+  P(0, 0.6, 0.142, 0.05, 0.24, 0.01, STEEL_LIGHT);
+  P(-0.12, 0.64, 0.142, 0.1, 0.1, 0.008, STEEL_LIGHT);
+  P(0.12, 0.64, 0.142, 0.1, 0.1, 0.008, STEEL_LIGHT);
+  for (let k = 0; k < 2; k++) P(0, 0.47 + k * 0.045, 0.142, 0.42, 0.012, 0.01, STEEL_DARK);
+  for (const rx of [-0.17, 0.17]) for (const ry of [0.5, 0.68]) P(rx, ry, 0.146, 0.022, 0.022, 0.008, RIVET);
+  // A gorget at the neck.
+  P(0, 0.74, 0, 0.26, 0.04, 0.24, STEEL_LIGHT);
+  // Rounded shoulder plates in layers.
+  for (const sx of [-1, 1]) {
+    P(sx * 0.25, 0.71, 0, 0.16, 0.06, 0.22, STEEL_LIGHT);
+    P(sx * 0.27, 0.66, 0, 0.15, 0.04, 0.21, HELM);
+    P(sx * 0.29, 0.62, 0, 0.13, 0.03, 0.19, STEEL_DARK);
+  }
+  // Tassets: hanging plates over the hips, over a mail skirt.
+  P(0, 0.4, 0, 0.44, 0.1, 0.28, MAIL);
+  P(-0.11, 0.41, 0.145, 0.16, 0.1, 0.01, HELM);
+  P(0.11, 0.41, 0.145, 0.16, 0.1, 0.01, HELM);
+  P(0, 0.455, 0.15, 0.4, 0.015, 0.01, STEEL_DARK);
 }
 
 export type Mood3D = 'happy' | 'calm' | 'sad' | 'angry' | 'wince';
@@ -273,6 +339,16 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   const legC = armoured ? MAIL : LEGS;
   b.part(x, y, z, yaw, s, -0.1, 0.18, 0, legL, 0.36, 0, 0, 0.14, 0.36, 0.16, legC);
   b.part(x, y, z, yaw, s, 0.1, 0.18, 0, legR, 0.36, 0, 0, 0.14, 0.36, 0.16, legC);
+  if (armoured) {
+    // Greaves on the shins and bright knee plates, swinging with the legs.
+    b.part(x, y, z, yaw, s, -0.1, 0.1, 0.02, legL, 0.36, 0, 0, 0.15, 0.16, 0.15, HELM);
+    b.part(x, y, z, yaw, s, 0.1, 0.1, 0.02, legR, 0.36, 0, 0, 0.15, 0.16, 0.15, HELM);
+    b.part(x, y, z, yaw, s, -0.1, 0.2, 0.07, legL, 0.36, 0, 0, 0.1, 0.06, 0.04, STEEL_LIGHT);
+    b.part(x, y, z, yaw, s, 0.1, 0.2, 0.07, legR, 0.36, 0, 0, 0.1, 0.06, 0.04, STEEL_LIGHT);
+  }
+  // Women in everyday clothes wear a long skirt over their legs.
+  const skirted = !!o.female && !armoured && !SOLDIER_ROLES.has(o.role);
+  if (skirted) b.part(x, y, z, yaw, s, 0, 0.24, 0, 0, 0, 0, 0, 0.36, 0.3, 0.26, tunic);
   if (c) {
     z += Math.cos(yaw) * lean * s;
     x += Math.sin(yaw) * lean * s;
@@ -285,14 +361,10 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   b.part(x, y, z, yaw, s, 0, 0.54, 0, 0, 0, 0, 0, 0.42, 0.36, 0.26, tunic);
   if (crowned || o.role === 'hero') b.part(x, y, z, yaw, s, 0, 0.47, 0, 0, 0, 0, 0, 0.44, 0.06, 0.28, GOLD);
   // Heroes and chiefs at war always fight in armour: a breastplate, shoulder plates and a mail skirt.
-  if (armoured) {
-    b.part(x, y, z, yaw, s, 0, 0.58, 0.01, 0, 0, 0, 0, 0.44, 0.26, 0.28, HELM);
-    b.part(x, y, z, yaw, s, 0, 0.58, 0.14, 0, 0, 0, 0, 0.12, 0.2, 0.02, GOLD);
-    b.part(x, y, z, yaw, s, -0.25, 0.7, 0, 0, 0, 0, 0, 0.14, 0.08, 0.2, HELM);
-    b.part(x, y, z, yaw, s, 0.25, 0.7, 0, 0, 0, 0, 0, 0.14, 0.08, 0.2, HELM);
-    b.part(x, y, z, yaw, s, 0, 0.4, 0, 0, 0, 0, 0, 0.44, 0.1, 0.28, MAIL);
-  }
-  b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.28, 0.28, 0.28, SKIN);
+  if (armoured) addPlate(b, x, y, z, yaw, s);
+  addHead(b, x, y, z, yaw, s);
+  // Hair (under any hat): long for women. Heroes and chiefs show theirs too, unless crowned men.
+  addHair(b, x, y, z, yaw, s, !!o.female, o.hair ?? HAIR);
   if (o.face) addFace(b, x, y, z, yaw, s, o.face);
   // Arms swing opposite to the legs.
   const archer = o.role === 'archer' || o.role === 'crossbowman';
@@ -300,6 +372,13 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   const shieldArm = c ? (archer ? -1.5 : -0.9 - c.guard * 0.6) : -swing * 0.8;
   b.part(x, y, z, yaw, s, -0.26, 0.56, 0, shieldArm, 0.7, 0, 0, 0.1, 0.3, 0.12, armoured ? HELM : tunic);
   b.part(x, y, z, yaw, s, 0.26, 0.56, 0, armSwing, 0.7, 0, 0, 0.1, 0.3, 0.12, armoured ? HELM : tunic);
+  if (armoured) {
+    // Elbow plates and steel gauntlets.
+    b.part(x, y, z, yaw, s, -0.26, 0.56, 0.02, shieldArm, 0.7, 0, 0, 0.12, 0.05, 0.13, STEEL_LIGHT);
+    b.part(x, y, z, yaw, s, 0.26, 0.56, 0.02, armSwing, 0.7, 0, 0, 0.12, 0.05, 0.13, STEEL_LIGHT);
+    b.part(x, y, z, yaw, s, -0.26, 0.43, 0, shieldArm, 0.7, 0, 0, 0.11, 0.05, 0.13, STEEL_DARK);
+    b.part(x, y, z, yaw, s, 0.26, 0.43, 0, armSwing, 0.7, 0, 0, 0.11, 0.05, 0.13, STEEL_DARK);
+  }
 
   // Hats.
   switch (o.role) {
@@ -349,7 +428,7 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
       if (o.crown) {
         b.part(x, y, z, yaw, s, 0, 1.06, 0, 0, 0, 0, 0, 0.3, 0.1, 0.3, GOLD);
         b.part(x, y, z, yaw, s, 0, 1.14, 0, 0, 0, 0, 0, 0.08, 0.08, 0.08, CAPE);
-      } else b.part(x, y, z, yaw, s, 0, 1.01, -0.02, 0, 0, 0, 0, 0.3, 0.06, 0.3, HAIR);
+      }
       break;
     case 'archer':
       // A leather cap with a feather.

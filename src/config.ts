@@ -193,7 +193,7 @@ export const CONFIG = {
   buildings: {
     minPeople: 25, // villages smaller than this build nothing but huts
     busyFrom: 50, // towns this big start their next building as soon as the last is done
-    minPeopleFactor: 0.65,
+    minPeopleFactor: 1,
     edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
     builderShareOnWorks: 0.8, // while a building goes up, this share of the builders work on it (as well as on huts)
     campBonus: 0.5, // woodcutters' camp: this much more wood
