@@ -81,6 +81,8 @@ export interface War {
   sally?: { from: number; until: number } | null;
   /** No new sally before this tick (after one is beaten back). */
   sallyReady?: number;
+  /** A raid: burn and loot the town and go home, rather than take it and hold it. */
+  raid?: boolean;
   /** Months the besieged town has been out of food. */
   starving?: number;
   /** When the attackers last had nobody in the field (while they try to raise more). */
@@ -231,7 +233,9 @@ export class WarSystem {
   private neighbours(civ: Civ): Civ[] {
     const out: Civ[] = [];
     for (const other of this.sim.livingCivs()) {
-      if (other.id !== civ.id && this.sim.metPairs.has(pairKey(civ.id, other.id))) out.push(other);
+      // Only peoples it has met, and of whom it knows at least one town to march on.
+      if (other.id === civ.id || !this.sim.metPairs.has(pairKey(civ.id, other.id))) continue;
+      if (this.sim.villagesOf(other.id).some((v) => this.sim.knowsOf(civ.id, v))) out.push(other);
     }
     return out;
   }
@@ -295,6 +299,7 @@ export class WarSystem {
       assaultMonths: 0,
       told: [],
       marchTick: sim.tick + this.musterMonths(attacker),
+      raid: cause !== 'rebellion' && cause !== 'civil war' && this.isRaid(attacker, target),
     };
     this.wars.push(war);
     sim.emit({
@@ -311,6 +316,20 @@ export class WarSystem {
     this.raise(war, defender.id);
     this.callLeaders(war, attacker);
     this.callLeaders(war, defender);
+  }
+
+  /**
+   * Is a town worth taking and holding, or only worth a raid? Far from the
+   * attackers' own towns it would be hard to supply and defend, and a small
+   * village is hardly worth the trouble: such places are burned and looted.
+   */
+  private isRaid(attacker: Civ, target: Village): boolean {
+    const r = CONFIG.war.raids;
+    let near = Infinity;
+    for (const v of this.sim.villagesOf(attacker.id)) near = Math.min(near, Math.hypot(v.x - target.x, v.y - target.y));
+    const far = near > r.farTiles;
+    const small = target.population < r.smallPeople && this.sim.civ(target.civId)?.capitalId !== target.id;
+    return far || (small && this.sim.rng.chance(r.smallChance));
   }
 
   /**
@@ -335,6 +354,8 @@ export class WarSystem {
     let best: Village | null = null;
     let bestD = Infinity;
     for (const ev of this.sim.villagesOf(defender.id)) {
+      // An army can only march on a town its people know is there.
+      if (!this.sim.knowsOf(attacker.id, ev)) continue;
       for (const mv of this.sim.villagesOf(attacker.id)) {
         const d = Math.hypot(ev.x - mv.x, ev.y - mv.y);
         if (d < bestD) {
@@ -1709,6 +1730,10 @@ export class WarSystem {
     const winner = sim.civ(war.attackerId);
     const loser = sim.civ(war.defenderId);
     if (!winner || !loser) return;
+    if (war.raid) {
+      this.sack(war, v, winner);
+      return;
+    }
     const sacked = Math.floor(v.population * CONFIG.war.sackedShare);
     this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
     v.population = Math.max(1, v.population - sacked);
@@ -1744,6 +1769,38 @@ export class WarSystem {
       sim.emit({ kind: 'capitalMoved', tick: sim.tick, civName: loser.name, oldName: v.name, newName: remaining[0].name, chiefName: `${chief.name} ${chief.family}` });
     }
     this.endWar(war, 'conquest');
+  }
+
+  /** A raid's end: the raiders loot the stores and the purse, burn much of the town, and march home. */
+  private sack(war: War, v: Village, raider: Civ): void {
+    const sim = this.sim;
+    const r = CONFIG.war.raids;
+    const killed = Math.floor(v.population * r.killedShare);
+    v.population = Math.max(1, v.population - killed);
+    v.deathsThisYear += killed;
+    this.burn(v, Math.floor(v.huts * r.burnedShare), war);
+    this.siege.delete(v.id);
+    // The loot goes home with the army, to the raiders' capital.
+    const home = sim.village(raider.capitalId);
+    let haul = 0;
+    const coins = v.coins * r.lootShare;
+    v.coins -= coins;
+    raider.treasury += coins;
+    haul += coins;
+    for (const g of ['food', 'wood', 'stone', 'iron', 'gold', 'silver', 'wool', 'leather', 'horses'] as const) {
+      if (g === 'food') {
+        const n = v.food * r.lootShare;
+        v.food -= n;
+        if (home) home.food += n;
+        continue;
+      }
+      const n = v.store[g] * r.lootShare;
+      v.store[g] -= n;
+      if (home) home.store[g] = Math.min(sim.resources.cap(home, g), home.store[g] + n);
+      haul += n;
+    }
+    sim.emit({ kind: 'villageRaided', tick: sim.tick, villageName: v.name, raider: raider.name, victim: sim.civ(war.defenderId)?.name ?? '?', killed, loot: Math.round(haul) });
+    this.endWar(war, 'raided');
   }
 
   private checkWarsOver(): void {

@@ -191,6 +191,8 @@ export type SimEvent =
   | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
   | { kind: 'outpostSpent'; tick: number; villageName: string }
+  | { kind: 'villageRaided'; tick: number; villageName: string; raider: string; victim: string; killed: number; loot: number }
+  | { kind: 'discovered'; tick: number; civA: string; civB: string; placeName: string; how: string }
   | { kind: 'peopleLeft'; tick: number; villageName: string; count: number; toOwn: number; abroad: number; wilds: number }
   | { kind: 'consortDied'; tick: number; civName: string; chief: CharSnap; consort: CharSnap }
   | { kind: 'outpostBurned'; tick: number; villageName: string; raider: string; what: string }
@@ -234,6 +236,61 @@ export class Sim {
   claimVersion = 0;
   /** Pairs of civilizations whose borders have met (for the Chronicle). */
   readonly metPairs = new Set<string>();
+  /** Nation id -> the foreign towns its people have seen. Nobody knows of a town until someone has been near it. */
+  readonly known = new Map<number, Set<number>>();
+
+  /** Does this nation know of this town? (Its own towns it always knows.) */
+  knowsOf(civId: number, v: Village): boolean {
+    return v.civId === civId || (this.known.get(civId)?.has(v.id) ?? false);
+  }
+
+  /** A nation learns of a foreign town. The first town of a people it learns of, it meets that people. */
+  learnOf(civId: number, v: Village, how: string): void {
+    if (v.civId === civId) return;
+    let set = this.known.get(civId);
+    if (!set) this.known.set(civId, (set = new Set()));
+    if (set.has(v.id)) return;
+    set.add(v.id);
+    const key = pairKey(civId, v.civId);
+    if (this.metPairs.has(key)) return;
+    this.metPairs.add(key);
+    const a = this.civ(civId);
+    const b = this.civ(v.civId);
+    if (a && b) this.emit({ kind: 'discovered', tick: this.tick, civA: a.name, civB: b.name, placeName: v.name, how });
+  }
+
+  /**
+   * Every few months: what each people's eyes see. Towns see the land round
+   * them; scouts, traders, soldiers, settlers and camp workers see what they
+   * pass. Soldiers who come to attack give away the town they marched from.
+   */
+  private lookAround(): void {
+    const s = CONFIG.discovery;
+    const eyes: { civId: number; x: number; y: number; r: number; how: string }[] = [];
+    for (const v of this.villages) eyes.push({ civId: v.civId, x: v.x, y: v.y, r: v.claimRadius + s.townSight, how: 'herders' });
+    for (const o of this.outposts.outposts) eyes.push({ civId: o.civId, x: o.x, y: o.y, r: s.campSight, how: 'woodcutters' });
+    for (const sc of this.outposts.scouts) eyes.push({ civId: sc.civId, x: sc.x, y: sc.y, r: s.scoutSight, how: 'scouts' });
+    for (const c of this.trade.caravans) eyes.push({ civId: c.civId, x: c.x, y: c.y, r: s.travellerSight, how: 'traders' });
+    for (const b of this.bands) if (b.civId !== null) eyes.push({ civId: b.civId, x: b.x, y: b.y, r: s.travellerSight, how: 'settlers' });
+    for (const so of this.war.soldiers) eyes.push({ civId: so.civId, x: so.x, y: so.y, r: s.soldierSight, how: 'soldiers' });
+    for (const v of this.villages) {
+      for (const e of eyes) {
+        if (e.civId === v.civId || this.knowsOf(e.civId, v)) continue;
+        if (Math.abs(e.x - v.x) > e.r || Math.abs(e.y - v.y) > e.r) continue;
+        if (Math.hypot(e.x - v.x, e.y - v.y) <= e.r) this.learnOf(e.civId, v, e.how);
+      }
+    }
+    // Attackers seen at the gates give away where they came from.
+    for (const so of this.war.soldiers) {
+      const home = this.village(so.homeId);
+      if (!home) continue;
+      for (const v of this.villages) {
+        if (v.civId === so.civId || this.knowsOf(v.civId, home)) continue;
+        if (Math.hypot(so.x - v.x, so.y - v.y) <= v.claimRadius + s.townSight) this.learnOf(v.civId, home, 'prisoners');
+      }
+    }
+  }
+
   /** Events from player actions between ticks, written at the next tick. */
   private pendingEvents: SimEvent[] = [];
   private nextId = 1;
@@ -335,6 +392,7 @@ export class Sim {
     this.animals.monthly();
     for (const v of [...this.villages]) this.updateVillage(v);
     this.outposts.monthly();
+    if (this.tick % CONFIG.discovery.everyMonths === 0) this.lookAround();
     this.war.monthly();
     this.trade.monthly();
     // This month's happenings belong to the year that is ending.
@@ -453,7 +511,7 @@ export class Sim {
       const options = this.villages
         .filter((o) => o !== v && this.housing(o) > o.population && o.mood >= v.mood)
         .map((o) => ({ o, d: Math.hypot(o.x - v.x, o.y - v.y), own: o.civId === v.civId }))
-        .filter(({ o, d, own }) => (own ? d <= m.maxTiles : d <= m.foreignTiles && this.metPairs.has(pairKey(o.civId, v.civId))))
+        .filter(({ o, d, own }) => (own ? d <= m.maxTiles : d <= m.foreignTiles && this.knowsOf(v.civId, o)))
         .sort((a, b) => Number(b.own) - Number(a.own) || a.d - b.d);
       let abroad = 0;
       let toOwn = 0;
@@ -829,6 +887,8 @@ export class Sim {
     this.marry(civ);
     // They know the old kingdom well, and what it knows they know.
     this.metPairs.add(pairKey(civ.id, from.id));
+    // They know every town the old kingdom knew, and its own.
+    this.known.set(civ.id, new Set([...(this.known.get(from.id) ?? []), ...this.villagesOf(from.id).map((w) => w.id)]));
     for (const k of [...this.metPairs]) {
       const [a, b] = k.split('-').map(Number);
       if (a === from.id && b !== civ.id) this.metPairs.add(pairKey(civ.id, b));
@@ -1213,20 +1273,7 @@ export class Sim {
 
   /** Write a Chronicle entry the first time two civilizations' lands touch. */
   private checkBordersMet(): void {
-    // With villages far apart, lands may never touch: peoples also come to know each other
-    // when their towns are within a few days' walk (hunters, herders and travellers meet).
-    for (const a of this.villages) {
-      for (const b of this.villages) {
-        if (a.civId >= b.civId) continue;
-        if (Math.hypot(a.x - b.x, a.y - b.y) > CONFIG.expansion.meetTiles) continue;
-        const key = pairKey(a.civId, b.civId);
-        if (this.metPairs.has(key)) continue;
-        this.metPairs.add(key);
-        const civA = this.civ(a.civId);
-        const civB = this.civ(b.civId);
-        if (civA && civB) this.emit({ kind: 'bordersMet', tick: this.tick, civA: civA.name, civB: civB.name, placeName: b.name });
-      }
-    }
+    // (Peoples far apart only come to know each other when someone of theirs sees the other's towns: see lookAround.)
     const { width, height } = this.world;
     const civOf = new Map<number, number>();
     for (const v of this.villages) civOf.set(v.id, v.civId);
@@ -1241,6 +1288,9 @@ export class Sim {
           const cb = civOf.get(b);
           if (ca === undefined || cb === undefined || ca === cb) continue;
           const key = ca < cb ? `${ca}-${cb}` : `${cb}-${ca}`;
+          // Lands that touch: each side knows the town across the border.
+          this.learnOf(ca, this.village(b)!, 'herders');
+          this.learnOf(cb, this.village(a)!, 'herders');
           if (this.metPairs.has(key)) continue;
           this.metPairs.add(key);
           const civA = this.civ(ca)!;

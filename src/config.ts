@@ -360,6 +360,14 @@ export const CONFIG = {
     wisePenalty: 0.015,
     hungryBonus: 0.04, // when its villages are short of food or land
     maxStrengthRatio: 3, // won't fight anyone 3x stronger (or weaker) than itself
+    raids: {
+      farTiles: 45, // a town this far from all of a people's own towns is raided, not taken
+      smallPeople: 60, // a village smaller than this (not a capital)...
+      smallChance: 0.5, // ...is raided rather than taken this often
+      lootShare: 0.6, // raiders carry off this share of the stores and the purse
+      burnedShare: 0.5, // and burn this share of the huts
+      killedShare: 0.1,
+    },
     regroupMonths: 14, // an attacker with no army left tries to raise another for this long before giving up
     peaceYears: 12, // after a war, the same two peoples keep the peace this long
     maxWarYears: 25, // wars that drag on this long end in a truce
@@ -525,6 +533,17 @@ export const CONFIG = {
     regrowChancePerYear: 0.03, // ...with this chance each year once it has been that long
   },
 
+  // Who knows of whom: nobody knows of a town until their people have been near it.
+  discovery: {
+    everyMonths: 3, // how often to check what everyone can see
+    townSight: 10, // a town's herders and hunters see this far past its land
+    campSight: 8,
+    scoutSight: 12,
+    travellerSight: 8, // traders and settlers on the road
+    soldierSight: 8,
+    exploreChancePerYear: 0.12, // a capital sends explorers out with this chance a year (if none are out)
+  },
+
   // Outposts: camps away from home for what a village's own land lacks.
   outposts: {
     minPeople: 30, // a village this big may send scouts
@@ -557,6 +576,10 @@ export const CONFIG = {
     stoneHuts: 60, // ...and replaces it with stone walls, once also this old:
     stoneAgeYears: 50,
     keepHuts: 90, // a capital this big builds a stone keep
+    palisadeWoodPerTile: 1.5, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
+    stoneWallPerTile: 2, // stone for each stretch when stone walls move out round a growing town
+    towerWood: 30, // watch towers on a palisade cost wood...
+    towerStone: 40, // ...and on stone walls, stone
     stoneWallStone: 80, // stone a town uses to build its stone walls (needs Stone Walls)
     keepStone: 120, // ...and a keep (needs Castles)
     keepIron: 20,

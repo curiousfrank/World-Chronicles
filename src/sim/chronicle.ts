@@ -170,6 +170,14 @@ export class Chronicle {
             ? `With no forest of their own, the people of ${e.villageName} sent scouts out. They found woods ${e.tiles} days' walk away, and a logging camp went up there.`
             : `Scouts from ${e.villageName} found ${e.what === 'stone' ? 'good stone' : e.what} ${e.tiles} days' walk away, and a mining camp went up there.`);
           break;
+        case 'villageRaided':
+          this.add(year, e.kind, `Raiders of ${e.raider} broke into ${e.villageName}, killed ${e.killed}, carried off ${e.loot} loads of goods and coin, set the roofs alight, and marched home.`);
+          break;
+        case 'discovered':
+          this.add(year, e.kind, e.how === 'prisoners'
+            ? `Soldiers of ${e.civB} taken in the fighting told ${e.civA} where their town of ${e.placeName} lay.`
+            : `The ${e.how} of ${e.civA} came upon ${e.placeName}, a town of ${e.civB}. Until then neither people had known the other was there.`);
+          break;
         case 'peopleLeft': {
           const where = e.abroad > e.toOwn && e.abroad >= e.wilds ? 'to live among another people' : e.wilds > e.toOwn ? 'into the wilds' : 'for other towns of their own people';
           this.add(year, e.kind, `Crammed into too few houses and unhappy, ${e.count} people left ${e.villageName} ${where}.`);
@@ -491,6 +499,8 @@ function warEndedText(e: Ev<'warEnded'>, rng: Rng): string {
       return rng.pick([`The war between ${e.attacker} and ${e.defender} ended in victory for ${e.attacker} after ${yrs}.${toll}`, `${e.attacker} won its war against ${e.defender}.${toll}`]);
     case 'repelled':
       return rng.pick([`${e.defender} drove off the warriors of ${e.attacker}. The war was over after ${yrs}.${toll}`, `The attack of ${e.attacker} was broken, and ${e.defender} stood firm.${toll}`]);
+    case 'raided':
+      return `The raid of ${e.attacker} on ${e.defender} was over after ${yrs}: the raiders were home with their plunder.${toll}`;
     case 'attackerFell':
       return `The war ended when ${e.attacker} was no more.${toll}`;
     default:

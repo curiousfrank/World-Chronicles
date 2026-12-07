@@ -38,7 +38,8 @@ export interface Scouts {
   id: number;
   civId: number;
   homeId: number;
-  kind: OutpostKind;
+  /** What they are looking for, or 'explore': just to see what lies out there. */
+  kind: OutpostKind | 'explore';
   x: number;
   y: number;
   path: Point[];
@@ -96,6 +97,14 @@ export class OutpostSystem {
       if (path.length === 0) continue;
       this.scouts.push({ id: this.nextId++, civId: v.civId, homeId: v.id, kind, x: v.x + 0.5, y: v.y + 0.5, path, way: [...path], site: found ? found.site : null, leg: 'out' });
     }
+    // Now and then a capital sends explorers out just to see what lies beyond its lands.
+    for (const civ of sim.livingCivs()) {
+      const cap = sim.village(civ.capitalId);
+      if (!cap || cap.population < o.minPeople || this.scouts.some((s) => s.homeId === cap.id)) continue;
+      if (!sim.rng.chance(CONFIG.discovery.exploreChancePerYear)) continue;
+      const path = this.wander(cap, 1.6);
+      if (path.length > 4) this.scouts.push({ id: this.nextId++, civId: civ.id, homeId: cap.id, kind: 'explore', x: cap.x + 0.5, y: cap.y + 0.5, path, way: [...path], site: null, leg: 'out' });
+    }
     // Camps of a village with wood to spare get a palisade.
     for (const p of this.outposts) {
       const home = sim.village(p.homeId);
@@ -148,7 +157,7 @@ export class OutpostSystem {
       }
       // Home again with news.
       this.scouts = this.scouts.filter((x) => x !== s);
-      if (!s.site) continue;
+      if (!s.site || s.kind === 'explore') continue;
       this.found(home, s.kind, s.site);
     }
 
@@ -265,9 +274,9 @@ export class OutpostSystem {
   }
 
   /** Nothing within reach: the scouts still go out a way and come back empty-handed. */
-  private wander(v: Village): Point[] {
+  private wander(v: Village, far = 0.6): Point[] {
     const a = this.sim.rng.next() * Math.PI * 2;
-    const r = CONFIG.outposts.searchTiles * 0.6;
+    const r = CONFIG.outposts.searchTiles * far;
     const out: Point[] = [];
     for (let k = 1; k <= r; k++) {
       const x = Math.round(v.x + Math.cos(a) * k);

@@ -209,7 +209,7 @@ export class TradeSystem {
   canTrade(a: Village, b: Village): boolean {
     if (a.civId === b.civId) return true;
     if (this.sim.war.enemyOf(a.civId) === b.civId) return false;
-    return this.sim.metPairs.has(pairKey(a.civId, b.civId));
+    return this.sim.metPairs.has(pairKey(a.civId, b.civId)) && this.sim.knowsOf(a.civId, b);
   }
 
   private newCaravan(kind: Caravan['kind'], civId: number, from: Village, to: Village, ware: Ware | null, amount: number, coins: number, path: Point[]): Caravan {

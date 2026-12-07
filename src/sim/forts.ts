@@ -166,8 +166,21 @@ export class FortSystem {
       // Stone walls need the Stone Walls technology and stone in the store; a keep needs Castles, stone and iron.
       const hadStone = (old?.level ?? 0) >= 2;
       const canStone = hadStone || (tech.knows(v.civId, 'stoneWalls') && v.store.stone >= f.stoneWallStone);
-      const level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears && canStone ? 2 : v.huts >= f.palisadeHuts ? 1 : 0;
-      const towers = level > 0 && v.huts >= f.towerHuts;
+      // Every wall must be paid for: a palisade in wood (by its length), towers in wood or stone.
+      const ring = this.ringFor(v);
+      const length = 8 * ring;
+      const hadWall = (old?.level ?? 0) >= 1;
+      const canPalisade = hadWall || (tech.knows(v.civId, 'palisades') && v.store.wood >= length * f.palisadeWoodPerTile);
+      let level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears && canStone ? 2 : v.huts >= f.palisadeHuts && canPalisade ? 1 : 0;
+      if (old && level < old.level) level = old.level; // walls once built stay up
+      const towerCost = level === 2 ? { stone: f.towerStone } : { wood: f.towerWood };
+      const canTowers = !!old?.towers || (tech.knows(v.civId, 'watchTowers') && Object.entries(towerCost).every(([g, n]) => (v.store as Record<string, number>)[g] >= n));
+      const towers = level > 0 && v.huts >= f.towerHuts && canTowers;
+      // A longer wall round a bigger town costs more: wood for a palisade, stone for stone walls.
+      const grow = old && old.level === level ? Math.max(0, ring - old.ring) * 8 : 0;
+      const growGood = level === 2 ? 'stone' : 'wood';
+      const growCost = grow * (level === 2 ? f.stoneWallPerTile : f.palisadeWoodPerTile);
+      if (old && grow > 0 && v.store[growGood] < growCost) continue; // can't afford to move the walls out yet
       // (Paying for stone walls and a keep in the same year needs stone for both.)
       const canKeep = !!old?.keep || (tech.knows(v.civId, 'castles') && v.store.stone >= f.keepStone + (hadStone ? 0 : f.stoneWallStone) && v.store.iron >= f.keepIron);
       const keep = level === 2 && civ?.capitalId === v.id && v.huts >= f.keepHuts && canKeep;
@@ -179,7 +192,6 @@ export class FortSystem {
         }
         continue;
       }
-      const ring = this.ringFor(v);
       const houses = housesDrawn(sim, v);
       if (old && old.level >= level && old.ring === ring && old.houses === houses && old.towers === towers && old.keep === keep) continue;
       if (besieged && old) continue; // no building works under siege
@@ -192,8 +204,14 @@ export class FortSystem {
       };
       this.works.set(v.id, now);
       changed = true;
-      // Pay for new stone works out of the store.
+      // Pay for the new works out of the store.
+      if (now.level === 1 && !hadWall) v.store.wood -= length * f.palisadeWoodPerTile;
+      else if (old && grow > 0) v.store[growGood] -= growCost;
+      if (now.towers && !old?.towers) for (const [g, n] of Object.entries(towerCost)) (v.store as Record<string, number>)[g] -= n;
       if (now.level === 2 && !hadStone) v.store.stone -= f.stoneWallStone;
+      // (Walls and towers bought in the same year can't take the store below empty.)
+      v.store.wood = Math.max(0, v.store.wood);
+      v.store.stone = Math.max(0, v.store.stone);
       if (now.keep && !old?.keep) {
         v.store.stone -= f.keepStone;
         v.store.iron -= f.keepIron;
