@@ -520,6 +520,46 @@ export class ActorLayer {
     return out;
   }
 
+  /** Royals out walking their capital: where each is, where they are going, and how long they stop. */
+  private strollers = new Map<string, { x: number; y: number; tx: number; ty: number; path?: [number, number][]; pathTo?: string; wait: number; seen: number; lastX: number; lastY: number; last: number }>();
+
+  /**
+   * A royal at home out for a walk round the capital: along the streets to somewhere in town,
+   * a stop to look about and talk, then on to somewhere else, now and then back by the keep.
+   * Each royal keeps their own route, so the family spreads out rather than crowding the square.
+   * Returns where they are, and whether they are walking (and which way).
+   */
+  stroll(sim: Sim, v: Village, key: string, speed: number, home: [number, number]): { x: number; y: number; moving: boolean; dx: number; dy: number } {
+    const now = performance.now() / 1000;
+    let s = this.strollers.get(key);
+    if (!s || now - s.seen > 5) {
+      s = { x: home[0], y: home[1], tx: home[0], ty: home[1], wait: Math.random() * 4, seen: now, lastX: home[0], lastY: home[1], last: now };
+      this.strollers.set(key, s);
+    }
+    // Their own clock, so a slow frame doesn't slow their walk.
+    const dt = Math.min(0.5, now - s.last) * speed;
+    s.last = now;
+    s.seen = now;
+    s.lastX = s.x;
+    s.lastY = s.y;
+    if (s.wait > 0) s.wait -= dt;
+    else if (!this.moveAlong(sim, v, s, CONFIG.people.walkTilesPerSecond * 0.6 * dt)) {
+      // Arrived: stop a while, then pick somewhere new along the streets (one walk in four ends back home).
+      s.wait = 3 + Math.random() * 6;
+      const roads = townStreets(sim, v, townSpread(sim, v));
+      if (Math.random() < 0.25 || roads.length === 0) [s.tx, s.ty] = home;
+      else {
+        const [rx, ry] = roads[Math.floor(Math.random() * roads.length)];
+        s.tx = rx + 0.25 + Math.random() * 0.5;
+        s.ty = ry + 0.25 + Math.random() * 0.5;
+      }
+    }
+    for (const [k, o] of this.strollers) if (now - o.seen > 30) this.strollers.delete(k);
+    const dx = s.x - s.lastX;
+    const dy = s.y - s.lastY;
+    return { x: s.x, y: s.y, moving: Math.hypot(dx, dy) > 1e-5, dx, dy };
+  }
+
   /**
    * One step along the way to (tx, ty), round houses, buildings and walls rather than through them.
    * The way is worked out again whenever the target changes. False once there.

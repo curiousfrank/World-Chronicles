@@ -634,6 +634,9 @@ export class Renderer3D {
     return this.yaws.get(key) ?? 0;
   }
 
+  /** Which way each royal out walking faces, and whether they are on the move (their guards follow suit). */
+  private royalPose = new Map<string, { yaw: number; moving: boolean }>();
+
   draw(sim: Sim, dtSeconds: number): void {
     const world = sim.world;
     // Forests felled or grown back: rebuild the land now and then (not every frame).
@@ -2575,12 +2578,14 @@ export class Renderer3D {
   }
 
   private addChiefs(sim: Sim): void {
-    const add = (key: string, cx: number, cy: number, color: string, spread: number, chiefId: number, tag: string, crown?: 'gold' | 'silver') => {
+    const add = (key: string, cx: number, cy: number, color: string, spread: number, chiefId: number, tag: string, crown?: 'gold' | 'silver', town?: Village) => {
       const royal = !key.startsWith('bc');
       const [w] = this.people.walkers(key, 1, spread, royal);
-      const walking = this.walkSpeed > 0 && !(w.wait !== undefined && w.wait > 0) && Math.hypot(w.tx - w.ox, w.ty - w.oy) > 0.01;
-      const x = cx + w.ox;
-      const y = cy + w.oy;
+      // Royals at home walk about their capital's streets; a band's chief stays among their people.
+      const walk = town ? this.actors.stroll(sim, town, key, this.walkSpeed, [cx, cy]) : null;
+      const walking = walk ? walk.moving : this.walkSpeed > 0 && !(w.wait !== undefined && w.wait > 0) && Math.hypot(w.tx - w.ox, w.ty - w.oy) > 0.01;
+      const x = walk ? walk.x : cx + w.ox;
+      const y = walk ? walk.y : cy + w.oy;
       this.chiefSpots.set(chiefId, { x, y });
       if (!this.onScreen(x, y)) return;
       const g = this.groundAt(x, y);
@@ -2588,7 +2593,8 @@ export class Renderer3D {
       const s = this.figSize('chief') * (heir ? 0.85 : 1);
       // Ruler's tag highest, the consort's a little lower, the children's lower still, so they don't sit on top of each other.
       this.leaderTags.push({ x, y, h: g + s * (heir ? 1.2 : key.startsWith('q') ? 1.55 : 2.0), text: tag, crown });
-      const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
+      const yaw = walk ? (walk.moving ? Math.atan2(walk.dx, walk.dy) : this.royalPose.get(key)?.yaw ?? 0) : this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
+      if (walk) this.royalPose.set(key, { yaw, moving: walk.moving });
       const cap = sim.villages.find((v) => v.x + 0.5 === cx && v.y + 0.5 === cy);
       addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: royal ? walking : this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50), ...this.charLook(sim, chiefId) });
       if (heir) return;
@@ -2610,23 +2616,23 @@ export class Renderer3D {
       // At home the royal family keeps to the keep: out in front of its door, or (with no keep yet) the square.
       const [hx, hy] = royalHome(cap);
       if (!away(civ.chiefId)) {
-        add('c' + civ.id, hx, hy, civ.color, ROYAL_SPREAD.c, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold');
-        // Two of the royal guard keep watch near the ruler at home.
+        add('c' + civ.id, hx, hy, civ.color, ROYAL_SPREAD.c, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold', cap);
+        // Two of the royal guard walk with the ruler about the town.
         const at = this.chiefSpots.get(civ.chiefId);
         const n = Math.min(2, sim.royals.guards(civ));
-        if (at) this.addGuards(sim, civ.id, 'home' + civ.id, at.x, at.y, n, false);
+        if (at) this.addGuards(sim, civ.id, 'home' + civ.id, at.x, at.y, n, this.royalPose.get('c' + civ.id)?.moving ?? false, this.royalPose.get('c' + civ.id)?.yaw ?? 0);
       }
       // The king's queen, or the queen's king, stays beside them.
       if (civ.consortId !== undefined) {
         const q = sim.char(civ.consortId);
-        if (q?.alive && !away(q.id)) add('q' + q.id, hx, hy, civ.color, ROYAL_SPREAD.q, q.id, `${q.sex === 'f' ? 'Queen' : 'King'} ${q.name}`, 'gold');
+        if (q?.alive && !away(q.id)) add('q' + q.id, hx, hy, civ.color, ROYAL_SPREAD.q, q.id, `${q.sex === 'f' ? 'Queen' : 'King'} ${q.name}`, 'gold', cap);
       }
       // The royal children are mostly indoors; now and then they come out to play by the door.
       for (const id of civ.heirIds) {
         const h = sim.char(id);
         if (!h.alive || away(id)) continue;
         if (h.age < CONFIG.chiefs.adultAge && !outToPlay(id, now)) continue;
-        add('h' + id, hx, hy, civ.color, ROYAL_SPREAD.h, id, `${h.sex === 'f' ? 'Princess' : 'Prince'} ${h.name}`, 'silver');
+        add('h' + id, hx, hy, civ.color, ROYAL_SPREAD.h, id, `${h.sex === 'f' ? 'Princess' : 'Prince'} ${h.name}`, 'silver', cap);
       }
     }
     // Royals on their travels, with their escort round them.
