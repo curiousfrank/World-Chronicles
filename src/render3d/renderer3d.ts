@@ -54,6 +54,9 @@ const THATCH_DARK = rgb('#b8802f');
 const POLE = rgb('#7a5230');
 const ROAD = rgb('#b59a6c');
 const ASH = rgb('#3a3430');
+const ARROW_SHAFT = rgb('#c9a36a');
+const ARROW_TIP = rgb('#3d3b38');
+const ARROW_FLETCH = rgb('#f4efe2');
 const STONE = rgb('#a29c90');
 const STONE_DARK = rgb('#7d776d');
 const LOG = rgb('#8a5c30');
@@ -765,8 +768,89 @@ export class Renderer3D {
   /** Spear thrusts in progress: when each started, by soldier id. */
   private strikes = new Map<number, { t0: number; at: number }>();
 
+  /** Arrows in flight, and spent ones stuck in the ground. Real-time start of each, by arrow id. */
+  private arrowStarts = new Map<number, number>();
+
+  private addArrows(sim: Sim, now: number): void {
+    const ws = sim.war;
+    const FLIGHT = 0.5;
+    const seen = new Set<number>();
+    for (const a of ws.arrows) {
+      seen.add(a.id);
+      let t0 = this.arrowStarts.get(a.id);
+      if (t0 === undefined) {
+        t0 = now + ((a.id * 0.29) % 1) * 0.3;
+        this.arrowStarts.set(a.id, t0);
+      }
+      const p = (now - t0) / FLIGHT;
+      if (p < 0 || p > 3 || (p >= 1 && a.hit)) continue;
+      if (!this.onScreen(a.toX, a.toY)) continue;
+      const g0 = this.groundAt(a.fromX, a.fromY) + a.fromH;
+      const g1 = this.groundAt(a.toX, a.toY) + (a.hit ? 0.25 : 0);
+      const dist = Math.hypot(a.toX - a.fromX, a.toY - a.fromY);
+      const yaw = Math.atan2(a.toX - a.fromX, a.toY - a.fromY);
+      const arc = dist * 0.2;
+      const q = Math.min(1, p);
+      const x = a.fromX + (a.toX - a.fromX) * q;
+      const z = a.fromY + (a.toY - a.fromY) * q;
+      const y = g0 + (g1 - g0) * q + arc * 4 * q * (1 - q);
+      // Slope of the flight, for pointing the arrow.
+      const dy = g1 - g0 + arc * 4 * (1 - 2 * q);
+      const pitch = -Math.atan2(dy, Math.max(0.01, dist));
+      const b = this.cubes;
+      b.part(x, y, z, yaw, 1, 0, 0, 0, pitch, 0, 0, 0, 0.03, 0.03, 0.4, ARROW_SHAFT);
+      b.part(x, y, z, yaw, 1, 0, 0, 0.2, pitch, 0, 0, 0, 0.05, 0.05, 0.06, ARROW_TIP);
+      b.part(x, y, z, yaw, 1, 0, 0, -0.18, pitch, 0, 0, 0, 0.06, 0.06, 0.06, ARROW_FLETCH);
+    }
+    for (const [id, t0] of this.arrowStarts) if (!seen.has(id) && now - t0 > 4) this.arrowStarts.delete(id);
+  }
+
+  /** Battering rams and siege towers. */
+  private addEngines(sim: Sim, now: number): void {
+    const b = this.cubes;
+    const fr = this.tickFraction;
+    for (const e of sim.war.engines) {
+      const x = e.prevX + (e.x - e.prevX) * fr;
+      const z = e.prevY + (e.y - e.prevY) * fr;
+      if (!this.onScreen(x, z)) continue;
+      const g = this.groundAt(x, z);
+      const yaw = Math.atan2(e.tx + 0.5 - x, e.ty + 0.5 - z);
+      const banner = rgb(sim.civ(e.civId)?.color ?? '#888888');
+      const P = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, col: [number, number, number]) => b.part(x, g, z, yaw, 1, cx, cy, cz, 0, 0, 0, 0, sx, sy, sz, col);
+      // Wheels.
+      for (const [wx, wz] of [[-0.36, -0.3], [0.36, -0.3], [-0.36, 0.3], [0.36, 0.3]]) P(wx, 0.13, wz, 0.08, 0.26, 0.26, LOG_DARK);
+      if (e.kind === 'ram') {
+        P(0, 0.24, 0, 0.62, 0.08, 0.9, LOG_DARK);
+        for (const [px, pz] of [[-0.28, -0.4], [0.28, -0.4], [-0.28, 0.4], [0.28, 0.4]]) P(px, 0.5, pz, 0.07, 0.5, 0.07, LOG);
+        P(0, 0.78, 0, 0.74, 0.08, 0.98, THATCH_DARK);
+        P(0, 0.86, 0, 0.42, 0.08, 0.98, THATCH);
+        // The ram swings forward on each blow.
+        const swingP = (now * 2.2 + e.id * 0.3) % 1;
+        const ram = e.docked && this.walkSpeed > 0 ? Math.max(0, Math.sin(swingP * Math.PI * 2)) * 0.3 : 0;
+        P(0, 0.48, 0.15 + ram, 0.17, 0.17, 1.15, LOG);
+        P(0, 0.48, 0.78 + ram, 0.22, 0.22, 0.14, IRON);
+        P(0, 0.95, -0.3, 0.04, 0.3, 0.04, POLE);
+        P(0.09, 1.03, -0.3, 0.16, 0.12, 0.02, banner);
+      } else {
+        P(0, 0.28, 0, 0.9, 0.12, 0.9, LOG_DARK);
+        P(0, 1.2, 0, 0.8, 1.8, 0.8, LOG);
+        for (const ly of [0.6, 1.2, 1.8]) P(0, ly, 0, 0.84, 0.05, 0.84, LOG_DARK);
+        P(0, 2.15, 0, 0.88, 0.1, 0.88, LOG_DARK);
+        for (const [mx, mz] of [[-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35]]) P(mx, 2.3, mz, 0.14, 0.2, 0.14, LOG);
+        P(0, 2.55, -0.3, 0.04, 0.5, 0.04, POLE);
+        P(0.12, 2.7, -0.3, 0.22, 0.16, 0.02, banner);
+        // The bridge: upright while rolling, down across the wall top once there.
+        if (e.docked) P(0, 0.95, 0.72, 0.5, 0.05, 0.65, LOG);
+        else P(0, 1.3, 0.42, 0.5, 0.7, 0.05, LOG_DARK);
+      }
+    }
+  }
+
   private addWar(sim: Sim): void {
     const ws = sim.war;
+    const nowS = performance.now() / 1000;
+    this.addArrows(sim, nowS);
+    this.addEngines(sim, nowS);
     for (const f of ws.fallen) {
       if (sim.tick - f.tick > 36 || !this.onScreen(f.x, f.y)) continue;
       addFigure(this.cubes, f.x, this.groundAt(f.x, f.y), f.y, (f.x * 7 + f.y * 3) % 6, this.figSize('soldier'), sim.civ(f.civId)?.color ?? '#888888', { role: 'soldier', moving: false, phase: 0, fallen: true });
@@ -836,7 +920,10 @@ export class Renderer3D {
       // Squared up to an enemy within reach: fighting stance, thrusts, and the shield raised
       // when the enemy is driving at us.
       let combat: { thrust: number; guard: number; sway: number } | undefined;
-      if (atWall && !foe) {
+      if (so.kind === 'archer' && foe && so.state === 'fight' && ws.substep - so.lastStrike <= 2 && Math.hypot(foe.x - so.x, foe.y - so.y) > CONFIG.war.archerMinRange) {
+        // Shooting: draw, loose, nock the next.
+        combat = { thrust: strikeAt(so.id), guard: 0, sway: 0 };
+      } else if (atWall && !foe) {
         // Hacking and ramming at a gate or wall.
         combat = { thrust: strikeAt(so.id), guard: 0, sway: this.walkSpeed > 0 ? Math.sin(now * 3.2 + so.id) : 0 };
       } else if (foe && so.state === 'fight' && Math.hypot(foe.x - so.x, foe.y - so.y) <= CONFIG.war.reachTiles + 0.25) {
@@ -861,7 +948,7 @@ export class Renderer3D {
       }
       const striking = ws.substep - so.lastStrike <= 2;
       const g = this.groundAt(x, y);
-      const role: Role3D = so.leader === 'chief' ? 'warchief' : so.leader === 'hero' ? 'hero' : 'soldier';
+      const role: Role3D = so.leader === 'chief' ? 'warchief' : so.leader === 'hero' ? 'hero' : so.kind === 'archer' ? 'archer' : 'soldier';
       const s = this.figSize(role);
       if (so.leader && so.charId !== null) {
         // Gold square at the feet, and a name tag when close enough to read.

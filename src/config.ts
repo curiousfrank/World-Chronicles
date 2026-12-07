@@ -126,7 +126,7 @@ export const CONFIG = {
     hungryBonus: 0.04, // when its villages are short of food or land
     maxStrengthRatio: 3, // won't fight anyone 3x stronger (or weaker) than itself
     peaceYears: 12, // after a war, the same two peoples keep the peace this long
-    maxWarYears: 8, // wars that drag on this long end in a truce
+    maxWarYears: 12, // wars that drag on this long end in a truce
 
     soldierShare: 0.15, // share of a village's people who go to war
     minVillageToRaise: 25, // smaller villages send no soldiers
@@ -143,6 +143,25 @@ export const CONFIG = {
     knockbackTiles: 0.25, // a soldier who is hit is pushed back this far
     stunSubsteps: 1, // and can't act for this many turns
     bodyTiles: 0.3, // soldiers can't step closer than this to each other: nobody walks through anyone
+
+    // Marching in ranks.
+    formationMin: 6, // armies this big march formed up
+    formationMaxWidth: 12, // most soldiers side by side in a rank
+    formationSpacing: 0.45, // tiles between neighbours in the ranks
+    formationWaitTiles: 2.5,
+    formationBreakTiles: 9, // ranks break up this close to the town they are marching on // the leader waits when soldiers are this far from their places, on average
+
+    // Archers. For now a people has bows once its capital is this big; later it will take the Archery technology.
+    archersFromHuts: 20,
+    archerShare: 0.3, // share of soldiers who are archers
+    archerRange: 4.5, // tiles an archer can shoot
+    archerMinRange: 0.9, // closer than this, an archer has to fight hand to hand
+    archerHit: 0.45, // chance an arrow hits at point-blank range...
+    archerFalloff: 0.2, // ...minus this much at the longest range
+    arrowDamage: [1, 2],
+    archerMeleeDamage: 0.5, // archers are poor at hand-to-hand fighting
+    towerRange: 5, // towers on a besieged town's walls shoot this far
+    towerHit: 0.35,
 
     siegeOutnumber: 2, // attackers must outnumber defenders near a village this many times over to besiege it
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
@@ -255,6 +274,12 @@ export const CONFIG = {
     gateShare: 0.6, // gates are weaker than walls
     towerShare: 1.5, // towers are stronger
     soldierWallDamage: 1, // a soldier's blow against a wall, times their usual damage
+    ramAfterMonths: 2, // besiegers stuck at a wall this long build a battering ram
+    siegeTowerAfterMonths: 4, // ...and, against stone walls, a siege tower
+    ramDamage: 9, // each blow of a ram on a gate
+    siegeTowerDockSubsteps: 3, // a siege tower must stand at the wall this long to open it
+    engineTilesPerSubstep: 0.1, // engines are slow
+    engineLingerSubsteps: 12, // a finished or stuck engine is left standing this long
   },
 
   // How towns are laid out on the map (drawing only).

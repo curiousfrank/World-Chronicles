@@ -9,6 +9,7 @@ import { CONFIG } from '../config';
 import type { Civ, Sim, Village } from './sim';
 import { snap } from './sim';
 import { walkable } from './world';
+import type { WallTile } from './forts';
 
 export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'assault';
 
@@ -41,6 +42,15 @@ export interface Soldier {
   routed: boolean;
   /** Knocked back by a blow: can't act until this substep has passed. */
   stunUntil: number;
+  /** Spearman or archer. */
+  kind: 'spear' | 'archer';
+  /** Place in the marching formation this substep, if any. */
+  slotX?: number;
+  slotY?: number;
+  /** Leads the column: the others form up behind. */
+  anchor?: boolean;
+  /** The column is strung out: the one in front waits for it to close up. */
+  wait?: boolean;
   /** The wall tile being battered, while assaulting (for drawing). */
   wallX?: number;
   wallY?: number;
@@ -63,6 +73,45 @@ export interface War {
   burned: number[];
   /** Villages whose walls this war has broken (each is written once). */
   breached: number[];
+  /** Months the attackers have spent battering walls, for building siege engines. */
+  assaultMonths: number;
+  /** Siege engines already written in the Chronicle in this war. */
+  told: string[];
+}
+
+/** An arrow loosed this month, for drawing its flight. */
+export interface Arrow {
+  id: number;
+  fromX: number;
+  fromY: number;
+  /** Height above the ground it leaves from (a tower is higher). */
+  fromH: number;
+  toX: number;
+  toY: number;
+  hit: boolean;
+  /** The substep it was loosed in. */
+  substep: number;
+}
+
+/** A battering ram or a siege tower, built by besiegers to get past walls. */
+export interface Engine {
+  id: number;
+  warId: number;
+  civId: number;
+  kind: 'ram' | 'tower';
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  /** The wall tile it is heading for. */
+  tx: number;
+  ty: number;
+  /** Against the wall: ramming, or the tower's bridge is down. */
+  docked: boolean;
+  /** Substep of the last blow (rams), for drawing. */
+  lastStrike: number;
+  /** Substeps since the engine reached its goal or its goal fell (it lingers a little). */
+  doneFor: number;
 }
 
 /** A soldier's fall, kept briefly so the map can show it. */
@@ -77,6 +126,11 @@ export class WarSystem {
   soldiers: Soldier[] = [];
   wars: War[] = [];
   fallen: Fallen[] = [];
+  /** Arrows loosed in the last few substeps. */
+  arrows: Arrow[] = [];
+  /** Rams and siege towers in the field. */
+  engines: Engine[] = [];
+  private nextArrow = 1;
   /** Counts substeps, for strike and hit animations. */
   substep = 0;
   private nextId = 1;
@@ -204,6 +258,8 @@ export class WarSystem {
       heroesMade: {},
       burned: [],
       breached: [],
+      assaultMonths: 0,
+      told: [],
     };
     this.wars.push(war);
     sim.emit({
@@ -258,7 +314,8 @@ export class WarSystem {
         const y = v.y + 0.5 + jy;
         const sx = walkable(sim.world, Math.floor(x), Math.floor(y)) ? x : v.x + 0.5;
         const sy = walkable(sim.world, Math.floor(x), Math.floor(y)) ? y : v.y + 0.5;
-        this.spawn(war, civId, v, sx, sy, null, null);
+        const s = this.spawn(war, civId, v, sx, sy, null, null);
+        if (this.hasBows(civId) && sim.rng.chance(w.archerShare)) s.kind = 'archer';
       }
     }
   }
@@ -285,6 +342,7 @@ export class WarSystem {
       charId,
       routed: false,
       stunUntil: -99,
+      kind: 'spear',
     };
     this.soldiers.push(s);
     return s;
@@ -392,18 +450,34 @@ export class WarSystem {
       }
     }
     this.heal();
+    for (const e of this.engines) {
+      e.prevX = e.x;
+      e.prevY = e.y;
+    }
+    this.buildEngines();
     for (let i = 0; i < CONFIG.war.substepsPerTick; i++) this.substepAll();
     this.sieges();
     this.checkWarsOver();
     this.fallen = this.fallen.filter((f) => this.sim.tick - f.tick < 36);
   }
 
+  /** Can this people make bows? For now: once its capital is a sizeable town. Later: the Archery technology. */
+  hasBows(civId: number): boolean {
+    const civ = this.sim.civ(civId);
+    const cap = civ ? this.sim.village(civ.capitalId) : undefined;
+    return !!cap && cap.huts >= CONFIG.war.archersFromHuts;
+  }
+
   private substepAll(): void {
     this.substep++;
+    this.arrows = this.arrows.filter((a) => this.substep - a.substep < 3);
     const grid = this.buildGrid();
     this.grid = grid;
     this.leadersNow = this.soldiers.filter((s) => s.leader !== null && s.hp > 0);
+    this.formUp();
     for (const s of this.soldiers) if (s.hp > 0) this.act(s, grid);
+    this.towersShoot(grid);
+    this.moveEngines();
     // Remove the dead.
     const dead = this.soldiers.filter((s) => s.hp <= 0);
     if (dead.length > 0) {
@@ -468,18 +542,26 @@ export class WarSystem {
 
     if (s.state !== 'return') {
       // Fight anyone close enough.
+      const sight = s.kind === 'archer' ? w.archerRange + 0.5 : w.sightTiles;
       let foe = s.foeId !== null ? this.soldiers.find((o) => o.id === s.foeId && o.hp > 0) ?? null : null;
-      if (foe && Math.hypot(foe.x - s.x, foe.y - s.y) > w.sightTiles) foe = null;
-      if (!foe) foe = this.nearestEnemy(s, grid, w.sightTiles);
+      if (foe && Math.hypot(foe.x - s.x, foe.y - s.y) > sight) foe = null;
+      if (!foe) foe = this.nearestEnemy(s, grid, sight);
       s.foeId = foe ? foe.id : null;
       if (foe) {
         const d = Math.hypot(foe.x - s.x, foe.y - s.y);
+        // Archers stand off and shoot; only an enemy right on top of them makes them fight hand to hand.
+        if (s.kind === 'archer' && d <= w.archerRange && d >= w.archerMinRange) {
+          s.state = 'fight';
+          s.lastStrike = this.substep;
+          this.shoot(s.x, s.y, 0.6, foe, w.archerHit - (d / w.archerRange) * w.archerFalloff + sim.heroEffects(s.civId).soldierHit, s);
+          return;
+        }
         if (d <= w.reachTiles) {
           s.state = 'fight';
           s.lastStrike = this.substep;
           if (sim.rng.chance(this.hitChance(s, foe))) {
             const extra = s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0;
-            foe.hp -= sim.rng.int(w.damage[0], w.damage[1]) + extra;
+            foe.hp -= Math.max(1, Math.round((sim.rng.int(w.damage[0], w.damage[1]) + extra) * (s.kind === 'archer' ? w.archerMeleeDamage : 1)));
             foe.lastHit = this.substep;
             this.knockBack(foe, s);
             if (foe.hp <= 0) this.felled(s, foe);
@@ -532,7 +614,7 @@ export class WarSystem {
       } else {
         s.state = 'march';
         this.wallHit = null;
-        const moved = this.marchTo(s, goal);
+        const moved = this.march(s, goal);
         const hit = this.wallHit as { x: number; y: number } | null;
         if (!moved && hit) this.assault(s, war, hit.x, hit.y);
         else s.wallX = s.wallY = undefined;
@@ -545,7 +627,139 @@ export class WarSystem {
       } else {
         s.state = 'march';
         // Pressed in behind friends who already hold the ground: wait there.
-        if (!this.marchTo(s, goal) && dGoal < 5) s.state = 'guard';
+        if (!this.march(s, goal) && dGoal < 5) s.state = 'guard';
+      }
+    }
+  }
+
+  /** Loose an arrow at a soldier. The shooter is a soldier, or null for a tower. */
+  private shoot(x: number, y: number, h: number, foe: Soldier, chance: number, shooter: Soldier | null): void {
+    const sim = this.sim;
+    const w = CONFIG.war;
+    const hit = sim.rng.chance(Math.max(0.05, Math.min(0.9, chance)));
+    // A miss lands somewhere near the target.
+    const mx = hit ? 0 : (sim.rng.next() - 0.5) * 1.4;
+    const my = hit ? 0 : (sim.rng.next() - 0.5) * 1.4;
+    this.arrows.push({ id: this.nextArrow++, fromX: x, fromY: y, fromH: h, toX: foe.x + mx, toY: foe.y + my, hit, substep: this.substep });
+    if (!hit) return;
+    foe.hp -= sim.rng.int(w.arrowDamage[0], w.arrowDamage[1]);
+    foe.lastHit = this.substep;
+    // An arrow staggers its target backward, away from the shot.
+    const dx = foe.x - x;
+    const dy = foe.y - y;
+    const d = Math.hypot(dx, dy) || 1;
+    this.tryMove(foe, foe.x + (dx / d) * w.knockbackTiles, foe.y + (dy / d) * w.knockbackTiles);
+    foe.stunUntil = this.substep + w.stunSubsteps;
+    if (foe.hp <= 0 && shooter) this.felled(shooter, foe);
+  }
+
+  /** Besiegers who have been stuck at the walls a while build a ram, and for stone walls a siege tower. */
+  private buildEngines(): void {
+    const sim = this.sim;
+    const f = CONFIG.forts;
+    for (const war of this.wars) {
+      if (war.over) continue;
+      const at = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.state === 'assault');
+      if (at.length === 0) continue;
+      war.assaultMonths++;
+      const v = sim.village(war.targetId);
+      const fort = v ? sim.forts.fortOf(v) : undefined;
+      if (!v || !fort) continue;
+      const tiles = fort.tiles;
+      const cx = at.reduce((a, s) => a + s.x, 0) / at.length;
+      const cy = at.reduce((a, s) => a + s.y, 0) / at.length;
+      const mine = this.engines.filter((e) => e.warId === war.id);
+      const nearest = (pick: (t: WallTile) => boolean) => {
+        let best: WallTile | null = null;
+        let bd = Infinity;
+        for (const t of tiles) {
+          if (t.hp <= 0 || !pick(t)) continue;
+          const d = Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy);
+          if (d < bd) {
+            bd = d;
+            best = t;
+          }
+        }
+        return best;
+      };
+      const add = (kind: 'ram' | 'tower', t: { x: number; y: number }) => {
+        this.engines.push({ id: this.nextId++, warId: war.id, civId: war.attackerId, kind, x: cx, y: cy, prevX: cx, prevY: cy, tx: t.x, ty: t.y, docked: false, lastStrike: -99, doneFor: 0 });
+        const told = `${kind}${v.id}`;
+        if (war.told.includes(told)) return;
+        war.told.push(told);
+        sim.emit({ kind: 'siegeEngine', tick: sim.tick, villageName: v.name, attacker: sim.civ(war.attackerId)?.name ?? '?', engine: kind });
+      };
+      if (war.assaultMonths >= f.ramAfterMonths && !mine.some((e) => e.kind === 'ram')) {
+        const gate = nearest((t) => t.gate);
+        if (gate) add('ram', gate);
+      }
+      if (fort.level === 2 && war.assaultMonths >= f.siegeTowerAfterMonths && !mine.some((e) => e.kind === 'tower')) {
+        const wall = nearest((t) => !t.gate && !t.tower && !(Math.abs(t.gx) === fort.ring && Math.abs(t.gy) === fort.ring));
+        if (wall) add('tower', wall);
+      }
+    }
+  }
+
+  /** Engines roll up to their wall. A ram pounds its gate; a siege tower lowers its bridge and opens the wall. */
+  private moveEngines(): void {
+    const sim = this.sim;
+    const f = CONFIG.forts;
+    for (const e of this.engines) {
+      const war = this.wars.find((w) => w.id === e.warId);
+      const wt = sim.forts.at(e.tx, e.ty);
+      if (!war || war.over || !wt || wt.tile.hp <= 0) {
+        e.doneFor++;
+        continue;
+      }
+      const gx = e.tx + 0.5;
+      const gy = e.ty + 0.5;
+      const d = Math.hypot(gx - e.x, gy - e.y);
+      if (d > 1.0) {
+        e.docked = false;
+        const step = Math.min(f.engineTilesPerSubstep, d - 0.95);
+        const nx = e.x + ((gx - e.x) / d) * step;
+        const ny = e.y + ((gy - e.y) / d) * step;
+        if (walkable(sim.world, Math.floor(nx), Math.floor(ny)) && !sim.forts.solid(Math.floor(nx), Math.floor(ny))) {
+          e.x = nx;
+          e.y = ny;
+        } else e.doneFor++; // stuck against something: it is abandoned after a while
+        continue;
+      }
+      e.docked = true;
+      if (e.kind === 'ram') {
+        e.lastStrike = this.substep;
+        if (sim.forts.damage(wt.tile, f.ramDamage)) this.breach(war, wt.fort.villageId, wt.tile.gate, wt.fort.level === 2);
+      } else if (++e.doneFor >= f.siegeTowerDockSubsteps) {
+        // The bridge is down: the wall here no longer holds anyone back.
+        if (sim.forts.damage(wt.tile, wt.tile.hp)) this.breach(war, wt.fort.villageId, false, true);
+      }
+    }
+    this.engines = this.engines.filter((e) => e.doneFor < f.engineLingerSubsteps);
+  }
+
+  private breach(war: War, villageId: number, gate: boolean, stone: boolean): void {
+    const sim = this.sim;
+    const v = sim.village(villageId);
+    if (!v || war.breached.includes(v.id)) return;
+    war.breached.push(v.id);
+    sim.emit({ kind: 'wallBreached', tick: sim.tick, villageName: v.name, attacker: sim.civ(war.attackerId)?.name ?? '?', gate, stone });
+  }
+
+  /** Towers on a besieged town's walls shoot at enemies in range. */
+  private towersShoot(grid: Map<number, Soldier[]>): void {
+    const sim = this.sim;
+    const w = CONFIG.war;
+    for (const war of this.wars) {
+      if (war.over) continue;
+      const v = sim.village(war.targetId);
+      const fort = v ? sim.forts.fortOf(v) : undefined;
+      if (!v || !fort || !fort.towers) continue;
+      for (const t of fort.tiles) {
+        if (!t.tower || t.hp <= 0) continue;
+        const probe = { x: t.x + 0.5, y: t.y + 0.5, civId: v.civId } as Soldier;
+        const foe = this.nearestEnemy(probe, grid, w.towerRange);
+        if (!foe || foe.civId !== war.attackerId) continue;
+        this.shoot(probe.x, probe.y, fort.level === 2 ? 1.6 : 1.4, foe, w.towerHit, null);
       }
     }
   }
@@ -561,11 +775,7 @@ export class WarSystem {
     s.lastStrike = this.substep;
     const f = CONFIG.forts;
     const blow = sim.rng.int(CONFIG.war.damage[0], CONFIG.war.damage[1]) * f.soldierWallDamage;
-    if (!sim.forts.damage(w.tile, blow)) return;
-    const v = sim.village(w.fort.villageId);
-    if (!v || war.breached.includes(v.id)) return;
-    war.breached.push(v.id);
-    sim.emit({ kind: 'wallBreached', tick: sim.tick, villageName: v.name, attacker: sim.civ(war.attackerId)?.name ?? '?', gate: w.tile.gate, stone: w.fort.level === 2 });
+    if (sim.forts.damage(w.tile, blow)) this.breach(war, w.fort.villageId, w.tile.gate, w.fort.level === 2);
   }
 
   /** Is an army at war with this village's people trying to take it? */
@@ -660,6 +870,91 @@ export class WarSystem {
     s.x = nx;
     s.y = ny;
     return true;
+  }
+
+  /**
+   * Armies on the march keep ranks: the soldier furthest along leads, the
+   * rest take places in rows behind, spears in front and archers at the back,
+   * chiefs and heroes in the middle of the second row. Ranks break as soon as
+   * the fighting starts.
+   */
+  private formUp(): void {
+    const f = CONFIG.war;
+    const W = this.sim.world.width;
+    const groups = new Map<string, Soldier[]>();
+    for (const s of this.soldiers) {
+      s.slotX = s.slotY = undefined;
+      s.anchor = s.wait = false;
+      if (s.hp <= 0 || s.state !== 'march' || s.routed) continue;
+      const k = `${s.warId}:${s.civId}:${s.goalId}`;
+      const g = groups.get(k);
+      if (g) g.push(s);
+      else groups.set(k, [s]);
+    }
+    for (const g of groups.values()) {
+      if (g.length < f.formationMin) continue;
+      const goal = this.sim.village(g[0].goalId);
+      if (!goal) continue;
+      const field = this.fieldFor(goal);
+      const at = (s: Soldier) => field[Math.floor(s.y) * W + Math.floor(s.x)];
+      // The one furthest along leads.
+      let lead = g[0];
+      for (const s of g) {
+        const a = at(s);
+        const b = at(lead);
+        if (a >= 0 && (b < 0 || a < b || (a === b && s.id < lead.id))) lead = s;
+      }
+      // Which way is forward: down the march map from the leader.
+      const lx = Math.floor(lead.x);
+      const ly = Math.floor(lead.y);
+      let fx = goal.x + 0.5 - lead.x;
+      let fy = goal.y + 0.5 - lead.y;
+      let best = at(lead);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+        const v = field[(ly + dy) * W + (lx + dx)];
+        if (v >= 0 && v < best) {
+          best = v;
+          fx = dx;
+          fy = dy;
+        }
+      }
+      // Close to the target the ranks break up to surround it.
+      if (Math.hypot(goal.x + 0.5 - lead.x, goal.y + 0.5 - lead.y) < f.formationBreakTiles) continue;
+      const fl = Math.hypot(fx, fy) || 1;
+      fx /= fl;
+      fy /= fl;
+      // Ranks: spears first, leaders in the middle, archers behind.
+      const rest = g.filter((s) => s !== lead);
+      const order = (s: Soldier) => (s.leader ? 1 : s.kind === 'archer' ? 2 : 0);
+      rest.sort((a, b) => order(a) - order(b) || a.id - b.id);
+      const width = Math.max(3, Math.min(f.formationMaxWidth, Math.ceil(Math.sqrt(g.length) * 1.4)));
+      const sp = f.formationSpacing;
+      let spread = 0;
+      for (let i = 0; i < rest.length; i++) {
+        const slot = i + 1; // the leader holds slot 0, front middle
+        const row = Math.floor(slot / width);
+        const col = (slot % width) - (width - 1) / 2;
+        const x = lead.x - fx * row * sp - fy * col * sp;
+        const y = lead.y - fy * row * sp + fx * col * sp;
+        const s = rest[i];
+        if (!walkable(this.sim.world, Math.floor(x), Math.floor(y)) || this.sim.forts.solid(Math.floor(x), Math.floor(y))) continue;
+        s.slotX = x;
+        s.slotY = y;
+        spread += Math.hypot(x - s.x, y - s.y);
+      }
+      lead.anchor = true;
+      lead.wait = rest.length > 0 && spread / rest.length > f.formationWaitTiles;
+    }
+  }
+
+  /** March toward a village, keeping ranks if the army is formed up. */
+  private march(s: Soldier, v: Village): boolean {
+    if (s.anchor && s.wait) return true; // holding for the column to close up
+    if (s.slotX !== undefined && s.slotY !== undefined) {
+      const d = Math.hypot(s.slotX - s.x, s.slotY - s.y);
+      if (d < 3) return d < 0.1 ? true : this.moveToward(s, s.slotX, s.slotY);
+    }
+    return this.marchTo(s, v);
   }
 
   /** Follow the land toward a village, going round water and mountains. */

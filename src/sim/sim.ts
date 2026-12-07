@@ -146,6 +146,7 @@ export type SimEvent =
   | { kind: 'chiefRidesOut'; tick: number; civName: string; chief: CharSnap }
   | { kind: 'armyBroke'; tick: number; civName: string; fled: number }
   | { kind: 'fortBuilt'; tick: number; villageName: string; civName: string; what: 'palisade' | 'towers' | 'stoneWalls' | 'keep' }
+  | { kind: 'siegeEngine'; tick: number; villageName: string; attacker: string; engine: 'ram' | 'tower' }
   | { kind: 'wallBreached'; tick: number; villageName: string; attacker: string; gate: boolean; stone: boolean }
   | { kind: 'villageBurned'; tick: number; villageName: string; attacker: string; defender: string; huts: number }
   | { kind: 'heroRises'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
