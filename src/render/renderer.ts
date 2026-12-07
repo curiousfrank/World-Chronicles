@@ -25,7 +25,7 @@ const BAND_SPREAD = 0.9; // tiles
 
 /** How far a village's people and huts spread, in tiles. */
 export function villageSpread(huts: number): number {
-  return 1.2 + Math.sqrt(huts) * 0.32;
+  return (1.2 + Math.sqrt(huts) * 0.32) * CONFIG.voxel.hutSpacing;
 }
 
 function shade(hex: string, amt: number): string {

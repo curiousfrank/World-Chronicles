@@ -38,7 +38,7 @@ export interface Actor {
 /** Hut positions around a village centre (a fixed spiral, so huts don't jump). */
 export function hutOffset(i: number): [number, number] {
   const golden = 2.39996;
-  const d = 0.9 + Math.sqrt(i + 1) * 0.32;
+  const d = (0.9 + Math.sqrt(i + 1) * 0.32) * CONFIG.voxel.hutSpacing;
   return [Math.cos(i * golden) * d, Math.sin(i * golden) * d];
 }
 

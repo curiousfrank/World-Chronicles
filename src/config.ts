@@ -216,7 +216,7 @@ export const CONFIG = {
     workSecondsMin: 3,
     workSecondsMax: 7,
     childShare: 0.25, // share of idle figures drawn as children
-    minFigurePx: 10, // figurines never get smaller than this many pixels tall
+    minFigurePx: 8, // figurines never get smaller than this many pixels tall
   },
 
   view: {
@@ -234,8 +234,10 @@ export const CONFIG = {
 
   voxel: {
     pitchDeg: 38, // how steeply the camera looks down (35 = classic isometric)
+    hutScale: 1.7, // how big huts are drawn
+    hutSpacing: 1.6, // how far apart huts stand (bigger huts need more room)
     pixelSize: 1, // 1 = full sharpness; 2 or more draws the 3D view chunkier, like pixel art
-    figureTiles: 0.7, // height of a grown-up figure, in tiles, when zoomed in
+    figureTiles: 0.42, // height of a grown-up figure, in tiles, when zoomed in
     landHeight: 1, // height of ordinary land, in tiles
     mountainExtra: 1.1, // mountains rise up to this much higher
     waterHeight: 0.55,

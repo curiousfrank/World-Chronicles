@@ -471,6 +471,7 @@ export class Renderer3D {
 
   private addHuts(_sim: Sim, vil: Village, night: number): void {
     const b = this.cubes;
+    const k = CONFIG.voxel.hutScale;
     const cx = vil.x + 0.5;
     const cy = vil.y + 0.5;
     const peak = rgb(vil.color);
@@ -480,32 +481,34 @@ export class Renderer3D {
       const z = cy + oy;
       const g = this.groundAt(x, z);
       const yaw = (Math.floor(hash(vil.id, i) * 4) * Math.PI) / 2;
-      b.box(x, g + 0.17, z, 0.5, 0.34, 0.44, WALL, yaw);
+      b.box(x, g + 0.17 * k, z, 0.5 * k, 0.34 * k, 0.44 * k, WALL, yaw);
       // Door on the front; it glows at night when people are home.
-      const dx = Math.sin(yaw) * 0.225;
-      const dz = Math.cos(yaw) * 0.225;
-      if (night > 0.3) this.glow.box(x + dx, g + 0.11, z + dz, Math.abs(Math.cos(yaw)) * 0.12 + 0.02, 0.2, Math.abs(Math.sin(yaw)) * 0.12 + 0.02, LIT_DOOR);
-      else b.box(x + dx, g + 0.11, z + dz, Math.abs(Math.cos(yaw)) * 0.12 + 0.02, 0.2, Math.abs(Math.sin(yaw)) * 0.12 + 0.02, DOOR);
+      const dx = Math.sin(yaw) * 0.225 * k;
+      const dz = Math.cos(yaw) * 0.225 * k;
+      const dw = (Math.abs(Math.cos(yaw)) * 0.12 + 0.02) * k;
+      const dd = (Math.abs(Math.sin(yaw)) * 0.12 + 0.02) * k;
+      if (night > 0.3) this.glow.box(x + dx, g + 0.11 * k, z + dz, dw, 0.2 * k, dd, LIT_DOOR);
+      else b.box(x + dx, g + 0.11 * k, z + dz, dw, 0.2 * k, dd, DOOR);
       // A stepped thatch roof with a peak in the village colour.
-      b.box(x, g + 0.39, z, 0.62, 0.1, 0.56, THATCH, yaw);
-      b.box(x, g + 0.49, z, 0.46, 0.1, 0.42, THATCH_DARK, yaw);
-      b.box(x, g + 0.59, z, 0.28, 0.1, 0.26, THATCH, yaw);
-      b.box(x, g + 0.68, z, 0.1, 0.1, 0.1, peak, yaw);
+      b.box(x, g + 0.39 * k, z, 0.62 * k, 0.1 * k, 0.56 * k, THATCH, yaw);
+      b.box(x, g + 0.49 * k, z, 0.46 * k, 0.1 * k, 0.42 * k, THATCH_DARK, yaw);
+      b.box(x, g + 0.59 * k, z, 0.28 * k, 0.1 * k, 0.26 * k, THATCH, yaw);
+      b.box(x, g + 0.68 * k, z, 0.1 * k, 0.1 * k, 0.1 * k, peak, yaw);
     }
     // The hut being built: corner posts, and a roof that grows.
     if (vil.buildProgress > 0) {
       const [sx, sz] = this.actors.siteSpot(vil);
       const g = this.groundAt(sx, sz);
       const done = Math.min(1, vil.buildProgress / CONFIG.huts.workMonthsPerHut);
-      for (const [px, pz] of [[-0.22, -0.19], [0.22, -0.19], [-0.22, 0.19], [0.22, 0.19]]) b.box(sx + px, g + 0.2, sz + pz, 0.05, 0.4, 0.05, POLE);
-      if (done > 0.15) b.box(sx, g + 0.17 * done, sz, 0.5, 0.34 * done, 0.44, WALL);
-      if (done > 0.6) b.box(sx, g + 0.39, sz, 0.62 * done, 0.08, 0.56 * done, THATCH_DARK);
+      for (const [px, pz] of [[-0.22, -0.19], [0.22, -0.19], [-0.22, 0.19], [0.22, 0.19]]) b.box(sx + px * k, g + 0.2 * k, sz + pz * k, 0.05 * k, 0.4 * k, 0.05 * k, POLE);
+      if (done > 0.15) b.box(sx, g + 0.17 * done * k, sz, 0.5 * k, 0.34 * done * k, 0.44 * k, WALL);
+      if (done > 0.6) b.box(sx, g + 0.39 * k, sz, 0.62 * done * k, 0.08 * k, 0.56 * done * k, THATCH_DARK);
     }
     // A flag pole in the middle of the village.
     const g = this.groundAt(cx, cy);
-    b.box(cx, g + 0.6, cy, 0.06, 1.2, 0.06, POLE);
-    b.box(cx + 0.2, g + 1.05, cy, 0.36, 0.24, 0.04, peak);
-    b.box(cx, g + 1.24, cy, 0.1, 0.1, 0.1, GOLD);
+    b.box(cx, g + 0.8, cy, 0.07, 1.6, 0.07, POLE);
+    b.box(cx + 0.24, g + 1.4, cy, 0.44, 0.3, 0.05, peak);
+    b.box(cx, g + 1.64, cy, 0.12, 0.12, 0.12, GOLD);
   }
 
   private addVillagers(vil: Village): void {
