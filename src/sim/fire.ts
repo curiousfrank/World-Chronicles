@@ -60,6 +60,14 @@ export class FireSystem {
     return n;
   }
 
+  /** Which of the town's houses are burned out or broken past living in. */
+  unfitSet(v: Village): Set<number> {
+    const out = new Set<number>();
+    const m = this.houses.get(v.id);
+    if (m) for (const [i, s] of m) if (i < v.huts && s.hp < CONFIG.fire.liveAbove) out.add(i);
+    return out;
+  }
+
   unfit(v: Village): number {
     const m = this.houses.get(v.id);
     if (!m) return 0;

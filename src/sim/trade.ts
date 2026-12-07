@@ -51,6 +51,7 @@ export class TradeSystem {
   /** Village pairs that have traded, so the Chronicle tells only the first time. */
   private told = new Set<string>();
   private routes = new Map<string, Point[] | null>();
+  private routesNav = -1;
   private lastRobTold = new Map<string, number>();
   /** How worn each tile is by feet and hooves: well-used routes become roads. */
   readonly wear = new Map<number, number>();
@@ -79,7 +80,7 @@ export class TradeSystem {
   /** How full a village's store of a ware is (0 = empty, 1 = full). */
   fill(v: Village, w: Ware): number {
     if (w === 'food') {
-      const cap = v.population * CONFIG.economy.foodEatenPerPerson * this.sim.storedYears(v);
+      const cap = Math.min(v.population, this.sim.buildings.foodRoom(v)) * CONFIG.economy.foodEatenPerPerson * this.sim.storedYears(v);
       return cap > 0 ? Math.min(1.5, v.food / cap) : 1;
     }
     return Math.min(1.5, v.store[w] / Math.max(1, this.sim.resources.cap(v, w)));
@@ -526,8 +527,47 @@ export class TradeSystem {
     return true;
   }
 
+  /** Turn round where they stand and walk back the way they came, load and all. */
+  turnBack(c: Caravan): void {
+    if (c.leg === 'home' && c.kind !== 'tax') return;
+    const along = Math.max(0, c.along);
+    let walked = 0;
+    let cut = c.path.length - 1;
+    for (let i = 1; i < c.path.length; i++) {
+      walked += Math.hypot(c.path[i].x - c.path[i - 1].x, c.path[i].y - c.path[i - 1].y);
+      if (walked >= along) {
+        cut = i;
+        break;
+      }
+    }
+    // From where they stand, back along the road.
+    c.path = [{ x: c.x, y: c.y }, ...c.path.slice(0, cut).reverse()];
+    c.along = 0;
+    if (c.kind === 'tax') {
+      // A tax cart that turns back carries the coins home to its town, to try again another year.
+      c.kind = 'trade';
+      c.ware = null;
+      c.amount = 0;
+    }
+    c.leg = 'home';
+    [c.fromId, c.toId] = [c.toId, c.fromId];
+  }
+
+  /** Traders who see enemy soldiers on the road ahead turn back before they are caught. */
+  private spotEnemies(): void {
+    const sight = CONFIG.trade.fleeSightTiles;
+    for (const c of this.caravans) {
+      if (c.leg === 'home') continue;
+      const enemy = this.sim.war.enemyOf(c.civId);
+      if (enemy === null) continue;
+      const seen = this.sim.war.soldiers.some((s) => s.civId === enemy && s.hp > 0 && !s.routed && Math.abs(s.x - c.x) < sight && Math.abs(s.y - c.y) < sight);
+      if (seen) this.turnBack(c);
+    }
+  }
+
   /** Enemy soldiers rob traders and tax collectors they catch. */
   private robbers(): void {
+    this.spotEnemies();
     const reach = CONFIG.trade.robReachTiles;
     const robbed: Caravan[] = [];
     for (const c of this.caravans) {
@@ -575,20 +615,7 @@ export class TradeSystem {
       const guard = sim.war.soldiers.find((s) => s.civId === war.attackerId && s.hp > 0 && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
       if (!guard) continue;
       // Turn round where they stand and go home.
-      const along = Math.max(0, c.along);
-      let walked = 0;
-      let cut = c.path.length - 1;
-      for (let i = 1; i < c.path.length; i++) {
-        walked += Math.hypot(c.path[i].x - c.path[i - 1].x, c.path[i].y - c.path[i - 1].y);
-        if (walked >= along) {
-          cut = i;
-          break;
-        }
-      }
-      c.path = c.path.slice(0, cut + 1).reverse();
-      c.along = 0;
-      c.leg = 'home';
-      [c.fromId, c.toId] = [c.toId, c.fromId];
+      this.turnBack(c);
       const key = `blockade-${to.id}`;
       const last = this.lastRobTold.get(key) ?? -Infinity;
       if (sim.tick - last >= 24) {
@@ -604,6 +631,11 @@ export class TradeSystem {
   route(a: Village, b: Village): Point[] | null {
     // With a shipyard and Navigation, a village's ships sail to any shore.
     const sea = this.sails(a);
+    // Houses and walls go up and come down: roads are found again round them.
+    if (this.routesNav !== this.sim.nav.version) {
+      this.routes.clear();
+      this.routesNav = this.sim.nav.version;
+    }
     const key = `${a.id}-${b.id}${sea ? 's' : ''}`;
     if (this.routes.has(key)) return this.routes.get(key)!;
     const rev = this.routes.get(`${b.id}-${a.id}${sea ? 's' : ''}`);
@@ -621,6 +653,11 @@ export class TradeSystem {
 
   private search(a: Village, b: Village, sea = false): Point[] | null {
     const { width: W, height: H } = this.sim.world;
+    // On land, the way round houses, halls and walls, along the roads.
+    const land = this.sim.nav.path(a.x + 0.5, a.y + 0.5, b.x + 0.5, b.y + 0.5, { civId: a.civId });
+    if (land && (!sea || land.length > 0)) {
+      if (Math.hypot(a.x - b.x, a.y - b.y) <= CONFIG.trade.maxTradeTiles * 2) return [{ x: a.x + 0.5, y: a.y + 0.5 }, ...land];
+    }
     const limit = CONFIG.trade.maxTradeTiles * (sea ? 4 : 2);
     const start = a.y * W + a.x;
     const goal = b.y * W + b.x;
@@ -661,8 +698,8 @@ export class TradeSystem {
       const [a, b] = k.split('-').map((n) => parseInt(n, 10));
       if (a === id || b === id) this.routes.delete(k);
     }
-    // Caravans heading to a village that is gone just vanish with their load.
-    this.caravans = this.caravans.filter((c) => c.toId !== id || c.kind === 'tax');
+    // Caravans heading to a village that is gone turn round and carry their load home.
+    for (const c of this.caravans) if (c.toId === id && c.kind !== 'tax' && c.leg === 'out') this.turnBack(c);
   }
 
   /** Is this tile a road: a worn dirt track or a paved one? */

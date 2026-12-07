@@ -2,7 +2,7 @@
 // Pure logic: no drawing, no browser code. One tick = one in-game month.
 
 import { CONFIG } from '../config';
-import { householdSize, houseSpot, housesDrawn, townLots, townSpread } from './town';
+import { householdSize, houseTiles, townLots, townSpread } from './town';
 import { fieldStillGood, fieldTiles, newFieldTile, newPenTile, penStillGood } from './sites';
 import { OutpostSystem } from './outposts';
 import { Rng } from './rng';
@@ -13,6 +13,7 @@ import { Chronicle } from './chronicle';
 import { FireSystem } from './fire';
 import { PatrolSystem } from './patrols';
 import { RoyalSystem } from './royals';
+import { Nav } from './nav';
 import { RuinSystem, type Ruin } from './ruins';
 import { BanditSystem } from './bandits';
 import { WarSystem, pairKey } from './war';
@@ -288,6 +289,7 @@ export class Sim {
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
   readonly royals: RoyalSystem;
+  readonly nav: Nav;
   readonly notables: NotableSystem;
   readonly seasons: SeasonSystem;
   readonly planner: Planner;
@@ -393,6 +395,7 @@ export class Sim {
     this.bandits = new BanditSystem(this);
     this.patrols = new PatrolSystem(this);
     this.royals = new RoyalSystem(this);
+    this.nav = new Nav(this);
     this.notables = new NotableSystem(this);
     this.seasons = new SeasonSystem(this);
     this.planner = new Planner(this);
@@ -486,7 +489,7 @@ export class Sim {
       return null;
     }
 
-    band.path = this.planRoute({ x, y });
+    band.path = this.onFoot(x, y, this.planRoute({ x, y }));
     this.bands.push(band);
     return null;
   }
@@ -807,7 +810,7 @@ export class Sim {
 
   /** Years of food a village can keep: more once it has pots to keep it in. */
   storedYears(v: Village): number {
-    return CONFIG.economy.maxStoredYears + CONFIG.tech.potteryStoredYears * this.buildings.level(v, 'granary') + CONFIG.works.smokehouse * this.buildings.gain(v, 'smokehouse');
+    return CONFIG.economy.maxStoredYears + CONFIG.tech.potteryStoredYears * Math.min(CONFIG.storage.bonusLevels, this.buildings.level(v, 'granary')) + CONFIG.works.smokehouse * this.buildings.gain(v, 'smokehouse');
   }
 
   /** Food a village makes per year right now. */
@@ -972,7 +975,7 @@ export class Sim {
     const eaten = v.population * e.foodEatenPerPerson;
     v.surplus = produced - eaten;
     // Stores are capped, but a gift of food from the gods is never thrown away.
-    const cap = v.population * e.foodEatenPerPerson * this.storedYears(v);
+    const cap = Math.min(v.population, this.buildings.foodRoom(v)) * e.foodEatenPerPerson * this.storedYears(v);
     // The land gives by the season: little in winter, most at harvest. Towns live through the winter on what they stored.
     const seasonal = produced * this.seasons.foodFactor() - eaten;
     v.food = seasonal > 0 ? Math.min(v.food + seasonal / months, Math.max(cap, v.food)) : v.food + seasonal / months;
@@ -999,8 +1002,12 @@ export class Sim {
       // Out in the villages, far from the capital's healers, markets and stores, many children
       // die young: fewer where people are warmly clothed and the granaries are full.
       const capital = this.civ(v.civId)?.capitalId === v.id;
-      const lost = capital ? 0 : Math.max(e.childDeathMin, e.childDeathShare - e.childDeathClothed * v.clothed - e.childDeathPerGranary * this.buildings.level(v, 'granary'));
-      v.birthProgress += (v.population * e.growthPerYear * fed * (1 - lost)) / months;
+      const lost = capital ? 0 : Math.max(e.childDeathMin, e.childDeathShare - e.childDeathClothed * v.clothed - e.childDeathPerGranary * Math.min(CONFIG.storage.bonusLevels, this.buildings.level(v, 'granary')));
+      // Fewer children in crowded houses (none once they are packed full), and fewer in a town gone cold.
+      const housing = Math.max(1, this.housing(v));
+      const crowd = v.population > housing ? Math.max(0, 1 - (v.population / housing - 1) / CONFIG.migration.crowdMax) : 1;
+      const cold = this.seasons.cold.has(v.id) ? e.coldBirths : 1;
+      v.birthProgress += (v.population * e.growthPerYear * fed * (1 - lost) * crowd * cold) / months;
       const births = Math.min(Math.floor(v.birthProgress), roomFor - v.population);
       if (births > 0) {
         v.population += births;
@@ -1451,7 +1458,8 @@ export class Sim {
         const going = Math.min(Math.floor(v.population) - 1, Math.round(v.population * share));
         if (going <= 0) continue;
         v.population -= going;
-        if (to) to.population += going;
+        // The sister town takes in only as many as it has room for; the rest take to the roads.
+        if (to) to.population += Math.max(0, Math.min(going, Math.floor(this.housing(to) * (1 + CONFIG.migration.crowdMax)) - Math.floor(to.population)));
         if (going >= R.tellLeavingFrom) this.emit({ kind: 'roadNews', tick: this.tick, text: `After ${v.hardYears} ${hungry ? 'years of hunger' : 'hard years'}, ${going} people gave up on ${v.name} and left${to ? ` for ${to.name}` : ' to seek their fortune on the roads'}.` });
         continue;
       }
@@ -1554,17 +1562,89 @@ export class Sim {
   // ---------------------------------------------------------------- land and expansion
 
   /** How far a village's claim reaches, from its population. */
-  claimRadiusFor(v: Village): number {
-    const e = CONFIG.expansion;
-    // By its people, and always a margin past its outermost houses and buildings: borders grow with the town.
-    let reach = 0;
-    const n = housesDrawn(this, v);
-    for (let i = 0; i < n; i++) {
-      const [x, y] = houseSpot(this, v, i);
-      reach = Math.max(reach, Math.hypot(x - v.x - 0.5, y - v.y - 0.5));
+  /** The land a new town first claims round its square. */
+  claimRadiusFor(_v: Village): number {
+    return CONFIG.expansion.claimRadiusStart;
+  }
+
+  /**
+   * Once a year: a town's border is the land within a few tiles of anything
+   * it has built (houses, halls and workshops, fields, camps, quarries and
+   * mines, walls) and of its square. It grows as the town builds outward,
+   * shifts as camps move, and shrinks when buildings burn down or fall into
+   * ruin. Land another town already holds stays theirs.
+   */
+  reclaim(v: Village): void {
+    const sim = this;
+    const W = this.world.width;
+    const B = CONFIG.expansion.borderTiles;
+    const anchors: number[] = [v.y * W + v.x];
+    // Camps and pits anchor land too, but only the town's own buildings set how far it reaches,
+    // or a far mine would stretch the reach, find a farther mine, and so on.
+    const outer: number[] = [];
+    const unfit = this.fire.unfitSet(v);
+    let k = 0;
+    for (const t of houseTiles(this, v)) {
+      if (!unfit.has(k++)) anchors.push(t);
     }
-    for (const [x, y] of this.buildings.of(v).spots.values()) reach = Math.max(reach, Math.hypot(x - v.x - 0.5, y - v.y - 0.5));
-    return Math.min(e.claimRadiusMax, Math.max(e.claimRadiusStart + Math.floor(v.population / e.claimRadiusPerPeople), Math.ceil(reach) + e.claimMarginTiles));
+    const w = this.buildings.peek(v);
+    if (w) {
+      for (const p of w.spots.values()) anchors.push(Math.floor(p[1]) * W + Math.floor(p[0]));
+      for (const t of w.campAt) outer.push(t);
+      for (const d of w.pits) {
+        const dep = this.resources.deposit(d);
+        if (dep) outer.push(dep.y * W + dep.x);
+      }
+    }
+    for (const t of v.fieldAt) anchors.push(t);
+    const fort = this.forts.fortOf(v);
+    if (fort) for (const t of fort.tiles) if (t.hp > 0) anchors.push(t.y * W + t.x);
+    const want = new Set<number>();
+    const r0 = CONFIG.expansion.claimRadiusStart;
+    const add = (cx: number, cy: number, r: number) => {
+      for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+        if (dx * dx + dy * dy > r * r + 1) continue;
+        const x = cx + dx;
+        const y = cy + dy;
+        if (x < 0 || y < 0 || x >= W || y >= sim.world.height || !walkable(sim.world, x, y)) continue;
+        const i = y * W + x;
+        const o = sim.owner[i];
+        if (o === 0 || o === v.id) want.add(i);
+      }
+    };
+    add(v.x, v.y, r0);
+    const maxR = CONFIG.expansion.claimRadiusMax - B;
+    const near = (a: number) => (a % W - v.x) ** 2 + (Math.floor(a / W) - v.y) ** 2 <= maxR * maxR;
+    let far = r0;
+    for (const a of anchors) {
+      if (!near(a)) continue;
+      add(a % W, Math.floor(a / W), B);
+      far = Math.max(far, Math.ceil(Math.hypot(a % W - v.x, Math.floor(a / W) - v.y)) + B);
+    }
+    for (const a of outer) if (near(a)) add(a % W, Math.floor(a / W), B);
+    const mine = this.claims.get(v.id) ?? [];
+    let changed = false;
+    // Let go of land nothing stands near any more.
+    for (const i of mine) {
+      if (!want.has(i) && this.owner[i] === v.id) {
+        this.owner[i] = 0;
+        changed = true;
+      }
+    }
+    const kept: number[] = [];
+    for (const i of want) {
+      if (this.owner[i] !== v.id) {
+        this.owner[i] = v.id;
+        changed = true;
+      }
+      kept.push(i);
+    }
+    this.claims.set(v.id, kept);
+    v.claimRadius = Math.max(r0, far);
+    if (changed) {
+      this.claimVersion++;
+      this.refreshLandFood();
+    }
   }
 
   /**
@@ -1627,7 +1707,7 @@ export class Sim {
     const e = CONFIG.expansion;
     for (const v of [...this.villages]) {
       v.surplusYears = v.surplus > 0 ? v.surplusYears + 1 : 0;
-      if (this.claimRadiusFor(v) > v.claimRadius) this.claimLand(v);
+      this.reclaim(v);
     }
 
     for (const v of [...this.villages]) {
@@ -1659,7 +1739,7 @@ export class Sim {
       v.population -= e.settlers;
       v.lastSettlersTick = this.tick;
       v.surplusYears = 0;
-      const band: Band = { id: this.nextId++, x: v.x + 0.5, y: v.y + 0.5, population: e.settlers, path, ticksWalked: 0, chiefId: civ.chiefId, heirIds: [], civId: civ.id, fromVillageId: v.id };
+      const band: Band = { id: this.nextId++, x: v.x + 0.5, y: v.y + 0.5, population: e.settlers, path: this.onFoot(v.x, v.y, path, civ.id), ticksWalked: 0, chiefId: civ.chiefId, heirIds: [], civId: civ.id, fromVillageId: v.id };
       this.bands.push(band);
       const chief = this.char(civ.chiefId);
       this.emit({ kind: 'settlersLeft', tick: this.tick, fromName: v.name, civName: civ.name, chiefName: `${chief.name} ${chief.family}`, population: e.settlers });
@@ -1998,6 +2078,26 @@ export class Sim {
    * and the tile path to get there (breadth-first search over walkable tiles).
    * Sites next to other villages are skipped so bands spread out.
    */
+  /** A route found over open country, walked properly: round houses, halls and walls (if it is all on land). */
+  private onFoot(x: number, y: number, path: Point[], civId?: number): Point[] {
+    if (path.length === 0) return path;
+    if (path.some((p) => !walkable(this.world, p.x, p.y))) return path;
+    const end = path[path.length - 1];
+    const way = this.nav.path(x + 0.5, y + 0.5, end.x + 0.5, end.y + 0.5, { civId });
+    if (!way) return path;
+    // Every tile along the way, so the band walks from tile to tile.
+    const out: Point[] = [];
+    let cx = x + 0.5;
+    let cy = y + 0.5;
+    for (const p of way) {
+      const n = Math.ceil(Math.hypot(p.x - cx, p.y - cy));
+      for (let k = 1; k <= n; k++) out.push({ x: Math.floor(cx + ((p.x - cx) * k) / n), y: Math.floor(cy + ((p.y - cy) * k) / n) });
+      cx = p.x;
+      cy = p.y;
+    }
+    return out;
+  }
+
   planRoute(start: Point): Point[] {
     const { width } = this.world;
     const range = CONFIG.bands.searchRange;

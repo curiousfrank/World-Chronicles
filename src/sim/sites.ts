@@ -41,65 +41,73 @@ function own(sim: Sim): void {
   resetSites();
 }
 
-/** The forest tile a village's woodcutters work from: the nearest one past the edge of town. */
-function campTile(sim: Sim, v: Village): number {
-  own(sim);
-  const spread = townSpread(sim, v);
-  // Moves when borders grow or the woods it stood in are cut bare.
-  const key = `${sim.claimVersion}|${sim.world.version ?? 0}|${Math.round(spread)}|${structuresKey(sim)}|${housesKey(sim, v)}`;
-  const c = campCache.get(v.id);
-  if (c && c.key === key) return c.tile;
+/**
+ * Where a new woodcutters' camp goes: in the woods the town can reach, with
+ * plenty of forest round it, not too far out, and apart from its other camps.
+ * -1 if there is nowhere.
+ */
+export function newCampSpot(sim: Sim, v: Village, taken: number[]): number {
   const W = sim.world.width;
   const st = structures(sim);
   const houses = houseTiles(sim, v);
+  const spread = townSpread(sim, v);
+  const woods = sim.resources.forestTilesOf(v);
+  const isWood = new Set(woods);
+  const R = CONFIG.resources.campWoodRadius;
+  let best = -1;
+  let bestScore = -Infinity;
+  for (const i of woods) {
+    if (st.has(i) || houses.has(i)) continue;
+    const x = i % W;
+    const y = Math.floor(i / W);
+    const d = Math.hypot(x - v.x, y - v.y);
+    if (d < spread + 1.5) continue;
+    if (taken.some((o) => Math.hypot((o % W) - x, Math.floor(o / W) - y) < CONFIG.resources.campSpacing)) continue;
+    let round = 0;
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) if (isWood.has((y + dy) * W + x + dx)) round++;
+    const score = round - d * 0.4;
+    if (score > bestScore) {
+      bestScore = score;
+      best = i;
+    }
+  }
+  return best;
+}
+
+/** Is there still forest round a camp for its woodcutters to fell? */
+export function campHasWoods(sim: Sim, v: Village, tile: number): boolean {
+  const W = sim.world.width;
+  const R = CONFIG.resources.campWoodRadius;
+  const x = tile % W;
+  const y = Math.floor(tile / W);
+  return sim.resources.forestTilesOf(v).some((i) => Math.abs((i % W) - x) <= R && Math.abs(Math.floor(i / W) - y) <= R);
+}
+
+/** The town's woodcutters' camps: they stay where they were built until the woods round them are gone. */
+export function campTiles(sim: Sim, v: Village): number[] {
+  own(sim);
+  return sim.buildings.peek(v)?.campAt ?? [];
+}
+
+/** Where the woodcutters work from: their camps, or (with none) the nearest woods they can reach. */
+function campTile(sim: Sim, v: Village): number {
+  const camps = campTiles(sim, v);
+  if (camps.length > 0) return camps[0];
+  const c = campCache.get(v.id);
+  const key = `${sim.claimVersion}|${sim.world.version ?? 0}`;
+  if (c && c.key === key) return c.tile;
+  const W = sim.world.width;
   let best = -1;
   let bestD = Infinity;
-  let near = -1;
-  let nearD = Infinity;
-  // The woods the woodcutters can reach: the town's own, and the unclaimed woods just past its border.
   for (const i of sim.resources.forestTilesOf(v)) {
-    if (st.has(i) || houses.has(i)) continue;
     const d = Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y);
-    // Never on the square or the store yard beside it.
-    if (d < 1.5) continue;
-    if (d >= spread + 1.5 && d < bestD) {
+    if (d >= 1.5 && d < bestD) {
       bestD = d;
       best = i;
     }
-    if (d < nearD) {
-      nearD = d;
-      near = i;
-    }
   }
-  const tile = best >= 0 ? best : near;
-  campCache.set(v.id, { key, tile });
-  return tile;
-}
-
-const campsCache = new Map<number, { key: string; tiles: number[] }>();
-
-/** The forest tiles of all a village's woodcutters' camps: the first, then each further one deeper in the woods, spaced apart. */
-export function campTiles(sim: Sim, v: Village): number[] {
-  const first = campTile(sim, v);
-  if (first < 0) return [];
-  const n = Math.max(1, sim.buildings.camps(v));
-  if (n === 1) return [first];
-  const key = `${first}|${n}|${sim.claimVersion}|${sim.world.version ?? 0}|${structuresKey(sim)}|${housesKey(sim, v)}`;
-  const c = campsCache.get(v.id);
-  if (c && c.key === key) return c.tiles;
-  const W = sim.world.width;
-  const st = structures(sim);
-  const houses = houseTiles(sim, v);
-  const spread = townSpread(sim, v);
-  const out = [first];
-  const forest = sim.resources.forestTilesOf(v).filter((i) => !st.has(i) && !houses.has(i) && Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y) >= spread + 1.5);
-  forest.sort((a, b) => Math.hypot((a % W) - v.x, Math.floor(a / W) - v.y) - Math.hypot((b % W) - v.x, Math.floor(b / W) - v.y));
-  for (const i of forest) {
-    if (out.length >= n) break;
-    if (out.every((o) => Math.hypot((o % W) - (i % W), Math.floor(o / W) - Math.floor(i / W)) >= CONFIG.resources.campSpacing)) out.push(i);
-  }
-  campsCache.set(v.id, { key, tiles: out });
-  return out;
+  campCache.set(v.id, { key, tile: best });
+  return best;
 }
 
 /** Where a village's gatherers are working this month. */
@@ -108,8 +116,10 @@ export function workSites(sim: Sim, v: Village): WorkSite[] {
   const out: WorkSite[] = [];
   const W = sim.world.width;
   if (crew.wood > 0) {
-    // The woodcutters share out among the village's camps.
-    const camps = campTiles(sim, v);
+    // The woodcutters share out among the village's camps (or work by hand in the nearest woods).
+    const own = campTiles(sim, v);
+    const first = campTile(sim, v);
+    const camps = own.length > 0 ? own : first >= 0 ? [first] : [];
     camps.forEach((t, k) => {
       const n = Math.floor(crew.wood / camps.length) + (k < crew.wood % camps.length ? 1 : 0);
       if (n > 0) out.push({ kind: 'wood', x: (t % W) + 0.5, y: Math.floor(t / W) + 0.5, depositId: k === 0 ? 0 : CAMP_ID_BASE - k, workers: n });
@@ -393,7 +403,6 @@ const housesKey = (sim: Sim, v: Village) => houseTiles(sim, v).size;
 export function resetSites(): void {
   fieldCache.clear();
   campCache.clear();
-  campsCache.clear();
   pastureCache.clear();
 }
 

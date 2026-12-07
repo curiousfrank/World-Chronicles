@@ -178,8 +178,17 @@ export class FortSystem {
   gates(soldiers: readonly { x: number; y: number; civId: number; hp: number }[]): void {
     const g = CONFIG.forts;
     for (const f of this.forts.values()) {
+      // A town that has fallen and is being sacked: its gates stand open.
+      const fallen = f.villageIds.some((id) => {
+        const v = this.sim.village(id);
+        return !!v && !!this.sim.war.sacks.of(v);
+      });
       for (const t of f.tiles) {
         if (!t.gate || t.hp <= 0) continue;
+        if (fallen) {
+          t.open = 1;
+          continue;
+        }
         const cx = t.x + 0.5;
         const cy = t.y + 0.5;
         let friend = false;

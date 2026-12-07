@@ -70,8 +70,8 @@ export class SeasonSystem {
 
   /** A month of winter for a town: every house burns firewood, and without it people suffer. */
   warm(v: Village): void {
-    if (!this.isWinter() || v.huts <= 0) return;
     const S = CONFIG.seasons;
+    if (!S.firewood || !this.isWinter() || v.huts <= 0) return;
     // Only lived-in houses burn firewood: a town that has shrunk heats fewer.
     const homes = Math.min(v.huts, Math.ceil(v.population / householdSize()));
     const need = homes * S.heatWoodPerHouse * (this.harsh() ? S.harshHeat : 1);

@@ -516,26 +516,17 @@ export class BanditSystem {
           p.soldiers = 0;
           continue;
         }
-        const dh = Math.hypot(home.x + 0.5 - p.x, home.y + 0.5 - p.y);
-        if (dh > 1) {
-          const step = Math.min(dh, b.posseTilesPerMonth);
-          p.x += ((home.x + 0.5 - p.x) / dh) * step;
-          p.y += ((home.y + 0.5 - p.y) / dh) * step;
-          continue;
-        }
+        if (sim.nav.step(p, home.x + 0.5, home.y + 0.5, b.posseTilesPerMonth, { civId: p.civId }, 1) === 'moving') continue;
         home.population += p.soldiers;
         p.soldiers = 0;
         continue;
       }
-      const d = Math.hypot(camp.x - p.x, camp.y - p.y);
-      if (d > 1) {
-        const step = Math.min(d, b.posseTilesPerMonth);
-        const nx = p.x + ((camp.x - p.x) / d) * step;
-        const ny = p.y + ((camp.y - p.y) / d) * step;
-        p.x = nx;
-        p.y = ny;
+      const way = sim.nav.step(p, camp.x + 0.5, camp.y + 0.5, b.posseTilesPerMonth, { civId: p.civId }, 1);
+      if (way === 'stuck') {
+        p.phase = 'home';
         continue;
       }
+      if (way === 'moving') continue;
       // The fight at the camp.
       const odds = p.soldiers / (p.soldiers + Math.max(1, this.atCamp(camp)) * b.rogueStrength);
       const civName = sim.civ(p.civId)?.name ?? '?';
@@ -664,7 +655,16 @@ export class BanditSystem {
       }
       if (p.phase === 'wait') {
         if (p.kind === 'hunt') p.food += p.n * per * B.huntYield;
-        if (p.kind === 'ambush') this.robAt(camp, p.x, p.y, B.ambushTiles, p.n);
+        if (p.kind === 'ambush') {
+          // A royal party on the road nearby, weakly guarded: worth a king's ransom. They close in.
+          const R = CONFIG.royals;
+          const prey = sim.royals.tours.find((t) => !t.bereft && t.phase !== 'stay' && t.phase !== 'shelter' && Math.hypot(t.x - p.x, t.y - p.y) < R.sightTiles * 1.5 && p.n > t.guards * R.guardPower * 0.7);
+          if (prey) {
+            this.walk(p, prey.x, prey.y, 0.5);
+            continue;
+          }
+          this.robAt(camp, p.x, p.y, B.ambushTiles, p.n);
+        }
         if (--p.wait <= 0) p.phase = 'back';
         continue;
       }
@@ -682,22 +682,16 @@ export class BanditSystem {
 
   /** A step toward a spot, around water and cliffs. True once there. */
   private walk(p: BanditParty, tx: number, ty: number, near: number): boolean {
-    const d = Math.hypot(tx - p.x, ty - p.y);
-    if (d <= near) return true;
-    const step = Math.min(d, b().partyTilesPerMonth);
-    const a0 = Math.atan2(ty - p.y, tx - p.x);
-    for (const da of [0, 0.5, -0.5, 1, -1, 1.5, -1.5]) {
-      const nx = p.x + Math.cos(a0 + da) * step;
-      const ny = p.y + Math.sin(a0 + da) * step;
-      if (!walkable(this.sim.world, Math.floor(nx), Math.floor(ny))) continue;
-      p.x = nx;
-      p.y = ny;
-      return Math.hypot(tx - p.x, ty - p.y) <= near;
-    }
-    // Stuck: they give up and head home (or, heading home, just get there).
+    const r = this.sim.nav.step(p, tx, ty, b().partyTilesPerMonth, {}, near);
+    if (r === 'there') return true;
+    if (r === 'moving') return false;
+    // No way there: they give up and head home. (No way home either: they make camp where they are.)
     if (p.phase === 'back') {
-      p.x = tx;
-      p.y = ty;
+      const camp = this.camps.find((c) => c.id === p.campId);
+      if (camp) {
+        camp.x = Math.floor(p.x);
+        camp.y = Math.floor(p.y);
+      }
       return true;
     }
     p.phase = 'back';

@@ -23,6 +23,7 @@ import { CIVIC, type BuildingId } from '../sim/buildings';
 import type { TroopClass } from '../sim/war';
 import type { Good } from '../sim/resources';
 import { dropSpot, type Carrier, type HaulCart } from '../render/actors';
+import { alongTrail } from '../sim/nav';
 
 const BAND_COLOR = '#f4efe2';
 /** How far each of the royal family strays from their spot at home: the ruler, the consort, the children. */
@@ -583,6 +584,7 @@ export class Renderer3D {
 
   /** How much snow lies on the land this month (0 none, about 0.75 deep). */
   private snowAmount(sim: Sim): number {
+    if (!CONFIG.atmosphere.snow) return 0;
     const m = sim.seasons.month();
     const harsh = sim.seasons.harsh();
     if (m === 11) return harsh ? 0.7 : 0.45;
@@ -742,6 +744,7 @@ export class Renderer3D {
     this.addDeposits(sim);
     this.addRoads(sim);
     this.addCaravans(sim);
+    this.addWagons(sim);
     this.addAnimals(sim);
     for (const vil of visibleVillages) this.addHuts(sim, vil, night);
     this.addRuins(sim, night);
@@ -1668,6 +1671,46 @@ export class Renderer3D {
         addAnimal(this.cubes, x, this.groundAt(x, z), z, yaw, s0 * ANIMAL_SIZE[h.kind], h.kind, t * 8 + k, walking && this.walkSpeed > 0, !walking, h.id + k);
       }
     }
+  }
+
+  private wagonCarts = new Map<number, HaulCart>();
+
+  /** Wagons of plunder rolling home from a sacked town, a soldier or two walking beside. */
+  private addWagons(sim: Sim): void {
+    const fr = this.tickFraction;
+    const t = performance.now() / 1000;
+    const seen = new Set<number>();
+    for (const w of sim.war.sacks.wagons) {
+      seen.add(w.id);
+      const [x, y] = alongTrail(w.prevX, w.prevY, w, fr);
+      if (!this.onScreen(x, y, 40)) continue;
+      const color = sim.civ(w.civId)?.color ?? BAND_COLOR;
+      const moving = (w.x !== w.prevX || w.y !== w.prevY) && this.walkSpeed > 0;
+      const [ax, ay] = alongTrail(w.prevX, w.prevY, w, Math.min(1, fr + 0.02));
+      let c = this.wagonCarts.get(w.id);
+      if (!c) {
+        const kind = (w.load.stone ?? 0) > (w.load.wood ?? 0) ? 'stone' : (w.load.iron ?? 0) + (w.load.steel ?? 0) > (w.load.wood ?? 0) ? 'iron' : 'wood';
+        c = { x, y, tx: x, ty: y, site: w.id, kind, state: 'toTown', timer: 0, full: Math.min(1, w.weight / CONFIG.war.sack.wagonLoad), horse: (w.load.horses ?? 0) >= 1, phase: w.id, moving };
+        this.wagonCarts.set(w.id, c);
+      }
+      c.x = x;
+      c.y = y;
+      c.tx = ax !== x || ay !== y ? ax : x + (w.x - w.prevX);
+      c.ty = ax !== x || ay !== y ? ay : y + (w.y - w.prevY);
+      c.moving = moving;
+      c.phase = t * 7 + w.id;
+      if (!w.onFoot) this.addHaulCart(c, color);
+      // The guard walks beside it.
+      const s = this.figSize('soldier');
+      const yaw = Math.atan2(c.tx - x, c.ty - y);
+      for (let k = 0; k < w.guards; k++) {
+        const side = k % 2 ? -1 : 1;
+        const gx = x + Math.cos(yaw) * 0.3 * side;
+        const gz = y - Math.sin(yaw) * 0.3 * side;
+        addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, yaw, s, color, { role: 'soldier', moving, phase: c.phase + 1.3 + k });
+      }
+    }
+    for (const id of [...this.wagonCarts.keys()]) if (!seen.has(id)) this.wagonCarts.delete(id);
   }
 
   /** Traders with their pack mules, and tax collectors carrying the strongbox to the capital. */
@@ -2731,11 +2774,16 @@ export class Renderer3D {
       const civ = sim.civ(t.civId);
       const ch = sim.characters.get(t.charId);
       if (!civ || !ch) continue;
-      const x = t.prevX + (t.x - t.prevX) * fr;
-      const y = t.prevY + (t.y - t.prevY) * fr;
+      const [x, y] = alongTrail(t.prevX, t.prevY, t, fr);
       if (!this.onScreen(x, y)) continue;
       const moving = (t.x !== t.prevX || t.y !== t.prevY) && this.walkSpeed > 0;
-      const yaw = moving ? Math.atan2(t.x - t.prevX, t.y - t.prevY) : t.id;
+      const [ax, ay] = alongTrail(t.prevX, t.prevY, t, Math.min(1, fr + 0.02));
+      const yaw = moving ? (ax !== x || ay !== y ? Math.atan2(ax - x, ay - y) : Math.atan2(t.x - t.prevX, t.y - t.prevY)) : t.id;
+      if (t.bereft) {
+        // The royal is gone: only the escort walks home.
+        this.addGuards(sim, civ.id, 'tour' + t.id, x, y, t.guards, moving, yaw);
+        continue;
+      }
       const g = this.groundAt(x, y);
       const heir = civ.heirIds.includes(t.charId);
       const s = this.figSize('chief') * (heir ? 0.85 : 1);

@@ -12,7 +12,7 @@ import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import type { TechId } from './tech';
 import type { Good } from './resources';
-import { claimed, ownSpot, pastureSpot, shipyardSpot } from './sites';
+import { campHasWoods, claimed, newCampSpot, ownSpot, pastureSpot, shipyardSpot } from './sites';
 import { reserveLot } from './town';
 import { touchClaims } from './claims';
 import { pairKey } from './war';
@@ -165,8 +165,12 @@ export interface Works {
   pits: Set<number>;
   /** How far each quarry or mine has been enlarged (1 when first dug). */
   pitLevels: Map<number, number>;
-  /** Woodcutters' camps (0 before the first). */
+  /** Woodcutters' camps (0 before the first, or once the last has been taken down). */
   camps: number;
+  /** Where each camp stands: it stays there until the woods round it are cut bare. */
+  campAt: number[];
+  /** Camps ever built: only the very first is free. */
+  campsBuilt: number;
   /** What the builders are working on now: one at a time for each size of the builders' yard. */
   projects: Project[];
   /** Workers manning each building (they no longer farm or gather). */
@@ -193,7 +197,7 @@ export class BuildingSystem {
     let w = this.byVillage.get(v.id);
     if (!w) {
       // Every town starts with a small builders' yard.
-      w = { built: new Set(['builders']), levels: new Map([['builders', 1]]), pits: new Set(), pitLevels: new Map(), camps: 0, projects: [], spots: new Map(), staff: new Map(), turn: 'house', waiting: false, wantsHouse: false };
+      w = { built: new Set(['builders']), levels: new Map([['builders', 1]]), pits: new Set(), pitLevels: new Map(), camps: 0, campAt: [], campsBuilt: 0, projects: [], spots: new Map(), staff: new Map(), turn: 'house', waiting: false, wantsHouse: false };
       this.byVillage.set(v.id, w);
     }
     return w;
@@ -206,6 +210,18 @@ export class BuildingSystem {
   /** How big a building is: 0 if not built. */
   level(v: Village, id: BuildingId): number {
     return this.of(v).levels.get(id) ?? 0;
+  }
+
+  /** How many people the town's stores keep goods for (more storehouses, more room). */
+  goodsRoom(v: Village): number {
+    const S = CONFIG.storage;
+    return S.goodsPeopleFree + S.goodsPeoplePerLevel * (this.level(v, 'storehouse') + 2 * this.gain(v, 'warehouse'));
+  }
+
+  /** How many people the town's granaries keep food for. */
+  foodRoom(v: Village): number {
+    const S = CONFIG.storage;
+    return S.foodPeopleFree + S.foodPeoplePerLevel * this.level(v, 'granary');
   }
 
   /** How much of a building's bonus a village gets: none unbuilt, all at level 1, half as much again for each level above. */
@@ -279,7 +295,8 @@ export class BuildingSystem {
   /** Places in the builders' yard taken: buildings, a house, walls, the keep, a house being rebuilt in stone. */
   occupied(v: Village): number {
     const sim = this.sim;
-    return this.of(v).projects.length + (v.buildProgress > 0 ? 1 : 0) + (sim.forts.rising(v) ? 1 : 0) + (v.keepWork > 0 ? 1 : 0) + ((v.stoneWork ?? 0) > 0 ? 1 : 0);
+    // (Enlarging the yard itself is done by its own crew, and takes no place.)
+    return this.of(v).projects.filter((p) => p.id !== 'builders').length + (v.buildProgress > 0 ? 1 : 0) + (sim.forts.rising(v) ? 1 : 0) + (v.keepWork > 0 ? 1 : 0) + ((v.stoneWork ?? 0) > 0 ? 1 : 0);
   }
 
   /**
@@ -290,8 +307,8 @@ export class BuildingSystem {
   mayStart(v: Village, kind: 'house' | 'works'): boolean {
     const w = this.of(v);
     const free = this.yardLevel(v) - this.occupied(v);
-    const homeless = v.population > this.sim.housing(v);
-    // Families without a roof come first: the builders set other works aside to raise a house.
+    // Families badly crowded in come first: the builders set other works aside to raise a house.
+    const homeless = v.population > this.sim.housing(v) * (1 + CONFIG.buildings.crowdFirstAbove);
     if (kind === 'house' && homeless) return true;
     if (free <= 0) return false;
     if (free >= 2) return true;
@@ -349,8 +366,40 @@ export class BuildingSystem {
 
   /** How many woodcutters' camps a village has. */
   camps(v: Village): number {
-    const w = this.of(v);
-    return Math.max(w.camps, w.built.has('camp') ? 1 : 0);
+    return this.of(v).camps;
+  }
+
+  /** A camp goes up: it is pitched in the best woods in reach, and stays there. */
+  private pitchCamp(v: Village, w: Works): void {
+    w.camps += 1;
+    w.campsBuilt += 1;
+    const spot = newCampSpot(this.sim, v, w.campAt);
+    if (spot >= 0) w.campAt.push(spot);
+    touchClaims();
+  }
+
+  /**
+   * Once a year: a camp whose woods are all cut is taken down (which costs
+   * work and timber); the town must build a new one, and pay for it, where
+   * there are trees.
+   */
+  private moveCamps(v: Village, w: Works): void {
+    const r = CONFIG.resources;
+    // Camps from before they were kept in place: give them their spots.
+    while (w.campAt.length < w.camps) {
+      const spot = newCampSpot(this.sim, v, w.campAt);
+      if (spot < 0) break;
+      w.campAt.push(spot);
+      touchClaims();
+    }
+    for (const t of [...w.campAt]) {
+      if (campHasWoods(this.sim, v, t)) continue;
+      w.campAt = w.campAt.filter((o) => o !== t);
+      w.camps = Math.max(0, w.camps - 1);
+      for (const [g, n] of Object.entries(r.campDismantle)) v.store[g as Good] = Math.max(0, v.store[g as Good] - n);
+      touchClaims();
+      if (v.population >= 40) this.sim.emit({ kind: 'roadNews', tick: this.sim.tick, text: `The woodcutters of ${v.name} had felled every tree round their camp, and took it down to build anew where the woods still stand.` });
+    }
   }
 
   /**
@@ -372,14 +421,15 @@ export class BuildingSystem {
       return out;
     }
     if (id === 'camp') {
-      // Another camp (depositId -1): the second costs campCost, the third twice that...
+      // Another camp (depositId -1): the second costs campCost, the third twice that; rebuilding
+      // a camp that was taken down costs at least campCost, even the first.
       if (depositId === -1) {
         const out: Partial<Record<Good, number>> = {};
-        for (const [g, c] of Object.entries(r.campCost)) out[g as Good] = c * (this.camps(v) - 0);
+        for (const [g, c] of Object.entries(r.campCost)) out[g as Good] = c * Math.max(1, this.camps(v));
         return out;
       }
       if (level > 1) return (r.pitUpgrade.quarry[level - 2] ?? {}) as Partial<Record<Good, number>>;
-      return {};
+      return w.campsBuilt > 0 ? { ...r.campCost } as Partial<Record<Good, number>> : {};
     }
     if (id === 'builders') return this.yardCost(level);
     return this.costAt(id, level);
@@ -419,12 +469,11 @@ export class BuildingSystem {
       else w.pits.add(p.depositId);
       touchClaims();
     } else if (t.id === 'camp' && p.depositId === -1) {
-      // Another woodcutters' camp, further into the woods.
-      w.camps = this.camps(v) + 1;
-      touchClaims();
+      // Another woodcutters' camp, further into the woods (or a new one where the old was taken down).
+      this.pitchCamp(v, w);
       return;
     } else {
-      if (t.id === 'camp') w.camps = Math.max(1, w.camps);
+      if (t.id === 'camp' && p.level === 1) this.pitchCamp(v, w);
       w.built.add(t.id);
       w.levels.set(t.id, p.level);
       this.assignStaff(v);
@@ -452,6 +501,7 @@ export class BuildingSystem {
           touchClaims();
         }
       }
+      this.moveCamps(v, w);
       this.assignStaff(v);
       this.produce(v);
       if (v.population < CONFIG.buildings.minPeople) continue;
@@ -509,6 +559,13 @@ export class BuildingSystem {
   /** Pick the next building, pay for it, and (for the newer kinds) set its lot aside. */
   private startNext(v: Village): void {
     const w = this.of(v);
+    // A bigger yard, once the town is big enough and has saved for it: started whatever else is going on.
+    const yl = this.yardWanted(v);
+    if (yl && this.payable(v, 'builders', yl, 0)) {
+      for (const [g, n] of Object.entries(this.yardCost(yl))) v.store[g as Good] -= n!;
+      w.projects.push({ id: 'builders', depositId: 0, level: yl, progress: 0 });
+      return;
+    }
     if (this.yardLevel(v) - this.occupied(v) <= 0) {
       w.waiting = true;
       return;
@@ -643,9 +700,9 @@ export class BuildingSystem {
     const sim = this.sim;
     switch (id) {
       case 'granary':
-        return sim.trade.fill(v, 'food') > 0.85;
+        return sim.trade.fill(v, 'food') > 0.85 || v.population > this.foodRoom(v) * CONFIG.storage.fullAt;
       case 'storehouse':
-        return (['wood', 'stone', 'iron', 'wool', 'leather'] as Good[]).some((g) => v.store[g] >= sim.resources.cap(v, g) * 0.9);
+        return v.population > this.goodsRoom(v) * CONFIG.storage.fullAt || (['wood', 'stone', 'iron', 'wool', 'leather'] as Good[]).some((g) => v.store[g] >= sim.resources.cap(v, g) * 0.9);
       case 'pasture':
         return sim.animals.tamedOf(v).some((h) => h.count >= this.pastureCap(v) * 0.95);
       default:
@@ -693,17 +750,26 @@ export class BuildingSystem {
       if ((crew.sites.get(id) ?? 0) < r.workersPerDeposit * l || v.store[d.kind] > sim.resources.cap(v, d.kind) * 0.7) continue;
       if (this.payable(v, kind, l + 1, id)) return { id: kind, depositId: id, level: l + 1 };
     }
+    // The camp was taken down when its woods were cut: build a new one where trees still stand.
+    if (!going('camp') && w.built.has('camp') && this.camps(v) === 0 && sim.resources.forestOf(v) > 0 && newCampSpot(sim, v, []) >= 0 && this.payable(v, 'camp', 1, -1)) return { id: 'camp', depositId: -1, level: 1 };
     // Another woodcutters' camp, when the woodcutters there are all the camps can take and timber is short.
     if (!going('camp') && this.camps(v) >= 1 && this.camps(v) < r.maxCamps && crew.wood >= sim.resources.woodcutterRoom(v) && v.store.wood < sim.resources.cap(v, 'wood') * 0.6 && sim.resources.forestOf(v) * r.woodcuttersPerForest > crew.wood + r.woodcuttersPerCamp && this.payable(v, 'camp', 1, -1)) return { id: 'camp', depositId: -1, level: 1 };
-    // A bigger builders' yard, once the town is big and busy enough and has saved for it.
-    const yl = this.yardWanted(v);
-    if (yl && w.waiting && this.payable(v, 'builders', yl, 0)) return { id: 'builders', depositId: 0, level: yl };
     wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
     // The newer buildings: no limit on how many, but the ones the town's situation calls for come first.
     const scored = CIVIC.filter((id) => !w.built.has(id) && this.suits(v, id))
       .map((id) => ({ id, score: this.need(v, CATEGORY[id]) * this.taste(v, id) }))
       .sort((a, b) => b.score - a.score);
     for (const s of scored) wants.push(s.id);
+    // Stores first, once the town has outgrown them: without room to keep it, food and goods go to waste.
+    for (const id of ['granary', 'storehouse'] as BuildingId[]) {
+      const l = this.level(v, id);
+      if (l >= CONFIG.storage.maxLevel || going(id)) continue;
+      const room = id === 'granary' ? this.foodRoom(v) : this.goodsRoom(v);
+      if (v.population <= room * CONFIG.storage.fullAt) continue;
+      if (l === 0) {
+        if (can(id)) return { id, depositId: 0, level: 1 };
+      } else if (this.affordable(v, id, l + 1)) return { id, depositId: 0, level: l + 1 };
+    }
     for (const id of wants) {
       if (id === 'lodge' && sim.animals.hunt(v).hunters === 0) continue;
       if (id === 'pasture' && (!sim.animals.tameable(v) || !pastureSpot(sim, v))) continue;
@@ -715,8 +781,10 @@ export class BuildingSystem {
     const b = CONFIG.buildings;
     for (const id of ['granary', 'storehouse', 'pasture', 'fields', 'windmill', 'market', 'camp', 'lodge'] as BuildingId[]) {
       const l = this.level(v, id);
-      if (l === 0 || l >= b.maxLevel || going(id)) continue;
-      if (v.population < b.peopleForLevel[l + 1]) continue;
+      // Stores grow as long as the town does; the rest stop at the usual size.
+      const store = id === 'granary' || id === 'storehouse';
+      if (l === 0 || l >= (store ? CONFIG.storage.maxLevel : b.maxLevel) || going(id)) continue;
+      if (!store && v.population < b.peopleForLevel[l + 1]) continue;
       if (!this.stretched(v, id) || !this.affordable(v, id, l + 1)) continue;
       return { id, depositId: 0, level: l + 1 };
     }

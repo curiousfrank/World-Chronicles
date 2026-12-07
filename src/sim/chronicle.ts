@@ -550,13 +550,13 @@ const VILLAGE_BURNED: Template<Ev<'villageBurned'>>[] = [
 ];
 
 const VILLAGE_CAPTURED: Template<Ev<'villageCaptured'>>[] = [
-  (e) => `${e.villageName} fell to ${e.winner}. ${e.sacked} of its people died in the sack, and the rest bowed to ${titled(e.winnerChief)}.`,
+  (e) => `${e.villageName} fell to ${e.winner}. ${e.sacked ? `${e.sacked} of its people died in the sack, and the rest` : 'The soldiers set to sacking it house by house; the survivors'} bowed to ${titled(e.winnerChief)}.`,
   (e) => `The warriors of ${e.winner} broke into ${e.villageName} and took it from ${e.loser}.`,
   (e) => `${e.loser} lost ${e.villageName}. It now belongs to ${e.winner}.`,
 ];
 
 const CAPITAL_CAPTURED: Template<Ev<'villageCaptured'>>[] = [
-  (e) => `${e.villageName}, the seat of ${e.loser}, fell to ${e.winner}. ${e.sacked} died as it was sacked.`,
+  (e) => `${e.villageName}, the seat of ${e.loser}, fell to ${e.winner}. ${e.sacked ? `${e.sacked} died as it was sacked.` : 'Its conquerors went through it house by house.'}`,
   (e) => `The capital of ${e.loser} was taken! ${titled(e.winnerChief)} of ${e.winner} entered ${e.villageName} in triumph.`,
   (e) => `${e.winner} stormed ${e.villageName}, heart of ${e.loser}, and put it to the torch.`,
 ];

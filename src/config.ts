@@ -54,6 +54,8 @@ export const CONFIG = {
     woodcuttersPerCamp: 6, // each woodcutters' camp works this many, and this many more again per level above the first
     campCost: { wood: 15, stone: 5 } as Record<string, number>, // a second camp; each one after costs this much again (the first is free)
     maxCamps: 4,
+    campWoodRadius: 3, // a camp works the woods this far round it; once they are all cut it is taken down...
+    campDismantle: { wood: 5 } as Record<string, number>, // ...which costs this
     campSpacing: 3, // camps stand at least this many tiles apart
     // Tools wear out: iron a year for each worker, or copper (bronze tools) where there is no iron, at this much more.
     toolWearPerPerson: 0.006,
@@ -222,6 +224,7 @@ export const CONFIG = {
     yardMaxLevel: 4,
     yardPeople: [0, 80, 200, 450], // people a town needs before it wants a yard of the next size (by its current size)
     yardUpgrade: [{ wood: 60, stone: 30 }, { wood: 120, stone: 60, iron: 8 }, { wood: 240, stone: 120, iron: 20 }] as Partial<Record<string, number>>[],
+    crowdFirstAbove: 0.1, // a town this much over its housing puts houses before all other works
     yardLotFrom: 15, // the yard gets a lot of its own once the town is this big
     // People who work in each building, per size (they no longer farm or gather). Buildings not listed need nobody.
     staffShare: 0.25, // most of a town's people that can work in its buildings
@@ -240,7 +243,7 @@ export const CONFIG = {
     lodgeBonus: 0.4, // hunting lodge: hunters catch this much more
     windmillBonus: 0.15, // windmill: this much more food from the fields
     pastureCapacity: 30, // a pasture holds at most this many tamed animals of each kind (times its level)
-    maxLevel: 3, // buildings can be enlarged twice
+    maxLevel: 3, // buildings can be enlarged twice (stores further: see storage)
     peopleForLevel: [0, 0, 250, 600], // a village needs this many people to enlarge a building to level 2, 3
     extraPerLevel: 0.25, // each level above the first gives half as much again of the building's bonus
     storehouseExtraPerLevel: 0.5, // a storehouse holds this much more of every good per level
@@ -314,6 +317,7 @@ export const CONFIG = {
     maxTradersPerVillage: 3,
     peoplePerTrader: 120, // one more trader on the road per this many people
     tilesPerMonth: 3, // how fast traders and tax collectors walk
+    fleeSightTiles: 6, // traders who see enemy soldiers this close turn back
     innCoinsPerCart: 1.5, // a town earns this from every cart that stops at its inns on the way through
     tollShare: 0.05, // a foreign trader pays this share of its load's worth at each town it passes
     crossroadsTowns: 3, // carts from this many towns passing through in a year make a crossroads
@@ -499,6 +503,7 @@ export const CONFIG = {
     startingFoodPerPerson: 0.5, // food a new village starts with, per settler
     maxStoredYears: 2, // villages can store at most this many years of food
     growthPerYear: 0.022, // population growth with food and room to spare
+    coldBirths: 0.5, // births in a town that ran out of firewood this winter, as a share of usual
     birthsFullAtSurplus: 0.3, // births reach that rate when spare food is this share of what is eaten...
     birthsMinFactor: 0.4, // ...are this share of it with just a little to spare...
     birthsMaxFactor: 1.2, // ...and up to this much more when food is plentiful
@@ -584,7 +589,7 @@ export const CONFIG = {
     claimRadiusStart: 3, // tiles claimed around a new village
     claimRadiusPerPeople: 100, // +1 tile of radius per this many people
     claimRadiusMax: 60, // a safety limit only: borders keep growing with the town (they stop where a neighbour's begin)
-    claimMarginTiles: 4, // borders always reach this far past the town's outermost houses and buildings
+    borderTiles: 3, // a town's border reaches this far from anything it has built (and shrinks when it is lost)
     metalReachTiles: 9, // settlers count unclaimed metal this close to a site
     settlers: 15, // people sent to found a new village
     surplusYearsNeeded: 3, // years in a row with spare food before sending settlers
@@ -676,6 +681,22 @@ export const CONFIG = {
       forageCellTiles: 10,
       hungryHp: 1, // a starving soldier weakens this much each month
       hungryDesert: 0.08, // and may slip away home
+    },
+    sack: {
+      conquestLootShare: 0.5, // a town taken by storm gives up this share of its goods and coin
+      joinTiles: 10, // the victors' soldiers this close to the town when it falls go to the sacking
+      substepsPerHouse: 2, // how long it takes to break in and go through a house (2 a month)
+      resistChance: 0.25, // a household fights back this often (with a full house)...
+      resistDamage: 6, // ...and hurts a looter this much
+      maxMonths: 18, // no sack goes on longer than this
+      wagonLoad: 60, // what a wagon carries, by weight...
+      wagonWood: 12, // ...and the timber it takes to build one
+      wagonGuards: 2, // soldiers who walk beside each wagon
+      packMen: 4, // with no wagon, this many soldiers carry the plunder home on their backs...
+      carryEach: 5, // ...this much each
+      wagonTilesPerMonth: 2.5,
+      catchTiles: 1.5, // enemies or outlaws this close take a wagon if they outnumber its guards two to one
+      weight: { coins: 0.02, food: 0.5, wood: 1, stone: 2, iron: 1.5, steel: 1.5, copper: 1.5, coal: 1, gold: 1, silver: 1, wool: 0.5, leather: 0.5, horses: 3, kit: 2 },
     },
     raids: {
       farTiles: 45, // a town this far from all of a people's own towns is raided, not taken
@@ -863,7 +884,7 @@ export const CONFIG = {
   // Forests: woodcutters fell them; left alone they grow back.
   forests: {
     woodPerTile: 7.5, // timber standing on a forest tile (2-3 trees drawn, so about 2.5-4 wood a tree)
-    regrowPerYear: 0.17, // a forest tile thickens again this much a year, up to the full amount
+    regrowPerYear: 2, // (the original rate) a forest tile thickens again this much a year, up to the full amount
     regrowAfterYears: 40, // a felled tile nobody lives on turns back to forest after about this long...
     regrowChancePerYear: 0.03, // ...with this chance each year once it has been that long
   },
@@ -1110,6 +1131,28 @@ export const CONFIG = {
 
   // Town watches: a few armed townsfolk walking a round of the outskirts, fields and work camps.
   /** The royal guard, and the royal family's travels round their towns. */
+  storage: {
+    // Stores must keep up with the town. Without them, goods and food can be kept for only so many
+    // people; each storehouse level (a warehouse counts as two) and each granary level adds room for more.
+    goodsPeopleFree: 120, // the town's sheds and lofts keep goods for this many people...
+    goodsPeoplePerLevel: 150, // ...and each storehouse level for this many more
+    foodPeopleFree: 120, // cellars and lofts keep food for this many people...
+    foodPeoplePerLevel: 150, // ...and each granary level for this many more
+    maxLevel: 10, // storehouses and granaries can be enlarged this far
+    fullAt: 0.85, // a town this close to what its stores serve builds more
+    bonusLevels: 3, // only the first levels make goods keep longer or hold more each; past them they only add room
+  },
+  nav: {
+    buildingCost: 40, // stepping onto a house or hall: only when there is no way round at all
+    roadCost: 0.7, // a worn track is easier going...
+    pavedCost: 0.55, // ...and a paved road easiest
+    foreignLandCost: 4, // an army on the march keeps off the land of towns not in the fight...
+    underWallsCost: 25, // ...and well clear of their walls
+    wallKeepTiles: 5, // how far from walls an army keeps, if it can
+    laneTiles: 0.2, // walkers keep this far to the right of the way, so people pass each other
+    maxNodes: 40000,
+    cacheSize: 3000,
+  },
   royals: {
     startGuards: 5, // every nation starts with this many guards
     maxGuards: 30,
@@ -1134,6 +1177,11 @@ export const CONFIG = {
     escortDanger: 5, // ...or this many with outlaws about
     dangerTiles: 25,
     tilesPerMonth: 2,
+    sightTiles: 6, // a royal party sees trouble this far off...
+    catchTiles: 1.5, // ...and is caught when it comes this close
+    guardPower: 3, // a royal guard is worth this many outlaws or common soldiers
+    fleeSpeed: 1.4, // a party running for safety goes this much faster
+    shelterMonths: 2, // and waits this long behind walls before setting out again
     stayMonths: 3,
     visitYears: 2, // a visit lifts a town this long
     visitLoyalty: 10, // loyalty won by the ruler's visit (less for the family's)
@@ -1211,6 +1259,7 @@ export const CONFIG = {
 
   // Haze and sky (drawing only).
   atmosphere: {
+    snow: false, // whiten the land, trees and roofs in winter (off for now: too distracting)
     dayHaze: '#c9d6e0', // the sky and distant haze by day
     nightSky: '#141c30', // ...and by night
     fogNear: 1.6, // haze starts this many camera-distances away when zoomed in low
@@ -1256,6 +1305,7 @@ export const CONFIG = {
     harshSpring: 0.25, // a harsh winter runs on into March
     harshWinterFood: 0.5, // and winter fields give this share of usual
     harshChancePerYear: 0.07,
+    firewood: false, // off for now: houses burn no firewood in winter (to be balanced later)
     heatWoodPerHouse: 0.025, // wood a house burns each winter month
     harshHeat: 1.6, // more in a harsh winter
     coldDeathsPerMonth: 0.0015, // share of a town lost each month with no firewood at all

@@ -13,6 +13,7 @@ import { sameLand } from './land';
 import { Tile } from './tiles';
 import type { Fort, WallTile } from './forts';
 import { NavySystem } from './navy';
+import { SackSystem } from './sack';
 
 export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'assault';
 
@@ -38,6 +39,12 @@ export interface Soldier {
   /** What their weapon and armour are made of: 0 wood and leather, 1 bronze, 2 iron, 3 steel. */
   weapon?: number;
   armour?: number;
+  /** Sacking a town: which sack, the house (or -1, a workshop) they are going through, and how long it takes. */
+  sackId?: number;
+  lootAt?: number;
+  lootWait?: number;
+  lootRoute?: { x: number; y: number }[];
+  lootRouteTo?: number;
   /** Better aim and better steel from the town's ranges, smiths and yards. */
   drill?: number;
   edge?: number;
@@ -238,7 +245,8 @@ export class WarSystem {
   /** Pair "a-b" -> tick when peace ends. */
   private peaceUntil = new Map<string, number>();
   /** Distance-to-village maps over walkable land, for marching. */
-  private fields = new Map<number, Int16Array>();
+  private fields = new Map<string, Int32Array>();
+  private fieldsNav = -1;
   /** Months of siege work done against each village. */
   private siege = new Map<number, number>();
   /** Civ id -> tick until which its army has lost heart (its chief fell). */
@@ -254,9 +262,11 @@ export class WarSystem {
 
   /** Troop ships and warships, for wars across the sea. */
   readonly navy: NavySystem;
+  readonly sacks: SackSystem;
 
   constructor(private sim: Sim) {
     this.navy = new NavySystem(sim);
+    this.sacks = new SackSystem(sim);
   }
 
   /** Can this people's army get at that town: on foot, by sea, or not at all? */
@@ -1401,6 +1411,7 @@ export class WarSystem {
     this.callMilitia();
     for (const war of this.wars) if (!war.over && !war.columns && this.sim.tick >= war.marchTick && !this.navy.planOf(war.id)) this.formColumns(war);
     this.navy.monthly();
+    this.sacks.monthly();
     for (const s of this.soldiers) {
       s.prevX = s.x;
       s.prevY = s.y;
@@ -1561,6 +1572,14 @@ export class WarSystem {
 
     // At sea: the ship carries them.
     if (s.aboard !== undefined) return;
+
+    // Sacking a town: house to house, unless someone comes at them.
+    if (s.sackId !== undefined) {
+      // Someone comes at them: they turn and fight it out. Otherwise, on with the plundering.
+      const foe = this.nearestEnemy(s, grid, 1.2);
+      if (foe && foe.foeId === s.id) s.foeId = foe.id;
+      else if (this.sacks.act(s, (o, x, y) => this.moveToward(o, x, y))) return;
+    }
 
     // War over (or our people gone, or they fled): walk home.
     if (!war || war.over || s.routed) {
@@ -2522,7 +2541,7 @@ export class WarSystem {
       if (g.length < f.formationMin) continue;
       const goal = this.sim.village(g[0].goalId);
       if (!goal) continue;
-      const field = this.fieldFor(goal);
+      const field = this.fieldFor(goal, g[0].civId);
       const at = (s: Soldier) => field[Math.floor(s.y) * W + Math.floor(s.x)];
       // The one furthest along leads.
       let lead = g[0];
@@ -2588,7 +2607,7 @@ export class WarSystem {
 
   /** Follow the land toward a village, going round water and mountains. */
   private marchTo(s: Soldier, v: Village): boolean {
-    const field = this.fieldFor(v);
+    const field = this.fieldFor(v, s.civId);
     const { width, height } = this.sim.world;
     const cx = Math.floor(s.x);
     const cy = Math.floor(s.y);
@@ -2623,20 +2642,70 @@ export class WarSystem {
     return { id: -1000 - key, x, y } as Village;
   }
 
-  private fieldFor(v: Village): Int16Array {
-    if (this.fieldsForts !== this.sim.forts.version) {
+  /**
+   * How far every tile is from a town, walking as this nation's army walks: round water, rock and
+   * standing walls, along streets rather than through houses, off the land of towns not in the fight
+   * and well clear of their walls. Soldiers step downhill on it.
+   */
+  private fieldFor(v: Village, civId: number): Int32Array {
+    const nav = this.sim.nav;
+    nav.built(0); // make sure the map of buildings is fresh
+    if (this.fieldsForts !== this.sim.forts.version || this.fieldsNav !== nav.version) {
       this.fields.clear();
       this.fieldsForts = this.sim.forts.version;
+      this.fieldsNav = nav.version;
     }
-    let f = this.fields.get(v.id);
+    const foe = this.enemyOf(civId) ?? v.civId;
+    const key = `${v.id}:${civId}`;
+    let f = this.fields.get(key);
     if (f) return f;
     const { width, height } = this.sim.world;
-    f = new Int16Array(width * height).fill(-1);
+    f = new Int32Array(width * height).fill(-1);
+    const dist = new Float64Array(width * height).fill(Infinity);
     const start = v.y * width + v.x;
-    f[start] = 0;
-    const queue = [start];
-    for (let qi = 0; qi < queue.length; qi++) {
-      const i = queue[qi];
+    dist[start] = 0;
+    const opts = { civId, army: true, foeCivId: foe };
+    // Dijkstra with a binary heap.
+    const hd: number[] = [0];
+    const hi: number[] = [start];
+    const push = (d: number, i: number) => {
+      let k = hd.length;
+      hd.push(d);
+      hi.push(i);
+      while (k > 0) {
+        const p = (k - 1) >> 1;
+        if (hd[p] <= d) break;
+        hd[k] = hd[p];
+        hi[k] = hi[p];
+        k = p;
+      }
+      hd[k] = d;
+      hi[k] = i;
+    };
+    const pop = (): [number, number] => {
+      const top: [number, number] = [hd[0], hi[0]];
+      const ld = hd.pop()!;
+      const li = hi.pop()!;
+      if (hd.length > 0) {
+        let k = 0;
+        for (;;) {
+          let c = 2 * k + 1;
+          if (c >= hd.length) break;
+          if (c + 1 < hd.length && hd[c + 1] < hd[c]) c++;
+          if (hd[c] >= ld) break;
+          hd[k] = hd[c];
+          hi[k] = hi[c];
+          k = c;
+        }
+        hd[k] = ld;
+        hi[k] = li;
+      }
+      return top;
+    };
+    while (hd.length > 0) {
+      const [d, i] = pop();
+      if (d > dist[i]) continue;
+      f[i] = Math.round(d * 4);
       const x = i % width;
       const y = Math.floor(i / width);
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
@@ -2644,12 +2713,17 @@ export class WarSystem {
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
         const ni = ny * width + nx;
-        if (f[ni] >= 0 || !walkable(this.sim.world, nx, ny) || this.sim.forts.solid(nx, ny)) continue;
-        f[ni] = f[i] + 1;
-        queue.push(ni);
+        // The cost of the tile being left (walking toward the town, it is the one stepped from).
+        const c = nav.cost(ni, opts);
+        if (c === Infinity) continue;
+        const nd = d + c;
+        if (nd < dist[ni]) {
+          dist[ni] = nd;
+          push(nd, ni);
+        }
       }
     }
-    this.fields.set(v.id, f);
+    this.fields.set(key, f);
     return f;
   }
 
@@ -2756,6 +2830,8 @@ export class WarSystem {
       if (war.over) continue;
       const target = sim.village(war.targetId);
       if (!target) continue;
+      // Being sacked: the siege is over, the plundering under way.
+      if (this.sacks.of(target)) continue;
       // Cut off with empty granaries, a town holds out a few months, then gives in.
       // Only an army big enough to hold the roads against the garrison really cuts a town off.
       const fort = this.standingFort(target);
@@ -2943,12 +3019,15 @@ export class WarSystem {
     const loser = sim.civ(war.defenderId);
     if (!winner || !loser) return;
     if (war.raid) {
-      this.sack(war, v, winner);
+      // The raiders break in and go through the town house by house; the war ends when they are done.
+      if (!this.sacks.begin(war.id, v, winner.id, true, CONFIG.war.raids.lootShare, this.soldiers)) this.sack(war, v, winner);
       return;
     }
-    // A town that opens its gates on terms is spared the sack and the torch.
-    const sacked = terms ? 0 : Math.floor(v.population * CONFIG.war.sackedShare);
-    if (!terms) this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
+    // A town that opens its gates on terms is spared the sack and the torch. Otherwise the soldiers
+    // go through it house by house, killing, plundering and burning, and haul the plunder home.
+    const sacking = !terms && !!this.sacks.begin(war.id, v, winner.id, false, CONFIG.war.sack.conquestLootShare, this.soldiers);
+    const sacked = terms || sacking ? 0 : Math.floor(v.population * CONFIG.war.sackedShare);
+    if (!terms && !sacking) this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
     // A timber keep often goes up in flames with the town; the work on a new one is lost.
     v.keepWork = 0;
     if (v.keepLevel === 1 && sim.rng.chance(CONFIG.keep.burnChance)) v.keepLevel = 0;
@@ -2987,7 +3066,15 @@ export class WarSystem {
     this.endWar(war, 'conquest');
   }
 
-  /** A raid's end: the raiders loot the stores and the purse, burn much of the town, and march home. */
+  /** A raid's sack is over: the war ends and the raiders march home. */
+  sackDone(warId: number, v: Village | null, killed: number, taken: number): void {
+    const war = this.wars.find((w) => w.id === warId);
+    if (!war || war.over) return;
+    if (v) this.sim.emit({ kind: 'villageRaided', tick: this.sim.tick, villageName: v.name, raider: this.sim.civ(war.attackerId)?.name ?? '?', victim: this.sim.civ(war.defenderId)?.name ?? '?', killed, loot: Math.round(taken) });
+    this.endWar(war, 'raided');
+  }
+
+  /** A raid's end, when no sack can be held: the raiders loot the stores and the purse, burn much of the town, and march home. */
   private sack(war: War, v: Village, raider: Civ): void {
     const sim = this.sim;
     const r = CONFIG.war.raids;
@@ -3088,9 +3175,10 @@ export class WarSystem {
   }
 
   forgetVillage(id: number): void {
-    this.fields.delete(id);
+    for (const k of [...this.fields.keys()]) if (k.startsWith(`${id}:`)) this.fields.delete(k);
     this.siege.delete(id);
     this.kits.delete(id);
+    this.sacks.forgetVillage(id);
   }
 }
 

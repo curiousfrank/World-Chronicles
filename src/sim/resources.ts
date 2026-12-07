@@ -146,7 +146,14 @@ export class ResourceSystem {
   /** Known, unspent deposits on a village's land. */
   depositsOf(v: Village): Deposit[] {
     const W = this.sim.world.width;
-    return this.deposits.filter((d) => d.found && d.spentTick < 0 && this.sim.owner[d.y * W + d.x] === v.id);
+    // Its own, and unclaimed ones a short way past its border: digging one there pushes the border out to it.
+    const reach = v.claimRadius + CONFIG.resources.woodReachTiles;
+    return this.deposits.filter((d) => {
+      if (!d.found || d.spentTick >= 0) return false;
+      const o = this.sim.owner[d.y * W + d.x];
+      if (o === v.id) return true;
+      return o === 0 && Math.hypot(d.x - v.x, d.y - v.y) <= reach && sameLand(this.sim.world, v.x, v.y, d.x, d.y);
+    });
   }
 
   crew(v: Village): Crew {
@@ -268,7 +275,11 @@ export class ResourceSystem {
     const woodHaul = woodSites.length > 0 ? woodSites.reduce((a, [, h]) => a + h, 0) / woodSites.length : 1;
     const cut = (crew.wood * r.yieldPerWorker.wood * camp * this.toolGain(v) * woodHaul) / months;
     v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + cut);
-    this.fell(this.forestTilesOf(v), v.x, v.y, cut);
+    // The trees nearest the camps come down first (by hand, nearest the town).
+    const camps = this.sim.buildings.peek(v)?.campAt ?? [];
+    const W = this.sim.world.width;
+    if (camps.length === 0) this.fell(this.forestTilesOf(v), v.x, v.y, cut);
+    else for (const t of camps) this.fell(this.forestTilesOf(v), t % W, Math.floor(t / W), cut / camps.length);
     for (const [id, n] of crew.sites) {
       const d = this.deposit(id)!;
       // Better tools from the smithy; a smelter gets more iron out of the same ore.
@@ -310,8 +321,9 @@ export class ResourceSystem {
   cap(v: Village, g: Good): number {
     const r = CONFIG.resources;
     // A storehouse holds more of everything, and more again each time it is enlarged.
-    const house = 1 + CONFIG.buildings.storehouseExtraPerLevel * this.sim.buildings.level(v, 'storehouse') + CONFIG.works.warehouseCap * this.sim.buildings.gain(v, 'warehouse');
-    return (r.storeBase[g] + v.population * r.storePerPerson[g]) * house;
+    const B = this.sim.buildings;
+    const house = 1 + CONFIG.buildings.storehouseExtraPerLevel * Math.min(CONFIG.storage.bonusLevels, B.level(v, 'storehouse')) + CONFIG.works.warehouseCap * B.gain(v, 'warehouse');
+    return (r.storeBase[g] + Math.min(v.population, B.goodsRoom(v)) * r.storePerPerson[g]) * house;
   }
 
   /**
