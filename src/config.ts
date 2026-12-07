@@ -234,10 +234,12 @@ export const CONFIG = {
       bakery: 3, fishery: 4, smokehouse: 2, orchard: 3, dairy: 3, brewery: 3,
       sawmill: 3, kiln: 3, charcoal: 2, smelter: 4, smithy: 3, forge: 4, armourer: 3, weaponsmith: 3, fletcher: 2,
       weaver: 3, tannery: 3, warehouse: 2, inn: 3, mint: 3,
-      library: 3, chapel: 2, church: 4, bathhouse: 2, apothecary: 2, hospital: 5, garden: 2, festival: 2,
+      library: 3, chapel: 2, church: 4, bathhouse: 2, apothecary: 2, hospital: 5, garden: 2, festival: 2, fair: 3, arena: 4,
       barracks: 3, stable: 3, range: 2, yard: 2, armoury: 2, tourney: 3,
     } as Partial<Record<string, number>>,
     minPeopleFactor: 1,
+    // Buildings that cover more than one tile: width x depth in tiles (odd numbers, centred on the spot).
+    footprint: { arena: [7, 5], fair: [3, 3], yard: [5, 3] } as Partial<Record<string, [number, number]>>,
     edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
     builderShareOnWorks: 0.8, // while a building goes up, this share of the builders work on it (as well as on huts)
     campBonus: 0.5, // woodcutters' camp: this much more wood
@@ -388,6 +390,8 @@ export const CONFIG = {
     rangeHit: 0.05,
     yardHit: 0.03, // everyone raised here
     yardXp: 20,
+    yardDrillXp: 4, // each year, veterans at home and soldiers on guard drill in the training ground and gain this much...
+    yardDrillMaxXp: 15, // ...up to here (rank 3): the higher ranks are only won in battle
     barracksHp: 1,
     barracksXp: 15,
     stableHp: 2, // riders raised here
@@ -408,6 +412,10 @@ export const CONFIG = {
     statueMood: 3,
     festivalMood: 3,
     festivalFood: 0.02, // share of what people eat spent on feasts
+    fairMood: 3,
+    arenaMood: 4, // jousts and horse races in the arena
+    fairBirths: 0.2, // a fairground: this many more children born (at full staff)
+    fairFood: 0.01, // share of what people eat spent at the fair
     bathhouseMood: 1,
     // Plague: a big crowded town may catch it, and traders carry it from town to town.
     plagueFrom: 150, // towns smaller than this rarely catch it
@@ -902,6 +910,8 @@ export const CONFIG = {
     regrowPerYear: 2, // (the original rate) a forest tile thickens again this much a year, up to the full amount
     regrowAfterYears: 40, // a felled tile nobody lives on turns back to forest after about this long...
     regrowChancePerYear: 0.03, // ...with this chance each year once it has been that long
+    replantYears: 8, // on a town's own land, felled ground nobody builds or farms on is replanted as a woodlot: it grows back after this long...
+    replantChancePerYear: 0.2, // ...with this chance each year
   },
 
   // Who knows of whom: nobody knows of a town until their people have been near it.

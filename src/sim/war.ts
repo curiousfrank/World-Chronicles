@@ -307,6 +307,7 @@ export class WarSystem {
     const w = CONFIG.war;
     this.yearlyHeroes();
     this.navy.yearly();
+    this.drill();
     // Old wars end in a truce if they drag on.
     for (const war of this.wars) {
       if (!war.over && sim.tick - war.startTick >= w.maxWarYears * CONFIG.time.ticksPerYear) this.endWar(war, 'truce');
@@ -1356,6 +1357,31 @@ export class WarSystem {
 
   /** Veterans home from the wars, by village: their experience, for the next levy. */
   private vets = new Map<number, number[]>();
+
+  /** Once a year: veterans at home, and soldiers on guard there, drill in the town's training ground. */
+  private drill(): void {
+    const E = CONFIG.works;
+    const B = this.sim.buildings;
+    const gain = (vid: number) => {
+      const v = this.sim.village(vid);
+      return v ? E.yardDrillXp * Math.min(1.5, B.gain(v, 'yard')) : 0;
+    };
+    for (const [vid, vets] of this.vets) {
+      const n = gain(vid);
+      if (n > 0) for (let i = 0; i < vets.length; i++) vets[i] = Math.max(vets[i], Math.min(E.yardDrillMaxXp, vets[i] + n));
+    }
+    for (const s of this.soldiers) {
+      if (s.state !== 'guard' || s.hp <= 0) continue;
+      const n = gain(s.homeId);
+      if (n <= 0 || (s.xp ?? 0) >= E.yardDrillMaxXp) continue;
+      s.xp = Math.min(E.yardDrillMaxXp, (s.xp ?? 0) + n);
+      const l = this.levelFor(s.xp);
+      if (l > (s.level ?? 0)) {
+        s.hp += (l - (s.level ?? 0)) * CONFIG.troops.xp.hpPerLevel;
+        s.level = l;
+      }
+    }
+  }
 
   /** The most seasoned veteran at home answers the call first. */
   private enlistVeteran(s: Soldier, v: Village): void {

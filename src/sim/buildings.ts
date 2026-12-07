@@ -14,7 +14,10 @@ import type { TechId } from './tech';
 import type { Good } from './resources';
 import { campHasWoods, claimed, newCampSpot, ownSpot, pastureSpot, shipyardSpot } from './sites';
 import { reserveLot } from './town';
-import { touchClaims } from './claims';
+import { footprintTiles, touchClaims } from './claims';
+import { houseTiles, townSpread } from './town';
+import { sameLand } from './land';
+import { walkable } from './world';
 import { pairKey } from './war';
 
 export type BuildingId =
@@ -28,7 +31,7 @@ export type BuildingId =
   // Trade and money
   | 'warehouse' | 'inn' | 'mint'
   // Faith, health and the good life
-  | 'library' | 'chapel' | 'church' | 'well' | 'bathhouse' | 'apothecary' | 'hospital' | 'garden' | 'fountain' | 'statue' | 'festival'
+  | 'library' | 'chapel' | 'church' | 'well' | 'bathhouse' | 'apothecary' | 'hospital' | 'garden' | 'fountain' | 'statue' | 'festival' | 'fair' | 'arena'
   // War
   | 'barracks' | 'stable' | 'range' | 'yard' | 'armoury' | 'tourney'
   // The builders' yard: every town has one, and each size of it works on one more thing at a time.
@@ -105,6 +108,8 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'garden', name: 'gardens', tech: 'farming', cost: { wood: 10 }, work: 15, place: 'town', minPeople: 150 },
   { id: 'fountain', name: 'fountain', tech: 'masonry', cost: { stone: 30 }, work: 25, place: 'square', minPeople: 150, needs: ['well'] },
   { id: 'statue', name: 'statue of a hero', tech: 'masonry', cost: { stone: 40 }, work: 30, place: 'square', minPeople: 200, needs: ['fountain'] },
+  // A fairground: stalls, tents, a maypole and games. People are merrier, and young families settle down to raise children.
+  { id: 'fair', name: 'fairground', tech: 'pottery', cost: { wood: 45, stone: 10 }, work: 35, place: 'edge', minPeople: 160 },
   { id: 'festival', name: 'festival square', tech: 'pottery', cost: { wood: 20, stone: 20 }, work: 25, place: 'town', minPeople: 220, needs: ['market'] },
   // War: soldiers raised here are better trained and better armed.
   { id: 'barracks', name: 'barracks', tech: 'palisades', cost: { wood: 40, stone: 20 }, work: 40, place: 'town', minPeople: 120 },
@@ -113,6 +118,8 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'yard', name: 'training yard', tech: 'bronze', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 120, needs: ['barracks'] },
   { id: 'armoury', name: 'armoury', tech: 'bronze', cost: { stone: 40, wood: 20 }, work: 40, place: 'town', minPeople: 150, needs: ['barracks'] },
   { id: 'tourney', name: 'tournament grounds', tech: 'chivalry', cost: { wood: 60 }, work: 45, place: 'edge', minPeople: 300, needs: ['stable'] },
+  // An arena: tiered stands round a sanded ground, for jousts and horse races. Crowds come to cheer.
+  { id: 'arena', name: 'arena', tech: 'horseback', cost: { wood: 90, stone: 50 }, work: 70, place: 'edge', minPeople: 260, needs: ['stable'] },
   // Given free to every town; enlarging it costs double each time (see costFor).
   { id: 'builders', name: "builders' yard", tech: 'stoneTools', cost: { wood: 30, stone: 15 }, work: 30, place: 'town' },
 ];
@@ -130,7 +137,7 @@ export const CATEGORY: Record<string, Category> = {
   armourer: 'war', weaponsmith: 'war', fletcher: 'war', barracks: 'war', stable: 'war', range: 'war', yard: 'war', armoury: 'war', tourney: 'war',
   weaver: 'cloth', tannery: 'cloth',
   warehouse: 'trade', inn: 'trade', mint: 'trade',
-  brewery: 'mood', chapel: 'mood', church: 'mood', garden: 'mood', fountain: 'mood', statue: 'mood', festival: 'mood',
+  brewery: 'mood', chapel: 'mood', church: 'mood', garden: 'mood', fountain: 'mood', statue: 'mood', festival: 'mood', fair: 'mood', arena: 'mood',
   well: 'health', bathhouse: 'health', apothecary: 'health', hospital: 'health',
   library: 'learning',
 };
@@ -139,7 +146,7 @@ export const CATEGORY: Record<string, Category> = {
 export const CIVIC: BuildingId[] = [
   'well', 'library', 'smithy', 'chapel', 'fishery', 'orchard', 'charcoal', 'smokehouse', 'dairy', 'weaver', 'tannery', 'fletcher', 'bakery',
   'smelter', 'sawmill', 'inn', 'barracks', 'kiln', 'range', 'stable', 'apothecary', 'brewery', 'garden', 'yard', 'armoury',
-  'fountain', 'bathhouse', 'statue', 'forge', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'festival', 'hospital', 'church', 'tourney',
+  'fountain', 'bathhouse', 'statue', 'forge', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'fair', 'festival', 'hospital', 'church', 'tourney', 'arena',
 ];
 const BY_ID = new Map(BUILDINGS.map((b) => [b.id, b]));
 export function buildingType(id: BuildingId): BuildingType {
@@ -516,7 +523,7 @@ export class BuildingSystem {
     return (
       W.chapelMood * g('chapel') + W.churchMood * g('church') + W.gardenMood * g('garden') + W.fountainMood * g('fountain') +
       W.statueMood * g('statue') + W.festivalMood * g('festival') + W.bathhouseMood * g('bathhouse') + W.breweryMood * g('brewery') +
-      W.tourneyMood * g('tourney')
+      W.tourneyMood * g('tourney') + W.fairMood * g('fair') + W.arenaMood * g('arena')
     );
   }
 
@@ -596,9 +603,45 @@ export class BuildingSystem {
     if (t.id === 'fishery') return ownSpot(sim, v, 'fishery');
     if (t.id === 'windmill' || t.id === 'lodge') return ownSpot(sim, v, t.id) ?? reserveLot(sim, v, CONFIG.buildings.edgeLots);
     if (t.place === 'square') return this.squareSpot(v);
+    if (CONFIG.buildings.footprint[t.id]) return this.areaSpot(v, t.id);
     // The granary, market and storehouse stand in town like the newer halls and workshops.
     const place = t.place ?? 'town';
     return reserveLot(sim, v, place === 'edge' ? CONFIG.buildings.edgeLots : 0);
+  }
+
+  /**
+   * Open ground for a building that covers a block of tiles (an arena, a fairground): just past the houses,
+   * every tile dry, free, the town's own or nobody's, and clear of foreign borders. Null if there is no room.
+   */
+  private areaSpot(v: Village, id: BuildingId): [number, number] | null {
+    const sim = this.sim;
+    const W = sim.world.width;
+    const taken = claimed(sim);
+    const houses = houseTiles(sim, v);
+    const edge = townSpread(sim, v) + 1;
+    const [fw, fh] = CONFIG.buildings.footprint[id]!;
+    const R = Math.ceil(edge) + 10;
+    let best: [number, number] | null = null;
+    let bd = Infinity;
+    for (let cy = v.y - R; cy <= v.y + R; cy++) {
+      for (let cx = v.x - R; cx <= v.x + R; cx++) {
+        const d = Math.hypot(cx - v.x, cy - v.y);
+        if (d < edge + Math.max(fw, fh) / 2 || d >= bd) continue;
+        const p: [number, number] = [cx + 0.5, cy + 0.5];
+        const tiles = footprintTiles(sim, id, p);
+        if (tiles.length !== fw * fh) continue;
+        const ok = tiles.every((i) => {
+          const x = i % W;
+          const y = Math.floor(i / W);
+          const o = sim.owner[i];
+          return walkable(sim.world, x, y) && !taken.has(i) && !houses.has(i) && (o === 0 || o === v.id) && !sim.nearForeign(v.civId, i) && sameLand(sim.world, v.x, v.y, x, y);
+        });
+        if (!ok) continue;
+        best = p;
+        bd = d;
+      }
+    }
+    return best;
   }
 
   /** A quarter of the square for a well, fountain or statue, clear of the flag in the middle. */

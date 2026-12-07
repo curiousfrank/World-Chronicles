@@ -11,6 +11,21 @@
 //    new looks for a tile that is in neither.
 
 import type { Sim } from './sim';
+import { CONFIG } from '../config';
+
+/** Every tile a building covers: one for most, a block of them for an arena or a fairground. */
+export function footprintTiles(sim: Sim, id: string, p: [number, number]): number[] {
+  const W = sim.world.width;
+  const f = CONFIG.buildings.footprint[id];
+  const cx = Math.floor(p[0]);
+  const cy = Math.floor(p[1]);
+  if (!f) return [cy * W + cx];
+  const out: number[] = [];
+  const hx = (f[0] - 1) / 2;
+  const hy = (f[1] - 1) / 2;
+  for (let y = cy - hy; y <= cy + hy; y++) for (let x = cx - hx; x <= cx + hx; x++) if (x >= 0 && y >= 0 && x < W && y < sim.world.height) out.push(y * W + x);
+  return out;
+}
 
 export type Claim = 'wall' | 'building' | 'pit' | 'house' | 'field' | 'pen' | 'camp' | 'square' | 'yard';
 
@@ -52,7 +67,7 @@ export function structures(sim: Sim): Map<number, Claim> {
     for (const [id, p] of w.spots) {
       // Well, fountain and statue stand in the square itself, which is no lot.
       if (id === 'well' || id === 'fountain' || id === 'statue') continue;
-      m.set(tileOf(sim, p), 'building');
+      for (const t of footprintTiles(sim, id, p)) m.set(t, 'building');
     }
     for (const d of w.pits) {
       const dep = sim.resources.deposit(d);

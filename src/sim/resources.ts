@@ -10,7 +10,7 @@ import { CONFIG } from '../config';
 import { Rng } from './rng';
 import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
-import { CAMP_ID_BASE, storeSpot, workSites } from './sites';
+import { CAMP_ID_BASE, claimed, storeSpot, workSites } from './sites';
 import { sameLand } from './land';
 
 export type Ore = 'stone' | 'iron' | 'gold' | 'silver' | 'copper' | 'coal';
@@ -222,9 +222,13 @@ export class ResourceSystem {
     for (let i = 0; i < world.tiles.length; i++) {
       if (world.tiles[i] === Tile.Forest && world.wood[i] < f.woodPerTile) world.wood[i] = Math.min(f.woodPerTile, world.wood[i] + f.regrowPerYear);
     }
+    const used = claimed(this.sim);
     for (const [i, t] of this.felledTick) {
-      if (this.sim.owner[i] !== 0 || world.tiles[i] !== Tile.Grassland) continue;
-      if (this.sim.tick - t < f.regrowAfterYears * CONFIG.time.ticksPerYear || !this.rng.chance(f.regrowChancePerYear)) continue;
+      if (world.tiles[i] !== Tile.Grassland || used.has(i)) continue;
+      // A town replants the cut-over ground it holds and doesn't use as woodlots; wild land takes far longer to come back.
+      const own = this.sim.owner[i] !== 0;
+      const years = own ? f.replantYears : f.regrowAfterYears;
+      if (this.sim.tick - t < years * CONFIG.time.ticksPerYear || !this.rng.chance(own ? f.replantChancePerYear : f.regrowChancePerYear)) continue;
       world.tiles[i] = Tile.Forest;
       world.wood[i] = f.woodPerTile * 0.3;
       world.felled![i] = 0;

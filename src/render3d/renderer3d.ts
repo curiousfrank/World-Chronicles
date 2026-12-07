@@ -18,7 +18,7 @@ import { stageOf, type DamageStage } from '../sim/fire';
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
-import { addAnimal, addFigure, addMule, figureScale, HAIR_COLOURS, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
+import { addAnimal, addFigure, addMule, figureScale, HAIR_COLOURS, ORE_COLOR, type Figure3DOpts, type Mood3D, type Role3D } from './figures3d';
 import { civicSpots, fieldTiles, pastureSpot, resetSites, shipyardSpot, storeSpot, workSites } from '../sim/sites';
 import { CIVIC, type BuildingId } from '../sim/buildings';
 import type { TroopClass } from '../sim/war';
@@ -142,6 +142,7 @@ const TIMBER = rgb('#5b3a20');
 const SHUTTER = rgb('#4f6b3a');
 const SHINGLE = rgb('#8a5236');
 const TILE_RED = rgb('#a8452f');
+const CROWD_HEX = ['#c8463a', '#3a6fb8', '#e8c040', '#6e9a4a', '#e8e2d6', '#8a5aa8'];
 const SHINGLE_DARK = rgb('#6f3f2a');
 const HIT_RED = rgb('#ff2a1a');
 const TROOP_ROLE: Record<TroopClass, Role3D> = { spear: 'soldier', archer: 'archer', sword: 'swordsman', pike: 'pikeman', crossbow: 'crossbowman', horse: 'horseman', knight: 'knight', militia: 'militia' };
@@ -1914,7 +1915,11 @@ export class Renderer3D {
       if (!works.built.has(id)) continue;
       const spot = this.buildingSpot(sim, vil, id, sites);
       if (!spot || !this.onScreen(spot[0], spot[1], 4)) continue;
-      this.addWorkshop(id, spot[0], this.groundAt(spot[0], spot[1]), spot[1], vil, sim.buildings.level(vil, id));
+      // A building over many tiles stands level with the highest of them, so the ground doesn't poke through its floor.
+      const fp = CONFIG.buildings.footprint[id];
+      let gy = this.groundAt(spot[0], spot[1]);
+      if (fp) for (const ox of [-fp[0] / 2, 0, fp[0] / 2]) for (const oz of [-fp[1] / 2, 0, fp[1] / 2]) gy = Math.max(gy, this.groundAt(spot[0] + ox * 0.95, spot[1] + oz * 0.95));
+      this.addWorkshop(id, spot[0], gy, spot[1], vil, sim.buildings.level(vil, id));
     }
     // Something under construction: a timber frame and a heap of materials.
     for (const p of works.projects) {
@@ -1960,12 +1965,14 @@ export class Renderer3D {
       case 'bakery': {
         // Two great domed clay ovens in front of a small thatched bakehouse, a woodpile and flour sacks.
         house(x, z - 0.2, 0.44, 0.24, 0.22, WALL, THATCH);
+        b.box(x + 0.14, g + 0.44, z - 0.24, 0.08, 0.2, 0.08, STONE_DARK);
+        smoke(x + 0.14, g + 0.56, z - 0.24, 4);
         for (const ox of [-0.16, 0.16]) {
           b.box(x + ox, g + 0.07, z + 0.14, 0.24, 0.14, 0.22, CLAY);
           b.box(x + ox, g + 0.17, z + 0.14, 0.16, 0.07, 0.15, CLAY);
           b.box(x + ox, g + 0.22, z + 0.14, 0.08, 0.04, 0.08, CLAY);
           this.glow.box(x + ox, g + 0.07, z + 0.255, 0.08, 0.07, 0.01, FIRE_ORANGE);
-          smoke(x + ox, g + 0.26, z + 0.14, 2);
+          smoke(x + ox, g + 0.26, z + 0.14, 4);
         }
         for (let k = 0; k < 3; k++) b.box(x + 0.4, g + 0.03 + k * 0.05, z - 0.05, 0.08, 0.05, 0.3, k % 2 ? LOG : LOG_DARK);
         for (let k = 0; k < 3; k++) b.box(x - 0.38, g + 0.05, z - 0.1 + k * 0.11, 0.09, 0.1, 0.08, rgb('#e8dcc0'));
@@ -1988,7 +1995,13 @@ export class Renderer3D {
           b.box(x - 0.08, g + 0.04 + k * 0.06, z, w, 0.06, 0.34 - ((k + 1) % 2) * 0.02, k % 2 ? LOG : LOG_DARK);
         }
         for (let k = 0; k < 4; k++) b.box(x - 0.08, g + 0.3 + k * 0.07, z, 0.4 - k * 0.1, 0.07, 0.4 - k * 0.1, SHINGLE_DARK);
-        smoke(x - 0.08, g + 0.6, z, 5);
+        // Thick smoke billowing from the vent, and wisps leaking out between the logs.
+        for (let j = 0; j < 7; j++) {
+          const p = (t * 0.25 + j / 7 + x * 0.37) % 1;
+          const sz = 0.1 + p * 0.22;
+          b.box(x - 0.08 + Math.sin(p * 5 + z + j) * 0.08 + p * 0.15, g + 0.6 + p * 1.1, z + Math.cos(p * 4 + j) * 0.05, sz, sz, sz, SMOKE);
+        }
+        for (const ox of [-0.2, 0.06]) smoke(x + ox, g + 0.22, z + 0.17, 2);
         b.box(x - 0.08, g + 0.12, z + 0.175, 0.08, 0.16, 0.005, DOOR);
         b.box(x + 0.26, g + 0.26, z, 0.02, 0.02, 0.36, POLE);
         for (const pz of [-0.16, 0.16]) b.box(x + 0.26, g + 0.13, z + pz, 0.02, 0.26, 0.02, POLE);
@@ -2196,7 +2209,9 @@ export class Renderer3D {
         b.box(x, g + 0.68, z, 0.68, 0.08, 0.26, SHINGLE);
         b.box(x, g + 0.74, z, 0.7, 0.04, 0.08, SHINGLE_DARK);
         b.box(x - 0.2, g + 0.78, z - 0.1, 0.08, 0.2, 0.08, STONE_DARK);
-        smoke(x - 0.2, g + 0.9, z - 0.1, 2);
+        smoke(x - 0.2, g + 0.9, z - 0.1, 4);
+        b.box(x + 0.2, g + 0.78, z + 0.1, 0.07, 0.16, 0.07, STONE_DARK);
+        smoke(x + 0.2, g + 0.88, z + 0.1, 3);
         // The stable lean-to on the side, a trough, the sign on its bracket, a lantern.
         b.box(x + 0.4, g + 0.24, z, 0.16, 0.03, 0.4, THATCH);
         for (const pz of [-0.18, 0.18]) b.box(x + 0.46, g + 0.11, z + pz, 0.03, 0.22, 0.03, POLE);
@@ -2374,17 +2389,173 @@ export class Renderer3D {
           b.box(tx, g + 0.04, z + 0.3, 0.03, 0.08, 0.03, POLE);
         }
         break;
-      case 'yard':
-        for (const [ox, oz, w, d] of [[0, -0.42, 0.84, 0.03], [0, 0.42, 0.84, 0.03], [-0.42, 0, 0.03, 0.84], [0.42, 0, 0.03, 0.84]] as [number, number, number, number][]) b.box(x + ox, g + 0.08, z + oz, w, 0.04, d, POLE);
-        b.box(x, g + 0.008, z, 0.82, 0.016, 0.82, DUST);
-        // Straw dummies to hit.
+      case 'yard': {
+        // A training ground of beaten earth inside a rail: pairs sparring, a line of spearmen drilling at a sergeant's call,
+        // archers loosing at butts at the far end, straw dummies and a weapon rack.
+        const HX = 2.4;
+        const HZ = 1.4;
+        b.box(x, g + 0.008, z, 2 * HX, 0.016, 2 * HZ, DUST);
+        for (const sz of [-1, 1]) b.box(x, g + 0.08, z + sz * HZ, 2 * HX, 0.03, 0.03, POLE);
+        for (const sx of [-1, 1]) b.box(x + sx * HX, g + 0.08, z, 0.03, 0.03, 2 * HZ, POLE);
+        for (let k = 0; k <= 12; k++) for (const sz of [-1, 1]) b.box(x - HX + (k * 2 * HX) / 12, g + 0.06, z + sz * HZ, 0.03, 0.12, 0.03, POLE);
+        const s = this.figSize('soldier');
+        const col = vil.color;
+        const fig = (fx: number, fz: number, yaw: number, role: Role3D, o: Partial<Figure3DOpts> = {}) =>
+          addFigure(b, fx, g, fz, yaw, s, col, { role, moving: false, phase: t * 6 + fx * 3 + fz, metal: 1, ...o });
+        // Sparring pairs, trading blows.
+        for (let k = 0; k < 3; k++) {
+          const px = x - 1.6 + k * 0.7;
+          const pz = z - 0.6;
+          const swing = Math.sin(t * 5 + k * 2);
+          fig(px - 0.16, pz, Math.PI / 2, 'swordsman', { combat: { thrust: swing, guard: Math.max(0, -swing), sway: Math.sin(t * 3 + k) * 0.5 }, working: true });
+          fig(px + 0.16, pz, -Math.PI / 2, k === 1 ? 'pikeman' : 'swordsman', { combat: { thrust: -swing, guard: Math.max(0, swing), sway: Math.cos(t * 3 + k) * 0.5 }, working: true });
+        }
+        // A line of spearmen thrusting together on the sergeant's count.
+        const beat = Math.sin(t * 3) > 0 ? 1 : -1;
+        for (let k = 0; k < 5; k++) fig(x - 1.6 + k * 0.3, z + 0.5, Math.PI, 'soldier', { combat: { thrust: beat, guard: 0.3, sway: 0 } });
+        fig(x - 1.0, z + 1.0, 0, 'warchief', { metal: 2 });
+        // Straw dummies, struck by a recruit.
         for (let k = 0; k < 2; k++) {
-          const dx = x - 0.18 + k * 0.36;
-          b.box(dx, g + 0.12, z, 0.03, 0.24, 0.03, POLE);
-          b.box(dx, g + 0.2, z, 0.12, 0.1, 0.06, THATCH);
-          b.box(dx, g + 0.28, z, 0.06, 0.06, 0.06, THATCH_DARK);
+          const dx = x + 0.4 + k * 0.5;
+          const dz = z + 0.5;
+          b.box(dx, g + 0.12, dz, 0.03, 0.24, 0.03, POLE);
+          b.box(dx, g + 0.2, dz, 0.12, 0.1, 0.06, THATCH);
+          b.box(dx, g + 0.28, dz, 0.06, 0.06, 0.06, THATCH_DARK);
+          fig(dx, dz + 0.22, Math.PI, 'militia', { working: true, combat: { thrust: Math.sin(t * 6 + k), guard: 0, sway: 0 } });
+        }
+        // Archers at their mark, loosing at butts at the far end; an arrow in flight now and then.
+        for (let k = 0; k < 3; k++) {
+          const az = z - 0.9 + k * 0.45;
+          fig(x + 0.9, az, Math.PI / 2, 'archer', { working: true });
+          b.box(x + 2.15, g + 0.18, az, 0.05, 0.3, 0.26, rgb('#d8bf6a'));
+          b.box(x + 2.12, g + 0.2, az, 0.01, 0.16, 0.16, rgb('#f4efe2'));
+          b.box(x + 2.115, g + 0.2, az, 0.01, 0.08, 0.08, rgb('#b8322a'));
+          const f = (t * 0.9 + k * 0.33) % 1;
+          b.box(x + 1.0 + f * 1.1, g + 0.22 + Math.sin(f * Math.PI) * 0.08, az, 0.12, 0.012, 0.012, ARROW_SHAFT);
+        }
+        // A rack of practice weapons and a water butt.
+        b.box(x - 2.1, g + 0.18, z + 0.9, 0.03, 0.03, 0.5, POLE);
+        for (let k = 0; k < 6; k++) b.box(x - 2.1, g + 0.16, z + 0.7 + k * 0.08, 0.012, 0.32, 0.012, k % 2 ? LOG : IRON);
+        b.box(x - 2.1, g + 0.07, z + 0.4, 0.12, 0.14, 0.12, BARREL);
+        break;
+      }
+      case 'arena': {
+        // Sanded ground inside a low rail, tiered stands down both long sides packed with cheering people,
+        // a canopied box for the lord, banners. By turns a joust down the tilt, or a horse race round the rail.
+        const L = 3.2;
+        const Dz = 1.4;
+        b.box(x, g + 0.01, z, 2 * L, 0.02, 2 * Dz, rgb('#d8c08a'));
+        for (const sz of [-1, 1]) b.box(x, g + 0.05, z + sz * Dz, 2 * L, 0.04, 0.02, PLANK);
+        for (const sx of [-1, 1]) b.box(x + sx * L, g + 0.05, z, 0.02, 0.04, 2 * Dz, PLANK);
+        // The stands: three tiers on each long side.
+        // Spectators in bright clothes.
+        for (const side of [-1, 1]) {
+          for (let tier = 0; tier < 3; tier++) {
+            const tz = z + side * (Dz + 0.12 + tier * 0.22);
+            const ty = 0.06 + tier * 0.1;
+            b.box(x, g + ty / 2, tz, 2 * L - 0.1, ty, 0.22, tier % 2 ? PLANK_DARK : PLANK);
+            // A bench along the back of each tier.
+            b.box(x, g + ty + 0.025, tz + side * 0.06, 2 * L - 0.1, 0.05, 0.08, LOG_DARK);
+            // The crowd on this tier: bobbing up and down, arms raised when they cheer.
+            // The crowd, seated on the benches; now and then one leaps up to cheer, arms in the air.
+            const fs = this.figSize('idle');
+            for (let k = 0; k < 22; k++) {
+              const px = x - L + 0.2 + k * 0.28 + (tier % 2) * 0.12;
+              if (px > x + L - 0.15) break;
+              const cheer = Math.sin(t * 2.2 + k * 1.7 + tier * 2.3 + side * 0.9);
+              const up = cheer > 0.55;
+              const hop = up ? Math.abs(Math.sin(t * 9 + k)) * 0.03 : 0;
+              const yaw = side > 0 ? Math.PI : 0;
+              addFigure(b, px, g + ty + (up ? 0 : -fs * 0.22) + hop, tz + side * 0.04, yaw, fs * (up ? 1 : 0.85), CROWD_HEX[(k + tier * 2 + (side > 0 ? 3 : 0)) % CROWD_HEX.length], { role: (k + tier) % 5 === 0 ? 'child' : 'idle', moving: false, phase: k, working: up, face: up ? 'happy' : undefined, female: (k * 7 + tier) % 3 === 0 });
+              if (up) for (const ax of [-1, 1]) {
+                const [hx, hy, hz] = this.local(px, g + ty + hop, tz + side * 0.04, yaw, fs, ax * 0.2, 0.95, 0);
+                b.box(hx, hy, hz, 0.07 * fs, 0.25 * fs, 0.07 * fs, rgb('#e0b48a'));
+              }
+            }
+          }
+          // A banner at each end of the stand.
+          for (const ex of [-1, 1]) {
+            b.box(x + ex * (L - 0.04), g + 0.5, z + side * (Dz + 0.7), 0.03, 1.0, 0.03, POLE);
+            b.box(x + ex * (L - 0.04) + 0.08, g + 0.88, z + side * (Dz + 0.7), 0.16, 0.2, 0.005, ex > 0 ? flag : GOLD);
+          }
+        }
+        // The lord's box in the middle of the far stand, under a striped canopy.
+        b.box(x, g + 0.62, z - (Dz + 0.4), 0.8, 0.04, 0.7, flag);
+        for (const ox of [-0.38, 0.38]) for (const oz of [0.05, 0.7]) b.box(x + ox, g + 0.31, z - Dz - oz, 0.03, 0.62, 0.03, POLE);
+        const joust = Math.floor(t / 25) % 2 === 0;
+        const s = this.figSize('knight');
+        const hs = s * 1.25;
+        const rider = (rx: number, rz: number, yaw: number, kind: 'knight' | 'horseman', color: string, phase: number, seed: number) => {
+          addAnimal(b, rx, g, rz, yaw, hs, 'horse', phase, true, false, seed);
+          b.part(rx, g, rz, yaw, hs, 0, kind === 'knight' ? 0.5 : 0.66, 0, 0, 0, 0, 0, 0.26, kind === 'knight' ? 0.3 : 0.06, kind === 'knight' ? 0.6 : 0.3, rgb(color));
+          addFigure(b, rx, g + hs * 0.5, rz, yaw, s, color, { role: kind, moving: false, phase });
+        };
+        if (joust) {
+          // The tilt: a long barrier down the middle, a knight on each side charging at the other, lances levelled.
+          b.box(x, g + 0.08, z, 2 * L - 0.8, 0.12, 0.04, flag);
+          const p = Math.sin(t * 0.6);
+          const ax = x - p * (L - 0.5);
+          const bx = x + p * (L - 0.5);
+          const dirA = Math.cos(t * 0.6) >= 0 ? -1 : 1;
+          rider(ax, z - 0.15, dirA > 0 ? Math.PI / 2 : -Math.PI / 2, 'knight', vil.color, t * 9, vil.id);
+          rider(bx, z + 0.15, dirA > 0 ? -Math.PI / 2 : Math.PI / 2, 'knight', '#e8e2d6', t * 9 + 1, vil.id + 1);
+          b.box(ax + dirA * 0.22, g + hs * 0.5 + s * 0.55, z - 0.1, 0.45, 0.02, 0.02, PLANK);
+          b.box(bx - dirA * 0.22, g + hs * 0.5 + s * 0.55, z + 0.1, 0.45, 0.02, 0.02, PLANK);
+          // Squires and heralds at each end of the lists.
+          for (const ex of [-1, 1]) addFigure(b, x + ex * (L - 0.2), g, z + ex * 0.5, ex > 0 ? -Math.PI / 2 : Math.PI / 2, s, ex > 0 ? '#e8e2d6' : vil.color, { role: 'idle', moving: false, phase: ex });
+        } else {
+          // A horse race round the inside of the rail: three riders, each at their own pace, round a grass island.
+          b.box(x, g + 0.02, z, 2 * L - 1.6, 0.02, 2 * Dz - 1.4, CROP_GREEN);
+          const colors = ['#c8463a', '#3a6fb8', '#e8c040'];
+          for (let k = 0; k < 3; k++) {
+            const a = t * (0.9 + k * 0.07) + k * 0.4;
+            const lane = 0.25 + k * 0.18;
+            const rx = x + Math.cos(a) * (L - lane);
+            const rz = z + Math.sin(a) * (Dz - lane);
+            const vx = -Math.sin(a) * (L - lane);
+            const vz = Math.cos(a) * (Dz - lane);
+            rider(rx, rz, Math.atan2(vx, vz), 'horseman', colors[k], t * 12 + k, vil.id + 5 + k);
+          }
         }
         break;
+      }
+      case 'fair': {
+        // Striped tents and stalls round a maypole hung with ribbons, bunting overhead, children at play.
+        const F = 2.4;
+        const Q = 1.6;
+        const B = (bx: number, by: number, bz: number, w: number, h: number, d: number, c: [number, number, number]) => b.box(x + (bx - x) * F, g + (by - g) * Q, z + (bz - z) * F, w * Q, h * Q, d * Q, c);
+        const stripes = [rgb('#c8463a'), rgb('#e8e2d6'), rgb('#3a6fb8'), rgb('#e8c040')];
+        for (let k = 0; k < 3; k++) {
+          const tx = x - 0.3 + k * 0.3;
+          const tz = z - 0.28;
+          const c = stripes[k % stripes.length];
+          B(tx, g + 0.08, tz, 0.2, 0.16, 0.18, k % 2 ? rgb('#e8e2d6') : c);
+          B(tx, g + 0.19, tz, 0.16, 0.06, 0.14, c);
+          B(tx, g + 0.24, tz, 0.08, 0.05, 0.07, c);
+          B(tx, g + 0.29, tz, 0.012, 0.06, 0.012, POLE);
+          B(tx + 0.01, g + 0.31, tz, 0.04, 0.025, 0.005, flag);
+        }
+        // Two stalls with awnings and goods.
+        for (const sz of [0.06, 0.26]) {
+          B(x - 0.34, g + 0.06, z + sz, 0.14, 0.12, 0.12, PLANK);
+          B(x - 0.32, g + 0.17, z + sz, 0.2, 0.02, 0.16, sz < 0.1 ? AWNING_A : AWNING_B);
+          B(x - 0.34, g + 0.13, z + sz + 0.04, 0.1, 0.03, 0.03, sz < 0.1 ? rgb('#d8a040') : rgb('#a83a3a'));
+        }
+        // The maypole, its ribbons spinning round, and a ring of children dancing.
+        B(x + 0.12, g + 0.3, z + 0.12, 0.03, 0.6, 0.03, rgb('#f4efe2'));
+        B(x + 0.12, g + 0.6, z + 0.12, 0.08, 0.04, 0.08, CROP_GREEN);
+        for (let k = 0; k < 6; k++) {
+          const a = t * 0.8 + (k / 6) * Math.PI * 2;
+          B(x + 0.12 + Math.cos(a) * 0.1, g + 0.42, z + 0.12 + Math.sin(a) * 0.1, 0.012, 0.3, 0.012, stripes[k % 4]);
+          const cx = x + 0.12 + Math.cos(a) * 0.2;
+          const cz = z + 0.12 + Math.sin(a) * 0.2;
+          B(cx, g + 0.04, cz, 0.035, 0.08, 0.035, stripes[(k + 1) % 4]);
+          B(cx, g + 0.1, cz, 0.03, 0.03, 0.03, rgb('#e0b48a'));
+        }
+        // Bunting strung from the pole to the tents.
+        for (let k = 0; k < 5; k++) B(x + 0.12 - k * 0.08, g + 0.5 - k * 0.04, z + 0.12 - k * 0.08, 0.03, 0.03, 0.005, stripes[k % 4]);
+        break;
+      }
       case 'tourney': {
         // The lists: a long tilt barrier, a fence round the field, and striped pavilions.
         for (const [ox, oz, w, d] of [[0, -0.44, 0.9, 0.03], [0, 0.44, 0.9, 0.03], [-0.44, 0, 0.03, 0.9], [0.44, 0, 0.03, 0.9]] as [number, number, number, number][]) b.box(x + ox, g + 0.07, z + oz, w, 0.04, d, PLANK);

@@ -907,7 +907,7 @@ export class Sim {
     const W = CONFIG.works;
     const fields = this.fieldFood(v) * (1 + W.bakery * B.gain(v, 'bakery')) + W.orchard * B.gain(v, 'orchard');
     // The brewery's vats and the festival's feasts take their share.
-    const spent = v.population * e.foodEatenPerPerson * (W.breweryGrain * B.gain(v, 'brewery') + W.festivalFood * B.gain(v, 'festival'));
+    const spent = v.population * e.foodEatenPerPerson * (W.breweryGrain * B.gain(v, 'brewery') + W.festivalFood * B.gain(v, 'festival') + W.fairFood * B.gain(v, 'fair'));
     // Shut in behind the besiegers' lines: no foraging or hunting outside the walls.
     const shut = this.war.cutOff(v) ? 0 : 1;
     return -spent + Math.min(fields + v.landFood * CONFIG.farms.forageShare * shut, workers * e.foodPerWorker) * factor * farming * out + this.animals.hunt(v).food * out * shut + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) * shut - this.animals.fodder(v);
@@ -1069,7 +1069,9 @@ export class Sim {
       const housing = Math.max(1, this.housing(v));
       const crowd = v.population > housing ? Math.max(0, 1 - (v.population / housing - 1) / CONFIG.migration.crowdMax) : 1;
       const cold = this.seasons.cold.has(v.id) ? e.coldBirths : 1;
-      v.birthProgress += (v.population * e.growthPerYear * fed * (1 - lost) * crowd * cold) / months;
+      // A fairground brings young people together: more marriages, more children.
+      const fair = 1 + CONFIG.works.fairBirths * Math.min(1.5, this.buildings.gain(v, 'fair'));
+      v.birthProgress += (v.population * e.growthPerYear * fed * (1 - lost) * crowd * cold * fair) / months;
       const births = Math.min(Math.floor(v.birthProgress), roomFor - v.population);
       if (births > 0) {
         v.population += births;
