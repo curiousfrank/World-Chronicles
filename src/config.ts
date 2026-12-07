@@ -142,7 +142,9 @@ export const CONFIG = {
     reachTiles: 0.6, // and strike when this close
     knockbackTiles: 0.25, // a soldier who is hit is pushed back this far
     stunSubsteps: 1, // and can't act for this many turns
+    bodyTiles: 0.3, // soldiers can't step closer than this to each other: nobody walks through anyone
 
+    siegeOutnumber: 2, // attackers must outnumber defenders near a village this many times over to besiege it
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
     captureShareOfPopulation: 0.5, // months x attackers needed = this x village population
     sackedShare: 0.3, // share of people lost when a village is captured
@@ -234,10 +236,16 @@ export const CONFIG = {
     keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
   },
 
+  // How towns are laid out on the map (drawing only).
+  town: {
+    hutsPerHouse: 4, // one house is drawn for this many of the sim's huts
+    blockLots: 2, // houses per side of a block; a street runs between blocks
+    maxRadius: 7, // a town never spreads further than this many tiles from its square
+  },
+
   voxel: {
     pitchDeg: 38, // how steeply the camera looks down (35 = classic isometric)
-    hutScale: 1.7, // how big huts are drawn
-    hutSpacing: 1.6, // how far apart huts stand (bigger huts need more room)
+    hutScale: 1.15, // how big houses are drawn (1 = about half a tile wide)
     pixelSize: 1, // 1 = full sharpness; 2 or more draws the 3D view chunkier, like pixel art
     figureTiles: 0.42, // height of a grown-up figure, in tiles, when zoomed in
     landHeight: 1, // height of ordinary land, in tiles

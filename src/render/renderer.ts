@@ -25,7 +25,7 @@ const BAND_SPREAD = 0.9; // tiles
 
 /** How far a village's people and huts spread, in tiles. */
 export function villageSpread(huts: number): number {
-  return (1.2 + Math.sqrt(huts) * 0.32) * CONFIG.voxel.hutSpacing;
+  return 1.2 + Math.sqrt(huts) * 0.5;
 }
 
 function shade(hex: string, amt: number): string {
@@ -140,7 +140,7 @@ export class Renderer {
 
     this.actors.update(sim, dtSeconds * this.walkSpeed, perCircle, (vil) => onScreen(vil.x, vil.y));
 
-    for (const vil of sim.villages) this.drawHuts(vil);
+    for (const vil of sim.villages) this.drawHuts(sim, vil);
     for (const vil of sim.villages) this.drawVillage(vil);
     for (const b of sim.bands) {
       const color = b.civId !== null ? sim.civ(b.civId)?.color ?? BAND_COLOR : BAND_COLOR;
@@ -371,7 +371,7 @@ export class Renderer {
   peoplePerCircle = 10;
   circlesDrawn = 0;
 
-  private drawHuts(vil: Village): void {
+  private drawHuts(sim: Sim, vil: Village): void {
     const { ctx, camera } = this;
     const cx = vil.x + 0.5;
     const cy = vil.y + 0.5;
@@ -380,7 +380,7 @@ export class Renderer {
     const size = Math.max(2.5, camera.tilePx * 0.24);
     // The hut being built: a frame of poles that fills in as work goes on.
     if (vil.buildProgress > 0) {
-      const [sx, sy] = this.actors.siteSpot(vil);
+      const [sx, sy] = this.actors.siteSpot(sim, vil);
       const p = camera.worldToScreen(sx, sy);
       const done = Math.min(1, vil.buildProgress / CONFIG.huts.workMonthsPerHut);
       ctx.strokeStyle = '#6b4a2b';

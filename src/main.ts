@@ -3,7 +3,7 @@
 import './style.css';
 import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
-import { villageSpread } from './render/renderer';
+import { townSpread } from './render/town';
 import { Camera3D } from './render3d/camera3d';
 import { Renderer3D } from './render3d/renderer3d';
 import { Toolbar, type Speed, type Tool } from './ui/toolbar';
@@ -117,7 +117,7 @@ function villageAt(wx: number, wy: number): Village | null {
   let bestD = Infinity;
   for (const v of sim.villages) {
     const d = Math.hypot(v.x + 0.5 - wx, v.y + 0.5 - wy);
-    if (d <= villageSpread(v.huts) + 0.6 && d < bestD) {
+    if (d <= townSpread(sim, v) + 0.3 && d < bestD) {
       best = v;
       bestD = d;
     }

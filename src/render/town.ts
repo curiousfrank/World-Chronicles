@@ -1,0 +1,121 @@
+// Town layout: where a village's houses stand, laid out along streets.
+//
+// Drawing only. The sim counts huts; the map shows one house for every few
+// huts, on building lots in blocks of 2x2 with a street between blocks and a
+// square in the middle for the flag. Lots go to the village nearest them, so
+// neighbouring towns don't grow into each other, and never onto water or
+// mountains. The nearest free lots fill first, so a town grows outward.
+
+import { CONFIG } from '../config';
+import type { Sim, Village } from '../sim/sim';
+import { walkable } from '../sim/world';
+
+/** Lots for each village, nearest first, as tile-space centres. */
+const lots = new Map<number, [number, number][]>();
+/** Street and square tiles of each village, with their distance from the square. */
+const streets = new Map<number, [number, number, number][]>();
+let signature = '';
+let checkedTick = -1;
+let checkedSim: Sim | null = null;
+
+/** How many houses a village shows for its huts. */
+export function housesShown(huts: number): number {
+  return huts <= 0 ? 0 : Math.ceil(huts / CONFIG.town.hutsPerHouse);
+}
+
+/** Is this offset from the town centre a street (or the square)? */
+export function isStreet(gx: number, gy: number): boolean {
+  const p = CONFIG.town.blockLots + 1;
+  return ((gx % p) + p) % p === 0 || ((gy % p) + p) % p === 0;
+}
+
+function rebuild(sim: Sim): void {
+  lots.clear();
+  streets.clear();
+  const R = CONFIG.town.maxRadius;
+  const vs = sim.villages;
+  for (const v of vs) {
+    const list: [number, number, number][] = [];
+    const roads: [number, number, number][] = [];
+    for (let gy = -R; gy <= R; gy++) {
+      for (let gx = -R; gx <= R; gx++) {
+        const street = isStreet(gx, gy);
+        const tx = v.x + gx;
+        const ty = v.y + gy;
+        if (!walkable(sim.world, tx, ty)) continue;
+        const d = Math.hypot(gx, gy);
+        if (d > R) continue;
+        // Belongs to the nearest village (ties to the lower id).
+        let mine = true;
+        for (const o of vs) {
+          if (o === v) continue;
+          const od = Math.hypot(o.x - tx, o.y - ty);
+          if (od < d || (od === d && o.id < v.id)) {
+            mine = false;
+            break;
+          }
+        }
+        if (mine && street) roads.push([tx, ty, d]);
+        else if (mine) list.push([tx + 0.5, ty + 0.5, d + ((gx * 7 + gy * 13) & 7) * 0.001]);
+      }
+    }
+    list.sort((a, b) => a[2] - b[2]);
+    lots.set(v.id, list.map(([x, y]) => [x, y]));
+    streets.set(v.id, roads);
+  }
+}
+
+function fresh(sim: Sim): void {
+  if (checkedSim === sim && checkedTick === sim.tick) return;
+  if (checkedSim !== sim) signature = '';
+  checkedSim = sim;
+  checkedTick = sim.tick;
+  let sig = '';
+  for (const v of sim.villages) sig += `${v.id},${v.x},${v.y};`;
+  if (sig !== signature) {
+    signature = sig;
+    rebuild(sim);
+  }
+}
+
+/** All the lots of a village, nearest the square first. */
+export function townLots(sim: Sim, v: Village): [number, number][] {
+  fresh(sim);
+  return lots.get(v.id) ?? [];
+}
+
+/** Where house i of a village stands (falls back to the square if the town is full). */
+export function houseSpot(sim: Sim, v: Village, i: number): [number, number] {
+  const l = townLots(sim, v);
+  if (l.length === 0) return [v.x + 0.5, v.y + 0.5];
+  return l[Math.min(i, l.length - 1)];
+}
+
+/** How many houses actually fit (towns hemmed in by sea or neighbours stop growing outward). */
+export function housesDrawn(sim: Sim, v: Village): number {
+  return Math.min(housesShown(v.huts), townLots(sim, v).length);
+}
+
+/** How far the town reaches from its square, in tiles. */
+export function townSpread(sim: Sim, v: Village): number {
+  const n = housesDrawn(sim, v);
+  if (n === 0) return 1.2;
+  const [x, y] = houseSpot(sim, v, n - 1);
+  return Math.max(1.2, Math.hypot(x - (v.x + 0.5), y - (v.y + 0.5)) + 0.6);
+}
+
+/** Street tiles (tile coordinates) within a distance of the square. */
+export function townStreets(sim: Sim, v: Village, within: number): [number, number][] {
+  fresh(sim);
+  const out: [number, number][] = [];
+  for (const [x, y, d] of streets.get(v.id) ?? []) if (d <= within) out.push([x, y]);
+  return out;
+}
+
+/** Forget everything (a new world). */
+export function resetTowns(): void {
+  lots.clear();
+  streets.clear();
+  signature = '';
+  checkedSim = null;
+}

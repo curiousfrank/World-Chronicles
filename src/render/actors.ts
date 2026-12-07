@@ -9,6 +9,7 @@
 
 import type { Sim, Village } from '../sim/sim';
 import { Tile } from '../sim/tiles';
+import { housesDrawn, housesShown, houseSpot, townSpread, townStreets } from './town';
 import { CONFIG } from '../config';
 
 export type Job = 'farmer' | 'gatherer' | 'builder' | 'idle';
@@ -38,7 +39,7 @@ export interface Actor {
 /** Hut positions around a village centre (a fixed spiral, so huts don't jump). */
 export function hutOffset(i: number): [number, number] {
   const golden = 2.39996;
-  const d = (0.9 + Math.sqrt(i + 1) * 0.32) * CONFIG.voxel.hutSpacing;
+  const d = (0.9 + Math.sqrt(i + 1) * 0.32) * 1.6;
   return [Math.cos(i * golden) * d, Math.sin(i * golden) * d];
 }
 
@@ -114,16 +115,18 @@ export class ActorLayer {
     return [(i % w) + 0.2 + Math.random() * 0.6, Math.floor(i / w) + 0.2 + Math.random() * 0.6];
   }
 
-  private homeSpot(v: Village, a: Actor): [number, number] {
-    if (v.huts === 0) return [v.x + 0.5, v.y + 0.5];
-    const [ox, oy] = hutOffset(a.home % v.huts);
-    return [v.x + 0.5 + ox, v.y + 0.5 + oy + 0.15];
+  private homeSpot(sim: Sim, v: Village, a: Actor): [number, number] {
+    const n = housesDrawn(sim, v);
+    if (n === 0) return [v.x + 0.5, v.y + 0.5];
+    const [x, y] = houseSpot(sim, v, a.home % n);
+    return [x, y + 0.35];
   }
 
-  /** The hut being built: the next spot in the spiral. */
-  siteSpot(v: Village): [number, number] {
-    const [ox, oy] = hutOffset(v.huts);
-    return [v.x + 0.5 + ox, v.y + 0.5 + oy];
+  /** The house being built: the next free lot in town (or the newest house, when it is being enlarged). */
+  siteSpot(sim: Sim, v: Village): [number, number] {
+    const n = housesShown(v.huts);
+    const newHouse = v.huts % CONFIG.town.hutsPerHouse === 0;
+    return houseSpot(sim, v, newHouse ? n : Math.max(0, n - 1));
   }
 
   /** Keep each village's figures in step with the sim, then move them. */
@@ -171,10 +174,11 @@ export class ActorLayer {
     const want: Record<Job, number> = { builder: builders, farmer: farmers, gatherer: gatherers, idle: Math.max(0, count - builders - workers) };
 
     while (list.length < count) {
-      const [hx, hy] = v.huts > 0 ? hutOffset(Math.floor(Math.random() * v.huts)) : [0, 0];
+      const n = housesDrawn(sim, v);
+      const [hx, hy] = n > 0 ? houseSpot(sim, v, Math.floor(Math.random() * n)) : [v.x + 0.5, v.y + 0.5];
       list.push({
-        x: v.x + 0.5 + hx,
-        y: v.y + 0.5 + hy,
+        x: hx,
+        y: hy + 0.35,
         job: 'idle',
         state: 'wander',
         tx: v.x + 0.5,
@@ -211,17 +215,17 @@ export class ActorLayer {
     let t: [number, number];
     switch (a.state) {
       case 'toWork':
-        t = a.job === 'builder' ? this.siteSpot(v) : this.workSpot(sim, v, a.job);
+        t = a.job === 'builder' ? this.siteSpot(sim, v) : this.workSpot(sim, v, a.job);
         if (a.job === 'builder') t = [t[0] + (Math.random() - 0.5) * 0.7, t[1] + 0.35 + Math.random() * 0.2];
         break;
       case 'toHome':
-        t = this.homeSpot(v, a);
+        t = this.homeSpot(sim, v, a);
         break;
       case 'wander': {
-        const r = 0.6 + Math.sqrt(Math.max(1, v.huts)) * 0.35;
-        const ang = Math.random() * Math.PI * 2;
-        const d = Math.sqrt(Math.random()) * r;
-        t = [v.x + 0.5 + Math.cos(ang) * d, v.y + 0.5 + Math.sin(ang) * d];
+        // Stroll the streets and the square.
+        const roads = townStreets(sim, v, townSpread(sim, v));
+        const [rx, ry] = roads.length > 0 ? roads[Math.floor(Math.random() * roads.length)] : [v.x, v.y];
+        t = [rx + 0.2 + Math.random() * 0.6, ry + 0.2 + Math.random() * 0.6];
         break;
       }
       default:

@@ -10,9 +10,9 @@ import { CONFIG } from '../config';
 import { Tile } from '../sim/tiles';
 import { PeopleLayer } from '../render/people';
 import { Effects } from '../render/effects';
-import { ActorLayer, hutOffset, type Actor } from '../render/actors';
+import { ActorLayer, type Actor } from '../render/actors';
+import { housesDrawn, houseSpot, townSpread, townStreets } from '../render/town';
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
-import { villageSpread } from '../render/renderer';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
 import { addFigure, figureScale, type Role3D } from './figures3d';
@@ -51,6 +51,7 @@ const LIT_DOOR = rgb('#ffcf6a');
 const THATCH = rgb('#d39a48');
 const THATCH_DARK = rgb('#b8802f');
 const POLE = rgb('#7a5230');
+const ROAD = rgb('#b59a6c');
 const GOLD = rgb('#f2c230');
 const DROUGHT = rgb('#b07028');
 const HIT_RED = rgb('#ff2a1a');
@@ -402,7 +403,7 @@ export class Renderer3D {
     const spreads = new Map<string, number>();
     for (const c of sim.livingCivs()) {
       const cap = sim.village(c.capitalId);
-      if (cap) spreads.set('c' + c.id, villageSpread(cap.huts) * 0.5);
+      if (cap) spreads.set('c' + c.id, 0.45);
     }
     this.people.update(dtSeconds * this.walkSpeed, (key) => spreads.get(key) ?? (key.startsWith('bc') ? 0.3 : BAND_SPREAD));
 
@@ -470,18 +471,28 @@ export class Renderer3D {
     this.drawOverlay(sim, dtSeconds);
   }
 
-  private addHuts(_sim: Sim, vil: Village, night: number): void {
+  private addHuts(sim: Sim, vil: Village, night: number): void {
     const b = this.cubes;
     const k = CONFIG.voxel.hutScale;
     const cx = vil.x + 0.5;
     const cy = vil.y + 0.5;
     const peak = rgb(vil.color);
-    for (let i = 0; i < vil.huts; i++) {
-      const [ox, oy] = hutOffset(i);
-      const x = cx + ox;
-      const z = cy + oy;
+    const houses = housesDrawn(sim, vil);
+    // Dirt streets between the blocks and a square round the flag, as far as the town reaches.
+    if (houses > 1) {
+      const reach = townSpread(sim, vil);
+      for (const [tx, ty] of townStreets(sim, vil, reach)) {
+        const g = this.groundAt(tx + 0.5, ty + 0.5);
+        b.box(tx + 0.5, g + 0.01, ty + 0.5, 0.97, 0.02, 0.97, ROAD);
+      }
+    }
+    for (let i = 0; i < houses; i++) {
+      const [x, z] = houseSpot(sim, vil, i);
       const g = this.groundAt(x, z);
-      const yaw = (Math.floor(hash(vil.id, i) * 4) * Math.PI) / 2;
+      // Doors face the nearest street, so each block looks outward.
+      const ox = x - cx;
+      const oz = z - cy;
+      const yaw = Math.abs(ox) > Math.abs(oz) ? (ox > 0 ? Math.PI / 2 : -Math.PI / 2) : oz > 0 ? 0 : Math.PI;
       b.box(x, g + 0.17 * k, z, 0.5 * k, 0.34 * k, 0.44 * k, WALL, yaw);
       // Door on the front; it glows at night when people are home.
       const dx = Math.sin(yaw) * 0.225 * k;
@@ -498,7 +509,7 @@ export class Renderer3D {
     }
     // The hut being built: corner posts, and a roof that grows.
     if (vil.buildProgress > 0) {
-      const [sx, sz] = this.actors.siteSpot(vil);
+      const [sx, sz] = this.actors.siteSpot(sim, vil);
       const g = this.groundAt(sx, sz);
       const done = Math.min(1, vil.buildProgress / CONFIG.huts.workMonthsPerHut);
       for (const [px, pz] of [[-0.22, -0.19], [0.22, -0.19], [-0.22, 0.19], [0.22, 0.19]]) b.box(sx + px * k, g + 0.2 * k, sz + pz * k, 0.05 * k, 0.4 * k, 0.05 * k, POLE);
@@ -556,13 +567,15 @@ export class Renderer3D {
     for (const civ of sim.livingCivs()) {
       if (inField.has(civ.chiefId)) continue; // drawn with the army
       const cap = sim.village(civ.capitalId);
-      if (cap) add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, villageSpread(cap.huts) * 0.5, civ.chiefId);
+      if (cap) add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.45, civ.chiefId);
     }
     for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
   }
 
   /** Soldiers reeling from a blow: when it started (seconds) and which way they fly. */
   private reels = new Map<number, { t0: number; dx: number; dy: number; hit: number }>();
+  /** Spear thrusts in progress: when each started, by soldier id. */
+  private strikes = new Map<number, { t0: number; at: number }>();
 
   private addWar(sim: Sim): void {
     const ws = sim.war;
@@ -575,11 +588,32 @@ export class Renderer3D {
     const fr = this.tickFraction;
     const byId = new Map(ws.soldiers.map((s) => [s.id, s]));
     for (const id of this.reels.keys()) if (!byId.has(id)) this.reels.delete(id);
+    for (const id of this.strikes.keys()) if (!byId.has(id)) this.strikes.delete(id);
+    const now = performance.now() / 1000;
+    const STRIKE_S = 0.55;
+    // A fresh blow from the sim starts a thrust: draw back, drive in, recover.
+    for (const so of ws.soldiers) {
+      if (ws.substep - so.lastStrike > 1) continue;
+      const st = this.strikes.get(so.id);
+      if (st && st.at === so.lastStrike) continue;
+      if (st && now - st.t0 < STRIKE_S) continue;
+      // Stagger thrusts a little so a line doesn't move as one.
+      this.strikes.set(so.id, { t0: now + ((so.id * 0.37) % 1) * 0.25, at: so.lastStrike });
+    }
+    const strikeAt = (id: number): number => {
+      const st = this.strikes.get(id);
+      if (!st || this.walkSpeed <= 0) return 0;
+      const p = (now - st.t0) / STRIKE_S;
+      if (p < 0 || p >= 1) return 0;
+      // -1 (wound up) at 0.35, +1 (full thrust) at 0.55, back to rest by 1.
+      if (p < 0.35) return -Math.sin((p / 0.35) * Math.PI * 0.5);
+      if (p < 0.55) return -1 + 2 * ((p - 0.35) / 0.2);
+      return 1 - (p - 0.55) / 0.45;
+    };
     for (const so of ws.soldiers) {
       let x = so.prevX + (so.x - so.prevX) * fr;
       let y = so.prevY + (so.y - so.prevY) * fr;
       // A fresh blow: start a short bounce away from the attacker, with a red flash.
-      const now = performance.now() / 1000;
       let reel = this.reels.get(so.id);
       if (ws.substep - so.lastHit <= 1 && (!reel || reel.hit !== so.lastHit)) {
         const foeNow = so.foeId !== null ? byId.get(so.foeId) : undefined;
@@ -610,6 +644,21 @@ export class Renderer3D {
       const foe = so.foeId !== null ? byId.get(so.foeId) : undefined;
       const yaw = foe ? this.yawFor(so, foe.x - so.x, foe.y - so.y) : this.yawFor(so, so.x - so.prevX, so.y - so.prevY);
       const moving = Math.abs(so.x - so.prevX) + Math.abs(so.y - so.prevY) > 0.01;
+      // Squared up to an enemy within reach: fighting stance, thrusts, and the shield raised
+      // when the enemy is driving at us.
+      let combat: { thrust: number; guard: number; sway: number } | undefined;
+      if (foe && so.state === 'fight' && Math.hypot(foe.x - so.x, foe.y - so.y) <= CONFIG.war.reachTiles + 0.25) {
+        const thrust = strikeAt(so.id);
+        const foeThrust = strikeAt(foe.id);
+        const guard = flash > 0 ? 0 : Math.max(0, -foeThrust * 0.6, foeThrust);
+        const sway = this.walkSpeed > 0 ? Math.sin(now * 3.2 + so.id) : 0;
+        combat = { thrust, guard, sway };
+        // Step into the thrust.
+        const fd = Math.hypot(foe.x - so.x, foe.y - so.y) || 1;
+        const step = Math.max(0, thrust) * 0.1;
+        x += ((foe.x - so.x) / fd) * step;
+        y += ((foe.y - so.y) / fd) * step;
+      }
       const striking = ws.substep - so.lastStrike <= 2;
       const g = this.groundAt(x, y);
       const role: Role3D = so.leader === 'chief' ? 'warchief' : so.leader === 'hero' ? 'hero' : 'soldier';
@@ -634,6 +683,7 @@ export class Renderer3D {
         moving: moving && this.walkSpeed > 0,
         phase: performance.now() / 110 + so.id,
         working: striking && this.walkSpeed > 0,
+        combat,
       });
       this.cubes.tint = null;
     }

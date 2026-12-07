@@ -14,6 +14,17 @@ export interface Figure3DOpts {
   carrying?: 'food' | 'wood' | null;
   /** Lying down (the fallen). */
   fallen?: boolean;
+  /** Squared up to an enemy: a fighting stance instead of a walk. */
+  combat?: Combat3D;
+}
+
+export interface Combat3D {
+  /** Spear reach: below 0 is drawn back to strike, above 0 is a thrust. */
+  thrust: number;
+  /** 0-1: how high the shield is raised against a blow. */
+  guard: number;
+  /** Small shift of weight from foot to foot while waiting to strike. */
+  sway: number;
 }
 
 const SKIN = rgb('#f0c08a');
@@ -58,10 +69,20 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     b.part(x, y, z, yaw, s, 0, 0.1, 0.32, 0, 0, 0, 0, 0.24, 0.2, 0.24, SKIN);
     return;
   }
-  const swing = o.moving ? Math.sin(o.phase) * 0.7 : 0;
+  const c = o.combat;
+  const swing = o.moving && !c ? Math.sin(o.phase) * 0.7 : 0;
+  // In a fight: feet planted apart, leaning into the thrust or back behind the shield.
+  const lean = c ? 0.04 + Math.max(0, c.thrust) * 0.12 + Math.min(0, c.thrust) * 0.1 - c.guard * 0.03 + c.sway * 0.02 : 0;
+  const legL = c ? -0.45 : swing;
+  const legR = c ? 0.35 : -swing;
   // Legs swing around the hip.
-  b.part(x, y, z, yaw, s, -0.1, 0.18, 0, swing, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
-  b.part(x, y, z, yaw, s, 0.1, 0.18, 0, -swing, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
+  b.part(x, y, z, yaw, s, -0.1, 0.18, 0, legL, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
+  b.part(x, y, z, yaw, s, 0.1, 0.18, 0, legR, 0.36, 0, 0, 0.14, 0.36, 0.16, LEGS);
+  if (c) {
+    z += Math.cos(yaw) * lean * s;
+    x += Math.sin(yaw) * lean * s;
+    y -= 0.03 * s;
+  }
   // Cape behind a chief.
   if (crowned) b.part(x, y, z, yaw, s, 0, 0.48, -0.16, 0.12, 0.72, -0.14, 0, 0.46, 0.5, 0.06, CAPE);
   if (o.role === 'hero') b.part(x, y, z, yaw, s, 0, 0.5, -0.16, 0.1, 0.72, -0.14, 0, 0.42, 0.44, 0.06, GOLD);
@@ -70,8 +91,9 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   if (crowned || o.role === 'hero') b.part(x, y, z, yaw, s, 0, 0.47, 0, 0, 0, 0, 0, 0.44, 0.06, 0.28, GOLD);
   b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.28, 0.28, 0.28, SKIN);
   // Arms swing opposite to the legs.
-  const armSwing = o.working ? Math.sin(o.phase * 2) * 1.1 - 0.6 : -swing * 0.8;
-  b.part(x, y, z, yaw, s, -0.26, 0.56, 0, -swing * 0.8, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
+  const armSwing = c ? -1.25 - c.thrust * 0.5 : o.working ? Math.sin(o.phase * 2) * 1.1 - 0.6 : -swing * 0.8;
+  const shieldArm = c ? -0.9 - c.guard * 0.6 : -swing * 0.8;
+  b.part(x, y, z, yaw, s, -0.26, 0.56, 0, shieldArm, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
   b.part(x, y, z, yaw, s, 0.26, 0.56, 0, armSwing, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
 
   // Hats.
@@ -126,6 +148,18 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
     case 'soldier':
     case 'warchief':
     case 'hero': {
+      if (c) {
+        // Spear levelled at the enemy, drawn back and driven forward; shield up to catch blows.
+        const reach = 0.2 + c.thrust * 0.45;
+        b.part(x, y, z, yaw, s, 0.3, 0.66, reach + 0.25, 0, 0, 0, 0, 0.05, 0.05, 1.25, WOOD);
+        b.part(x, y, z, yaw, s, 0.3, 0.66, reach + 0.92, 0, 0, 0, 0, 0.08, 0.08, 0.16, METAL);
+        const gx = -0.3 + c.guard * 0.12;
+        const gy = 0.58 + c.guard * 0.16;
+        const gz = 0.2 + c.guard * 0.1;
+        b.part(x, y, z, yaw, s, gx, gy, gz, 0, 0, 0, 0, 0.42, 0.44, 0.06, tunic);
+        b.part(x, y, z, yaw, s, gx, gy, gz + 0.04, 0, 0, 0, 0, 0.1, 0.1, 0.04, GOLD);
+        break;
+      }
       // Spear upright (thrust forward when striking) and a shield on the other arm.
       const thrust = o.working ? 0.25 + Math.sin(o.phase * 2) * 0.15 : 0;
       b.part(x, y, z, yaw, s, 0.32, 0.7, 0.08 + thrust, 0, 0, 0, 0, 0.05, 1.25, 0.05, WOOD);

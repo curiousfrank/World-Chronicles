@@ -83,6 +83,8 @@ export class WarSystem {
   private moraleUntil = new Map<number, number>();
   /** Leaders in the field this substep, for auras. */
   private leadersNow: Soldier[] = [];
+  /** Soldiers by tile, kept up to date as they move this substep. */
+  private grid = new Map<number, Soldier[]>();
 
   constructor(private sim: Sim) {}
 
@@ -237,8 +239,8 @@ export class WarSystem {
         if (this.soldiersOf(civId).length >= w.maxSoldiersPerCiv) return;
         if (this.soldiers.length >= w.maxSoldiersInWorld) return;
         v.population--;
-        const jx = (sim.rng.next() - 0.5) * 1.5;
-        const jy = (sim.rng.next() - 0.5) * 1.5;
+        const jx = (sim.rng.next() - 0.5) * 2.5;
+        const jy = (sim.rng.next() - 0.5) * 2.5;
         const x = v.x + 0.5 + jx;
         const y = v.y + 0.5 + jy;
         const sx = walkable(sim.world, Math.floor(x), Math.floor(y)) ? x : v.x + 0.5;
@@ -386,6 +388,7 @@ export class WarSystem {
   private substepAll(): void {
     this.substep++;
     const grid = this.buildGrid();
+    this.grid = grid;
     this.leadersNow = this.soldiers.filter((s) => s.leader !== null && s.hp > 0);
     for (const s of this.soldiers) if (s.hp > 0) this.act(s, grid);
     // Remove the dead.
@@ -509,7 +512,7 @@ export class WarSystem {
 
     const dGoal = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
     if (war && s.civId === war.attackerId) {
-      if (dGoal < 1.6) {
+      if (dGoal < 2.0) {
         s.state = 'siege';
         // Mill around the village edge.
         if (sim.rng.chance(0.3)) this.moveToward(s, goal.x + 0.5 + (sim.rng.next() - 0.5) * 2.5, goal.y + 0.5 + (sim.rng.next() - 0.5) * 2.5);
@@ -524,7 +527,8 @@ export class WarSystem {
         if (sim.rng.chance(0.15)) this.moveToward(s, goal.x + 0.5 + (sim.rng.next() - 0.5) * 3, goal.y + 0.5 + (sim.rng.next() - 0.5) * 3);
       } else {
         s.state = 'march';
-        this.marchTo(s, goal);
+        // Pressed in behind friends who already hold the ground: wait there.
+        if (!this.marchTo(s, goal) && dGoal < 5) s.state = 'guard';
       }
     }
   }
@@ -535,33 +539,87 @@ export class WarSystem {
     const dx = s.x - from.x;
     const dy = s.y - from.y;
     const d = Math.hypot(dx, dy) || 1;
-    const nx = s.x + (dx / d) * w.knockbackTiles;
-    const ny = s.y + (dy / d) * w.knockbackTiles;
-    if (walkable(this.sim.world, Math.floor(nx), Math.floor(ny))) {
-      s.x = nx;
-      s.y = ny;
-    }
+    this.tryMove(s, s.x + (dx / d) * w.knockbackTiles, s.y + (dy / d) * w.knockbackTiles);
     s.stunUntil = this.substep + w.stunSubsteps;
   }
 
   /** Step toward a point, if the land there can be walked on. */
-  private moveToward(s: Soldier, tx: number, ty: number): void {
+  private moveToward(s: Soldier, tx: number, ty: number): boolean {
     const step = CONFIG.war.moveTilesPerSubstep;
     const dx = tx - s.x;
     const dy = ty - s.y;
     const d = Math.hypot(dx, dy);
-    if (d < 0.05) return;
+    if (d < 0.05) return true;
     const len = Math.min(step, d);
-    const nx = s.x + (dx / d) * len;
-    const ny = s.y + (dy / d) * len;
-    if (walkable(this.sim.world, Math.floor(nx), Math.floor(ny))) {
-      s.x = nx;
-      s.y = ny;
+    const ux = dx / d;
+    const uy = dy / d;
+    if (this.tryMove(s, s.x + ux * len, s.y + uy * len)) return true;
+    // Someone is in the way, or the land is blocked: try to slip round it, left or right.
+    const side = s.id % 2 === 0 ? 1 : -1;
+    for (const turn of [0.6, -0.6, 1.2, -1.2, 1.6, -1.6]) {
+      const a = turn * side;
+      const c = Math.cos(a);
+      const sn = Math.sin(a);
+      const rx = ux * c - uy * sn;
+      const ry = ux * sn + uy * c;
+      if (this.tryMove(s, s.x + rx * len * 0.7, s.y + ry * len * 0.7)) return true;
     }
+    return false;
+  }
+
+  /**
+   * Each soldier has a body: a step that would bring them closer to someone
+   * already within arm's width is refused. Stepping away is always allowed,
+   * so a crowd that starts bunched up can spread out.
+   */
+  private bumps(s: Soldier, nx: number, ny: number): boolean {
+    const body = CONFIG.war.bodyTiles;
+    const w = this.sim.world.width;
+    const cx = Math.floor(nx);
+    const cy = Math.floor(ny);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const list = this.grid.get((cy + dy) * w + (cx + dx));
+        if (!list) continue;
+        for (const o of list) {
+          if (o === s || o.hp <= 0 || o.state === 'return') continue;
+          const dNew = Math.hypot(o.x - nx, o.y - ny);
+          if (dNew < body && dNew < Math.hypot(o.x - s.x, o.y - s.y)) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Move to a point if the land is walkable and nobody is standing there.
+   * Soldiers walking home slip through, so a crowd can always clear the field.
+   */
+  private tryMove(s: Soldier, nx: number, ny: number): boolean {
+    const world = this.sim.world;
+    const tx = Math.floor(nx);
+    const ty = Math.floor(ny);
+    if (!walkable(world, tx, ty)) return false;
+    const from = Math.floor(s.y) * world.width + Math.floor(s.x);
+    const to = ty * world.width + tx;
+    if (s.state !== 'return' && this.bumps(s, nx, ny)) return false;
+    if (from !== to) {
+      const a = this.grid.get(from);
+      if (a) {
+        const i = a.indexOf(s);
+        if (i >= 0) a.splice(i, 1);
+      }
+      const b = this.grid.get(to);
+      if (b) b.push(s);
+      else this.grid.set(to, [s]);
+    }
+    s.x = nx;
+    s.y = ny;
+    return true;
   }
 
   /** Follow the land toward a village, going round water and mountains. */
-  private marchTo(s: Soldier, v: Village): void {
+  private marchTo(s: Soldier, v: Village): boolean {
     const field = this.fieldFor(v);
     const { width, height } = this.sim.world;
     const cx = Math.floor(s.x);
@@ -589,7 +647,7 @@ export class WarSystem {
     // walks as a crowd, not single file.
     const jx = ((s.id * 0.618) % 1) * 0.8 + 0.1;
     const jy = ((s.id * 0.382 + 0.5) % 1) * 0.8 + 0.1;
-    this.moveToward(s, bx === cx && by === cy ? v.x + 0.5 : bx + jx, bx === cx && by === cy ? v.y + 0.5 : by + jy);
+    return this.moveToward(s, bx === cx && by === cy ? v.x + 0.5 : bx + jx, bx === cx && by === cy ? v.y + 0.5 : by + jy);
   }
 
   private fieldFor(v: Village): Int16Array {
@@ -702,10 +760,11 @@ export class WarSystem {
       if (war.over) continue;
       const target = sim.village(war.targetId);
       if (!target) continue;
-      const near = (s: Soldier) => Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < 2.2;
-      const attackers = this.soldiers.filter((s) => s.civId === war.attackerId && s.state === 'siege' && near(s)).length;
+      const near = (s: Soldier) => Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < 2.5;
+      const attackers = this.soldiers.filter((s) => s.civId === war.attackerId && (s.state === 'siege' || s.state === 'fight') && near(s)).length;
       const defenders = this.soldiers.filter((s) => s.civId === war.defenderId && near(s)).length;
-      if (attackers === 0 || defenders > 0) {
+      // The siege goes on while the attackers clearly outnumber the defenders at the walls.
+      if (attackers === 0 || attackers < defenders * w.siegeOutnumber) {
         this.siege.set(target.id, Math.max(0, (this.siege.get(target.id) ?? 0) - 1));
         continue;
       }
