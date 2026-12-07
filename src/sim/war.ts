@@ -1862,7 +1862,11 @@ export class WarSystem {
   private moveToward(s: Soldier, tx: number, ty: number): boolean {
     // On the road between towns, armies keep a marching pace; in the fight they move at fighting pace.
     // Never more than most of a tile at a step, so nobody slips through a wall.
-    const step = Math.min(0.9, CONFIG.war.moveTilesPerSubstep * (s.state === 'march' || s.state === 'return' ? CONFIG.war.marchPace : 1) * (s.leader ? 1 : troop(s.kind).pace));
+    const marching = s.state === 'march' || s.state === 'return';
+    // A column on the march goes faster on a road: most of all on a paved one.
+    const road = marching ? this.sim.trade.roadSpeed(s.x, s.y) : 1;
+    const onRoad = road >= CONFIG.roads.pavedSpeed ? CONFIG.roads.marchSpeed : road > 1 ? (1 + CONFIG.roads.marchSpeed) / 2 : 1;
+    const step = Math.min(0.9, CONFIG.war.moveTilesPerSubstep * (marching ? CONFIG.war.marchPace * onRoad : 1) * (s.leader ? 1 : troop(s.kind).pace));
     const dx = tx - s.x;
     const dy = ty - s.y;
     const d = Math.hypot(dx, dy);

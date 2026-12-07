@@ -139,6 +139,8 @@ export interface Village {
   alarm: number;
   /** Coins in the village purse. */
   coins: number;
+  /** Its haul carts have a horse team: loads reach town faster. */
+  horseCart?: boolean;
 }
 
 /** A copy of a character at the moment of an event, so history keeps it. */
@@ -205,6 +207,7 @@ export type SimEvent =
   | { kind: 'royalFell'; tick: number; civName: string; who: CharSnap; placeName: string; governor: boolean }
   | { kind: 'governorLeads'; tick: number; civName: string; governor: CharSnap; villageName: string }
   | { kind: 'banditNews'; tick: number; text: string }
+  | { kind: 'roadNews'; tick: number; text: string }
   | { kind: 'ransomPaid'; tick: number; payer: string; holder: string; who: CharSnap | null; count: number; coins: number }
   | { kind: 'heroTaken'; tick: number; civName: string; captor: string; who: CharSnap; placeName: string }
   | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string }
@@ -660,7 +663,7 @@ export class Sim {
       const blockaded = foe !== null && this.war.navy.ships.some((s) => s.civId === foe && Math.abs(s.x - v.x) < CONFIG.sea.blockadeTiles && Math.abs(s.y - v.y) < CONFIG.sea.blockadeTiles);
       seaOut = blockaded ? 0 : Math.max(out, CONFIG.sea.besiegedFishShare);
     }
-    return Math.min(v.landFood * factor * farming * out, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food * out + fish * seaOut + this.animals.tameFood(v);
+    return Math.min(v.landFood * factor * farming * out, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food * out + fish * seaOut + this.animals.tameFood(v) - this.animals.fodder(v);
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */

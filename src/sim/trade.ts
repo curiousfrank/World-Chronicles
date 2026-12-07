@@ -39,6 +39,8 @@ export interface Caravan {
   leg: 'out' | 'home';
   /** Riding and packing a horse from the village's stable (traders only). */
   horse: boolean;
+  /** Hired guards walking with it, paid by the village that sent it. */
+  guards: number;
 }
 
 export class TradeSystem {
@@ -52,6 +54,15 @@ export class TradeSystem {
   readonly wear = new Map<number, number>();
   /** Goes up when the set of road tiles changes, so drawing knows. */
   roadVersion = 0;
+  /** Tiles a road crew has paved with stone: they never grow over. */
+  readonly paved = new Set<number>();
+  /** Each village's road crew: the tile it is paving and the work done on it so far. */
+  private paving = new Map<number, { tile: number; work: number }>();
+  /** Tiles each village has paved, for the Chronicle's first-road news. */
+  private pavedBy = new Map<number, number>();
+  /** How wary each village is of the roads, from carts it has lost lately (0 to 1). */
+  private wary = new Map<number, number>();
+  private escortTold = -99;
 
   constructor(private sim: Sim) {}
 
@@ -109,8 +120,159 @@ export class TradeSystem {
       }
       if (this.sim.tick % t.tradeEveryMonths === v.id % t.tradeEveryMonths) this.sendTrader(v);
     }
+    this.buildRoads();
+    this.payGuards();
     this.walk();
     this.robbers();
+  }
+
+  /** Road crews pave the busiest worn tracks near home, one tile at a time, with stone, timber and time. */
+  private buildRoads(): void {
+    const R = CONFIG.roads;
+    const sim = this.sim;
+    const W = sim.world.width;
+    // Worn tracks not yet paved, by the village whose land they cross.
+    const worn = new Map<number, number[]>();
+    for (const [i, n] of this.wear) {
+      if (n < CONFIG.trade.roadWear || this.paved.has(i)) continue;
+      const o = sim.owner[i];
+      if (!o) continue;
+      const list = worn.get(o);
+      if (list) list.push(i);
+      else worn.set(o, [i]);
+    }
+    for (const v of sim.villages) {
+      if (v.population < R.minPopulation || v.alarm > 0.3 || v.food <= 0) continue;
+      let job = this.paving.get(v.id);
+      if (job && (this.paved.has(job.tile) || sim.owner[job.tile] !== v.id)) job = undefined;
+      if (!job) {
+        let best = -1;
+        let bestScore = -Infinity;
+        for (const i of worn.get(v.id) ?? []) {
+          const d = Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y);
+          if (d > R.reachTiles) continue;
+          // The busiest stretch nearest home first.
+          const score = (this.wear.get(i) ?? 0) - d * 1.5;
+          if (score > bestScore) {
+            bestScore = score;
+            best = i;
+          }
+        }
+        if (best < 0) continue;
+        job = { tile: best, work: 0 };
+        this.paving.set(v.id, job);
+      }
+      // No stone or timber, no road: the crew waits.
+      if (v.store.stone < R.stonePerTile || v.store.wood < R.woodPerTile) continue;
+      job.work += Math.min(R.maxCrew, Math.max(1, v.population * R.crewShare));
+      if (job.work < R.workPerTile) continue;
+      v.store.stone -= R.stonePerTile;
+      v.store.wood -= R.woodPerTile;
+      this.paved.add(job.tile);
+      this.paving.delete(v.id);
+      this.roadVersion++;
+      const n = (this.pavedBy.get(v.id) ?? 0) + 1;
+      this.pavedBy.set(v.id, n);
+      if (n === 1) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${v.name} paved its first stretch of road with stone, so carts and travellers could go faster.` });
+    }
+  }
+
+  // ---------------------------------------------------------------- escorts
+
+  /** How dangerous the road from a village along this path looks to it (0 to 1). */
+  danger(v: Village, path: Point[]): number {
+    const e = CONFIG.escorts;
+    let d = this.wary.get(v.id) ?? 0;
+    if (this.sim.war.enemyOf(v.civId) !== null) d += e.warDanger;
+    for (const camp of this.sim.bandits.camps) {
+      if (camp.rogues <= 0) continue;
+      let near = false;
+      for (let k = 0; k < path.length && !near; k += 2) near = Math.abs(path[k].x - camp.x) < e.banditTiles && Math.abs(path[k].y - camp.y) < e.banditTiles;
+      if (near) d += Math.min(1, camp.rogues / e.banditDangerAt) * 0.6;
+    }
+    return Math.min(1, d);
+  }
+
+  /**
+   * Hire guards for a cart about to set out, when it is worth it: the village weighs what the load
+   * is worth and how dangerous the road looks against the cost of hiring and paying the guards.
+   */
+  private hireGuards(v: Village, c: Caravan): void {
+    const e = CONFIG.escorts;
+    const danger = this.danger(v, c.path);
+    if (danger <= 0.05) return;
+    // At risk: the cart and trader, the load going out and the takings coming back, or the tax coin.
+    const worth = e.cartWorth + c.coins + (c.ware ? c.amount * this.price(v, c.ware) * 2 : 0) + (c.horse ? CONFIG.trade.basePrice.horses : 0);
+    let len = 0;
+    for (let k = 1; k < c.path.length; k++) len += Math.hypot(c.path[k].x - c.path[k - 1].x, c.path[k].y - c.path[k - 1].y);
+    // Out and (for traders) back again.
+    const months = (len / CONFIG.trade.tilesPerMonth) * (c.kind === 'trade' ? 2 : 1);
+    const perGuard = e.hireCost + e.wagePerMonth * months;
+    let best = 0;
+    let bestNet = -danger * worth;
+    for (let n = 1; n <= e.maxGuards; n++) {
+      const net = -danger * worth * Math.pow(1 - e.stopShare, n) - perGuard * n;
+      if (net > bestNet) {
+        bestNet = net;
+        best = n;
+      }
+    }
+    best = Math.min(best, Math.floor(v.coins / e.hireCost));
+    if (best <= 0) return;
+    v.coins -= best * e.hireCost;
+    c.guards = best;
+  }
+
+  /** Each month the guards on the road are paid; a village that cannot pay sees them walk off. */
+  private payGuards(): void {
+    const wage = CONFIG.escorts.wagePerMonth;
+    for (const c of this.caravans) {
+      if (c.guards <= 0) continue;
+      const v = this.sim.village(c.fromId);
+      if (!v) {
+        c.guards = 0;
+        continue;
+      }
+      const due = c.guards * wage;
+      if (v.coins >= due) v.coins -= due;
+      else {
+        c.guards = Math.floor(v.coins / wage);
+        v.coins -= c.guards * wage;
+      }
+    }
+  }
+
+  /** Attacked on the road: do the guards drive the robbers off? Some guards may fall even so. */
+  fendOff(c: Caravan, by: string): boolean {
+    const e = CONFIG.escorts;
+    if (c.guards <= 0) return false;
+    const rng = this.sim.rng;
+    if (!rng.chance(1 - Math.pow(1 - e.stopShare, c.guards))) {
+      c.guards = 0; // overwhelmed: the guards are killed or run
+      return false;
+    }
+    if (rng.chance(e.guardFallsChance)) c.guards--;
+    if (this.sim.tick - this.escortTold >= 24) {
+      this.escortTold = this.sim.tick;
+      const from = this.sim.village(c.fromId);
+      this.sim.emit({ kind: 'roadNews', tick: this.sim.tick, text: `Hired guards walking with a ${c.kind === 'tax' ? 'tax cart' : 'trader'} of ${from?.name ?? 'a town'} drove off ${by} on the road and saved the load.` });
+    }
+    return true;
+  }
+
+  /** A cart was lost: its village grows warier of the roads. */
+  lost(c: Caravan): void {
+    const id = c.fromId;
+    this.wary.set(id, Math.min(1, (this.wary.get(id) ?? 0) + CONFIG.escorts.lostDangerPerRobbery));
+  }
+
+  /** How much faster feet, hooves and wheels go on this spot: a paved road, a worn track, or open ground. */
+  roadSpeed(x: number, y: number): number {
+    const W = this.sim.world.width;
+    const i = Math.floor(y) * W + Math.floor(x);
+    if (this.paved.has(i)) return CONFIG.roads.pavedSpeed;
+    if ((this.wear.get(i) ?? 0) >= CONFIG.trade.roadWear) return CONFIG.roads.trackSpeed;
+    return 1;
   }
 
   /** Once a year: the court spends part of the treasury, and tax collectors set out for the capital. */
@@ -118,9 +280,15 @@ export class TradeSystem {
     for (const civ of this.sim.livingCivs()) {
       civ.treasury *= 1 - CONFIG.trade.courtUpkeepShare;
     }
+    for (const [id, w] of this.wary) {
+      const left = w * (1 - CONFIG.escorts.dangerFadePerYear);
+      if (left < 0.02) this.wary.delete(id);
+      else this.wary.set(id, left);
+    }
     // Unused roads grow over.
     for (const [i, n] of this.wear) {
       const left = n * (1 - CONFIG.trade.roadFadePerYear);
+      if (this.paved.has(i)) continue; // paved roads stay
       if (n >= CONFIG.trade.roadWear && left < CONFIG.trade.roadWear) this.roadVersion++;
       if (left < 0.5) this.wear.delete(i);
       else this.wear.set(i, left);
@@ -145,7 +313,9 @@ export class TradeSystem {
           civ.treasury += due; // no road: sent by other means
           continue;
         }
-        this.caravans.push(this.newCaravan('tax', civ.id, v, capital, null, 0, due, path));
+        const cart = this.newCaravan('tax', civ.id, v, capital, null, 0, due, path);
+        this.hireGuards(v, cart);
+        this.caravans.push(cart);
       }
     }
   }
@@ -201,6 +371,7 @@ export class TradeSystem {
       v.store.horses -= 1;
       c.horse = true;
     }
+    this.hireGuards(v, c);
     this.caravans.push(c);
   }
 
@@ -219,7 +390,7 @@ export class TradeSystem {
 
   private newCaravan(kind: Caravan['kind'], civId: number, from: Village, to: Village, ware: Ware | null, amount: number, coins: number, path: Point[]): Caravan {
     const p = path[0];
-    return { id: this.nextId++, kind, civId, fromId: from.id, toId: to.id, ware, amount, coins, path, along: 0, x: p.x, y: p.y, prevX: p.x, prevY: p.y, leg: 'out', horse: false };
+    return { id: this.nextId++, kind, civId, fromId: from.id, toId: to.id, ware, amount, coins, path, along: 0, x: p.x, y: p.y, prevX: p.x, prevY: p.y, leg: 'out', horse: false, guards: 0 };
   }
 
   // ---------------------------------------------------------------- walking
@@ -231,7 +402,8 @@ export class TradeSystem {
       c.prevX = c.x;
       c.prevY = c.y;
       // A trader with a horse goes faster; one on foot, slower.
-      c.along += speed * (c.kind === 'trade' ? (c.horse || c.ware === 'horses' ? CONFIG.trade.horseSpeed : CONFIG.trade.footSpeed) : 1);
+      // Roads speed everyone up: a paved road most of all.
+      c.along += speed * this.roadSpeed(c.x, c.y) * (c.kind === 'trade' ? (c.horse || c.ware === 'horses' ? CONFIG.trade.horseSpeed : CONFIG.trade.footSpeed) : 1);
       const [x, y, end] = pointAlong(c.path, c.along);
       c.x = x;
       c.y = y;
@@ -303,6 +475,8 @@ export class TradeSystem {
       if (enemy === null) continue;
       const thief = this.sim.war.soldiers.find((s) => s.civId === enemy && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
       if (!thief) continue;
+      if (this.fendOff(c, this.sim.civ(enemy)?.name ?? 'the enemy')) continue;
+      this.lost(c);
       robbed.push(c);
       const home = this.sim.village(thief.homeId);
       if (home) {
@@ -421,6 +595,8 @@ export class TradeSystem {
 
   /** Forget cached roads when villages appear or go (their squares may change hands). */
   forgetVillage(id: number): void {
+    this.paving.delete(id);
+    this.wary.delete(id);
     for (const k of [...this.routes.keys()]) {
       const [a, b] = k.split('-').map((n) => parseInt(n, 10));
       if (a === id || b === id) this.routes.delete(k);
@@ -429,9 +605,14 @@ export class TradeSystem {
     this.caravans = this.caravans.filter((c) => c.toId !== id || c.kind === 'tax');
   }
 
-  /** Is this tile worn into a road? */
+  /** Is this tile a road: a worn dirt track or a paved one? */
   isRoad(i: number): boolean {
-    return (this.wear.get(i) ?? 0) >= CONFIG.trade.roadWear;
+    return this.paved.has(i) || (this.wear.get(i) ?? 0) >= CONFIG.trade.roadWear;
+  }
+
+  /** Is this tile paved with stone? */
+  isPaved(i: number): boolean {
+    return this.paved.has(i);
   }
 
   /** Coins a nation holds: its treasury plus every village purse. */

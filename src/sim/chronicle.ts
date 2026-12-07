@@ -191,6 +191,7 @@ export class Chronicle {
           this.add(year, e.kind, `${full(e.governor)}, governor of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
           break;
         case 'banditNews':
+        case 'roadNews':
           this.add(year, e.kind, e.text);
           break;
         case 'ransomPaid':

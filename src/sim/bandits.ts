@@ -197,6 +197,10 @@ export class BanditSystem {
     for (const c of sim.trade.caravans) {
       if (Math.abs(c.x - camp.x) > b.robTiles || Math.abs(c.y - camp.y) > b.robTiles) continue;
       if (!sim.rng.chance(b.robChance * strength)) continue;
+      if (sim.trade.fendOff(c, `outlaws from ${camp.name}`)) {
+        if (sim.rng.chance(0.5)) camp.rogues = Math.max(0, camp.rogues - 1);
+        continue;
+      }
       this.plunder(camp, c);
     }
   }
@@ -217,6 +221,7 @@ export class BanditSystem {
       camp.captives.push({ charId: null, count: 1, civId: home.civId, homeId: home.id, ransom: b.ransomCommon, refused: 0 });
     }
     // The cart is gone, and the trader with it.
+    sim.trade.lost(c);
     this.gone.add(c);
     const key = camp.id;
     if ((this.robTold.get(key) ?? -99) < sim.tick - 24) {
@@ -533,6 +538,7 @@ export class BanditSystem {
         if (Math.abs(c.x - ship.x) > 2.5 || Math.abs(c.y - ship.y) > 2.5) continue;
         if (sim.world.tiles[Math.floor(c.y) * W + Math.floor(c.x)] !== Tile.Water) continue;
         if (c.amount <= 0 && c.coins <= 0) continue;
+        if (sim.trade.fendOff(c, `pirates from ${camp.name}`)) continue;
         this.plunder(camp, c);
       }
     }

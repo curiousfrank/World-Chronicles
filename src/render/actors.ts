@@ -55,6 +55,28 @@ export interface Carrier {
   moving: boolean;
 }
 
+/** A cart wheeling loads from a work site's camp to the village store and back, pulled by hand or by a horse. */
+export interface HaulCart {
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  site: number;
+  kind: 'wood' | Ore;
+  state: 'load' | 'toTown' | 'unload' | 'toCamp';
+  timer: number;
+  /** How full the cart is (0 to 1). */
+  full: number;
+  horse: boolean;
+  phase: number;
+  moving: boolean;
+}
+
+/** Where gatherers pile their loads at a work site, and where its cart waits. */
+export function dropSpot(s: { x: number; y: number }): [number, number] {
+  return [s.x + 0.38, s.y + 0.42];
+}
+
 /** Hut positions around a village centre (a fixed spiral, so huts don't jump). */
 export function hutOffset(i: number): [number, number] {
   const golden = 2.39996;
@@ -72,6 +94,7 @@ interface WorkTiles {
 export class ActorLayer {
   private byVillage = new Map<number, Actor[]>();
   private carriersBy = new Map<number, Carrier[]>();
+  private cartsBy = new Map<number, HaulCart[]>();
   private tiles = new Map<number, WorkTiles>();
   /** Seconds until each village's job counts are checked again. */
   private syncTimers = new Map<number, number>();
@@ -81,6 +104,7 @@ export class ActorLayer {
   clear(): void {
     this.byVillage.clear();
     this.carriersBy.clear();
+    this.cartsBy.clear();
     this.tiles.clear();
     this.dayClock = 0.15;
   }
@@ -105,6 +129,93 @@ export class ActorLayer {
 
   carriers(villageId: number): Carrier[] {
     return this.carriersBy.get(villageId) ?? [];
+  }
+
+  carts(villageId: number): HaulCart[] {
+    return this.cartsBy.get(villageId) ?? [];
+  }
+
+  /** One haul cart for each camp, quarry and mine the village works. */
+  private syncCarts(sim: Sim, v: Village, sites: WorkSite[]): void {
+    const list = this.cartsBy.get(v.id) ?? [];
+    this.cartsBy.set(v.id, list);
+    const want = sites.filter((s) => s.kind !== 'hunt');
+    for (let i = list.length - 1; i >= 0; i--) if (!want.some((s) => s.depositId === list[i].site && s.kind === list[i].kind)) list.splice(i, 1);
+    const [hx, hy] = storeSpot(sim, v);
+    for (const s of want) {
+      const have = list.find((c) => c.site === s.depositId);
+      if (have) {
+        have.horse = !!v.horseCart;
+        continue;
+      }
+      const [dx, dy] = dropSpot(s);
+      const f = Math.random();
+      list.push({ x: hx + (dx - hx) * f, y: hy + (dy - hy) * f, tx: dx, ty: dy, site: s.depositId, kind: s.kind as 'wood' | Ore, state: 'toCamp', timer: 0, full: 0, horse: !!v.horseCart, phase: Math.random() * 6, moving: false });
+    }
+  }
+
+  /** The cart fills at the camp as loads come in, then is wheeled to town, unloaded, and taken back. */
+  private stepCart(sim: Sim, c: HaulCart, dt: number, home: [number, number], sites: WorkSite[], hiding: boolean): void {
+    if (dt <= 0) {
+      c.moving = false;
+      return;
+    }
+    const site = sites.find((s) => s.depositId === c.site);
+    const [hx, hy] = home;
+    // Soldiers near: the cart is hurried back to town and waits there.
+    if (hiding && c.state !== 'unload' && c.state !== 'toTown') {
+      c.state = 'toTown';
+      c.tx = hx;
+      c.ty = hy;
+    }
+    if (c.timer > 0) {
+      c.timer -= dt;
+      c.moving = false;
+      if (c.state === 'load' && !this.isNight) c.full = Math.min(1, c.full + dt / 6);
+      if (c.state === 'unload') c.full = Math.max(0, c.full - dt / 2);
+      return;
+    }
+    const dx = c.tx - c.x;
+    const dy = c.ty - c.y;
+    const d = Math.hypot(dx, dy);
+    // A hand cart is slow, laden slower; a horse team goes at a trot; roads help both.
+    const base = CONFIG.people.walkTilesPerSecond * (c.horse ? 1.6 : 0.6) * (c.full > 0.5 && !c.horse ? 0.75 : 1);
+    const stepLen = base * dt * sim.trade.roadSpeed(c.x, c.y);
+    if (d > stepLen) {
+      c.x += (dx / d) * stepLen;
+      c.y += (dy / d) * stepLen;
+      c.moving = true;
+      c.phase += stepLen * 9;
+      return;
+    }
+    c.x = c.tx;
+    c.y = c.ty;
+    c.moving = false;
+    switch (c.state) {
+      case 'toCamp':
+        c.state = 'load';
+        c.timer = 5 + Math.random() * 3;
+        break;
+      case 'load':
+        c.full = 1;
+        c.state = 'toTown';
+        c.tx = hx + (Math.random() - 0.5) * 0.3;
+        c.ty = hy + (Math.random() - 0.5) * 0.3;
+        break;
+      case 'toTown':
+        c.state = 'unload';
+        c.timer = 2.2;
+        break;
+      case 'unload':
+        c.full = 0;
+        if (hiding || !site) {
+          c.timer = 1;
+          break;
+        }
+        c.state = 'toCamp';
+        [c.tx, c.ty] = dropSpot(site);
+        break;
+    }
   }
 
   /** Match carriers to the village's work sites: one figure per few workers at each. */
@@ -212,8 +323,15 @@ export class ActorLayer {
       case 'work':
         c.state = 'back';
         c.carrying = c.kind === 'hunt' ? 'meat' : c.kind;
-        c.tx = hx + (Math.random() - 0.5) * 0.5;
-        c.ty = hy + (Math.random() - 0.5) * 0.5;
+        // Hunters bring the meat home; woodcutters and miners carry their load to the camp, where the cart takes it.
+        if (c.kind !== 'hunt' && site) {
+          const [dx, dy] = dropSpot(site);
+          c.tx = dx + (Math.random() - 0.5) * 0.2;
+          c.ty = dy + (Math.random() - 0.5) * 0.2;
+        } else {
+          c.tx = hx + (Math.random() - 0.5) * 0.5;
+          c.ty = hy + (Math.random() - 0.5) * 0.5;
+        }
         break;
       case 'back':
         c.carrying = null;
@@ -291,6 +409,7 @@ export class ActorLayer {
       const t = (this.syncTimers.get(v.id) ?? 0) - Math.max(dt, 0.016);
       if (t <= 0 || list.length === 0) {
         const carriers = this.syncCarriers(sim, v, perFigure);
+        this.syncCarts(sim, v, workSites(sim, v));
         this.syncJobs(sim, v, list, perFigure, carriers);
         this.syncTimers.set(v.id, 0.4 + Math.random() * 0.2);
       } else {
@@ -303,9 +422,16 @@ export class ActorLayer {
         const sites = workSites(sim, v);
         for (const c of cs) this.stepCarrier(c, dt, dawn, home, sites, this.hiding(v));
       }
+      const carts = this.carts(v.id);
+      if (carts.length > 0) {
+        const home = storeSpot(sim, v);
+        const sites = workSites(sim, v);
+        for (const c of carts) this.stepCart(sim, c, dt, home, sites, this.hiding(v));
+      }
     }
     for (const id of this.byVillage.keys()) if (!alive.has(id)) this.byVillage.delete(id);
     for (const id of this.carriersBy.keys()) if (!alive.has(id)) this.carriersBy.delete(id);
+    for (const id of this.cartsBy.keys()) if (!alive.has(id)) this.cartsBy.delete(id);
     for (const id of this.tiles.keys()) if (!alive.has(id)) this.tiles.delete(id);
   }
 

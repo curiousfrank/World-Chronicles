@@ -22,7 +22,7 @@ import { civicSpots, fieldTiles, pastureSpot, resetSites, shipyardSpot, storeSpo
 import type { BuildingId } from '../sim/buildings';
 import type { TroopClass } from '../sim/war';
 import type { Good } from '../sim/resources';
-import type { Carrier } from '../render/actors';
+import { dropSpot, type Carrier, type HaulCart } from '../render/actors';
 
 const BAND_COLOR = '#f4efe2';
 const BAND_SPREAD = 0.9;
@@ -91,6 +91,7 @@ const DROUGHT = rgb('#b07028');
 const PIT = rgb('#2e2924');
 const STONE_LIGHT = rgb('#c4beb2');
 const TRACK = rgb('#a88d60');
+const TRACK_DARK = rgb('#8f7550');
 const PLANK = rgb('#9b6b3a');
 const PLANK_DARK = rgb('#7f552c');
 const LOG_END = rgb('#d9b27a');
@@ -1367,7 +1368,9 @@ export class Renderer3D {
         if (!tr.isRoad(j)) continue;
         if (dx !== 0 && dy !== 0 && (tr.isRoad(i + dx) || tr.isRoad(i + dy * W))) continue;
         const [x2, z2] = this.roadNode(j, W);
-        this.addPath(x, z, x2, z2, 1);
+        // Paved where both ends are paved: a wider stone road; otherwise a dirt track.
+        if (tr.isPaved(i) && tr.isPaved(j)) this.addPath(x, z, x2, z2, 2);
+        else this.addPath(x, z, x2, z2, 1, true);
       }
     }
   }
@@ -1378,7 +1381,7 @@ export class Renderer3D {
   }
 
   /** A narrow paved path between two points: a chequer of small dark and light stones, rows side by side. */
-  private addPath(x1: number, z1: number, x2: number, z2: number, rows: number): void {
+  private addPath(x1: number, z1: number, x2: number, z2: number, rows: number, dirt = false): void {
     const b = this.cubes;
     const len = Math.hypot(x2 - x1, z2 - z1);
     const n = Math.max(1, Math.round(len / 0.09));
@@ -1392,7 +1395,8 @@ export class Renderer3D {
       const g = this.groundAt(x, z) + 0.012;
       for (let r = 0; r < rows; r++) {
         const o = (r - (rows - 1) / 2) * 0.075;
-        b.box(x + px * o, g, z + pz * o, 0.07, 0.022, 0.08, (k + r) % 2 ? PAVE_DARK : PAVE_LIGHT, yaw);
+        if (dirt) b.box(x + px * o, g - 0.004, z + pz * o, 0.12, 0.016, 0.1, k % 3 ? TRACK : TRACK_DARK, yaw);
+        else b.box(x + px * o, g, z + pz * o, 0.07, 0.022, 0.08, (k + r) % 2 ? PAVE_DARK : PAVE_LIGHT, yaw);
       }
     }
   }
@@ -1445,12 +1449,16 @@ export class Renderer3D {
         this.addBoat(x, z, yaw, 1.3, color, true, c.kind === 'trade', c.id);
         continue;
       }
+      // Hired guards walk alongside, one each side, then behind.
+      for (let k = 0; k < Math.min(4, c.guards); k++) {
+        const side = k % 2 ? -1 : 1;
+        const back = Math.floor(k / 2) * 0.5 + 0.1;
+        const gx = x + Math.cos(yaw) * s * 0.6 * side - Math.sin(yaw) * s * back;
+        const gz = z - Math.sin(yaw) * s * 0.6 * side - Math.cos(yaw) * s * back;
+        addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, yaw, s, color, { role: 'soldier', moving, phase: phase + 1.3 + k });
+      }
       if (c.kind === 'tax') {
         addFigure(this.cubes, x, g, z, yaw, s, color, { role: 'taxman', moving, phase });
-        // A guard walks alongside with a spear.
-        const gx = x + Math.cos(yaw) * s * 0.55;
-        const gz = z - Math.sin(yaw) * s * 0.55;
-        addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, yaw, s, color, { role: 'soldier', moving, phase: phase + 1.3 });
         continue;
       }
       // The trader walks at the head of his packhorse, or carries a small pack himself on foot.
@@ -1529,6 +1537,14 @@ export class Renderer3D {
         b.box(px, this.groundAt(px, pz) + 0.012, pz, 0.34, 0.02, 0.34, TRACK, Math.atan2(s.x - hx, s.y - hz));
       }
       const g = this.groundAt(s.x, s.y);
+      // The pile where gatherers drop their loads for the cart.
+      const [px, pz] = dropSpot(s);
+      const pg = this.groundAt(px + 0.2, pz);
+      if (s.kind === 'wood') {
+        for (const [ox, oy] of [[-0.06, 0], [0.06, 0], [0, 1]]) b.box(px + 0.22 + ox, pg + 0.04 + oy * 0.07, pz, 0.065, 0.065, 0.26, oy ? LOG_DARK : LOG);
+      } else {
+        b.box(px + 0.22, pg + 0.04, pz, 0.16, 0.08, 0.16, s.kind === 'stone' ? STONE_LIGHT : ORE_COLOR[s.kind]);
+      }
       if (s.kind === 'wood') {
         if (sim.buildings.has(vil, 'camp')) this.addCamp(s.x + 0.25, g, s.y - 0.25);
       }
@@ -1949,6 +1965,7 @@ export class Renderer3D {
     const carriers = this.actors.carriers(vil.id);
     this.circlesDrawn += actors.length + carriers.length;
     for (const c of carriers) if (c.state !== 'home') this.addCarrier(c, vil.color);
+    for (const c of this.actors.carts(vil.id)) this.addHaulCart(c, vil.color);
     for (const a of actors) {
       if (a.state === 'atHome') continue;
       this.addActor(a, vil.color, this.moodFace(vil.mood));
@@ -1964,6 +1981,51 @@ export class Renderer3D {
   /** Faces are drawn only when figures are big enough on screen to read them. */
   private get facesShown(): boolean {
     return CONFIG.voxel.figureTiles * this.camera.tilePx >= CONFIG.people.facesFromFigurePx;
+  }
+
+  /** A haul cart: four wheels, a bed piled with logs or ore, pulled by a villager or a horse. */
+  private addHaulCart(c: HaulCart, color: string): void {
+    const b = this.cubes;
+    const yaw = this.yawFor(c, c.moving ? c.tx - c.x : 0, c.moving ? c.ty - c.y : 0);
+    const g = this.groundAt(c.x, c.y);
+    const fx = Math.sin(yaw);
+    const fz = Math.cos(yaw);
+    const sx = Math.cos(yaw);
+    const sz = -Math.sin(yaw);
+    // The bed and its sides.
+    b.box(c.x, g + 0.12, c.y, 0.22, 0.04, 0.36, PLANK, yaw);
+    b.box(c.x + sx * 0.11, g + 0.17, c.y + sz * 0.11, 0.02, 0.07, 0.36, PLANK_DARK, yaw);
+    b.box(c.x - sx * 0.11, g + 0.17, c.y - sz * 0.11, 0.02, 0.07, 0.36, PLANK_DARK, yaw);
+    // Wheels, turning as it rolls (drawn as a spoked square that twists).
+    for (const [s, f] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+      const wx = c.x + sx * 0.13 * s + fx * 0.11 * f;
+      const wz = c.y + sz * 0.13 * s + fz * 0.11 * f;
+      b.box(wx, g + 0.06, wz, 0.025, 0.12, 0.12, LOG_DARK, yaw);
+    }
+    // The load: logs laid lengthways, or a heap of stone or ore.
+    if (c.full > 0.05) {
+      const h = 0.03 + c.full * 0.09;
+      if (c.kind === 'wood') {
+        for (let k = 0; k < 3; k++) b.box(c.x + sx * (k - 1) * 0.065, g + 0.16 + h / 2, c.y + sz * (k - 1) * 0.065, 0.06, h, 0.38, k % 2 ? LOG_DARK : LOG, yaw);
+      } else {
+        const col = c.kind === 'stone' ? STONE_LIGHT : ORE_COLOR[c.kind];
+        b.box(c.x, g + 0.15 + h / 2, c.y, 0.18, h, 0.3, col, yaw);
+      }
+    }
+    // Shafts out front, and whoever pulls.
+    b.box(c.x + fx * 0.28, g + 0.11, c.y + fz * 0.28, 0.14, 0.02, 0.22, POLE, yaw);
+    const s = this.figSize('woodcutter');
+    const px = c.x + fx * 0.44;
+    const pz = c.y + fz * 0.44;
+    if (c.horse) {
+      addAnimal(this.cubes, c.x + fx * 0.5, this.groundAt(c.x + fx * 0.5, c.y + fz * 0.5), c.y + fz * 0.5, yaw, s * 0.8, 'horse', c.phase, c.moving, false, c.site);
+      // The carter walks alongside.
+      const cx = c.x + sx * 0.22;
+      const cz = c.y + sz * 0.22;
+      addFigure(this.cubes, cx, this.groundAt(cx, cz), cz, yaw, s, color, { role: c.kind === 'wood' ? 'woodcutter' : 'miner', moving: c.moving, phase: c.phase + 1 });
+    } else {
+      addFigure(this.cubes, px, this.groundAt(px, pz), pz, yaw, s, color, { role: c.kind === 'wood' ? 'woodcutter' : 'miner', moving: c.moving, phase: c.phase });
+    }
   }
 
   private addCarrier(c: Carrier, color: string): void {

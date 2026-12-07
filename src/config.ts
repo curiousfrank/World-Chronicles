@@ -199,8 +199,14 @@ export const CONFIG = {
     peopleForLevel: [0, 0, 250, 600], // a village needs this many people to enlarge a building to level 2, 3
     extraPerLevel: 0.25, // each level above the first gives half as much again of the building's bonus
     storehouseExtraPerLevel: 0.5, // a storehouse holds this much more of every good per level
-    tameFoodPerAnimal: 0.6, // food a year from each tamed animal (milk, wool, the odd one eaten)
-    tameGrowthPerYear: 0.1,
+    // Food a year from each penned animal (milk, cheese, the odd one slaughtered); horses are not eaten.
+    tameFood: { cattle: 2.2, sheep: 0.9, horse: 0 } as Record<string, number>,
+    // ...and the fodder each eats in a year, from the village's food: hay and grain over winter.
+    fodder: { cattle: 1.1, sheep: 0.35, horse: 1.3 } as Record<string, number>,
+    grazeShare: 0.35, // a pasture's grass covers this share of the fodder, more for a bigger pasture (each level adds half again)
+    storedHorseFodder: 1.0, // food a year for each horse kept in the stables
+    tameGrowthPerYear: 0.1, // herds breed this much a year when fed...
+    hungryHerdLossPerYear: 0.2, // ...and when the village cannot feed them, this share is slaughtered or dies
   },
 
   // Technology.
@@ -258,6 +264,45 @@ export const CONFIG = {
     horseSpeed: 1.3, // traders with a horse walk this much faster...
     footSpeed: 0.7, // ...and on foot, this much slower
     footLoadShare: 0.5, // a trader with no horse to ride and pack carries only this share of a full load
+  },
+
+  // Paved roads: a village's road crew lays stone on its busiest tracks, a tile at a time.
+  roads: {
+    trackSpeed: 1.25, // feet and wheels go this much faster on a worn dirt track...
+    pavedSpeed: 1.9, // ...and this much faster on a paved road
+    marchSpeed: 1.4, // soldiers marching on a paved road (dirt tracks: halfway)
+    stonePerTile: 3, // stone and wood laid in one tile of road
+    woodPerTile: 1,
+    workPerTile: 8, // worker-months to pave one tile
+    crewShare: 0.02, // share of a village's people on the road crew
+    maxCrew: 4,
+    minPopulation: 40, // smaller villages make do with tracks
+    reachTiles: 14, // a crew works at most this far from home
+  },
+
+  // Escorts: a village can hire guards to walk with its traders and tax carts, paying to hire them and a wage while out.
+  escorts: {
+    hireCost: 1.5, // coins to take a guard on
+    wagePerMonth: 0.18, // coins a month each while on the road
+    cartWorth: 12, // what losing the cart, the trader and his beast is worth to a village, on top of the load
+    maxGuards: 4,
+    stopShare: 0.32, // each guard turns away this share of the attacks that would succeed
+    guardFallsChance: 0.35, // a guard falls in each fight they win...
+    lostDangerPerRobbery: 0.35, // each robbery of its carts makes a village this much warier (0 to 1)...
+    dangerFadePerYear: 0.5, // ...and the fear fades by this share a year
+    warDanger: 0.25, // a road in wartime is this much more dangerous
+    banditTiles: 5, // a road passing this close to an outlaw camp is dangerous
+    banditDangerAt: 15, // ...fully so when the camp has this many rogues
+  },
+
+  // Hauling: gatherers carry to their camp; a cart takes the loads to town. Far camps lose time on the road.
+  haul: {
+    freeTiles: 4, // a camp this close to the store loses nothing
+    lossPerTile: 0.03, // ...and each tile past that costs this share of the work
+    minShare: 0.55, // never worse than this
+    horseLossShare: 0.5, // a horse-drawn cart halves the loss
+    horsesForCart: 1, // horses and wood to fit a village's carts with a team
+    woodForCart: 6,
   },
 
   bands: {

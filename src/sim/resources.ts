@@ -10,6 +10,7 @@ import { CONFIG } from '../config';
 import { Rng } from './rng';
 import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
+import { storeSpot, workSites } from './sites';
 
 export type Ore = 'stone' | 'iron' | 'gold' | 'silver';
 /** Goods from the pastures: wool from sheep, leather from cattle, and horses broken in for riding and carrying. */
@@ -235,13 +236,17 @@ export class ResourceSystem {
       left -= n;
     }
 
+    this.fitHorseCart(v);
+    // Far camps lose working time to the cart going back and forth to town.
+    const haul = new Map<number, number>();
+    for (const s of workSites(this.sim, v)) if (s.kind !== 'hunt') haul.set(s.depositId, this.haulShare(v, s.x, s.y));
     const camp = 1 + CONFIG.buildings.campBonus * this.sim.buildings.gain(v, 'camp');
-    const cut = (crew.wood * r.yieldPerWorker.wood * camp) / months;
+    const cut = (crew.wood * r.yieldPerWorker.wood * camp * (haul.get(0) ?? 1)) / months;
     v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + cut);
     this.fell(this.forestTilesOf(v), v.x, v.y, cut);
     for (const [id, n] of crew.sites) {
       const d = this.deposit(id)!;
-      const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind]) / months);
+      const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind] * (haul.get(id) ?? 1)) / months);
       d.amount -= dug;
       v.store[d.kind] = Math.min(this.cap(v, d.kind), v.store[d.kind] + dug);
       if (d.amount <= 0.001) {
@@ -251,6 +256,27 @@ export class ResourceSystem {
         this.sim.emit({ kind: 'depositSpent', tick: this.sim.tick, villageName: v.name, ore: d.kind });
       }
     }
+  }
+
+  /** Share of the work that reaches the store from a camp this far out: less for far camps, more with a horse team. */
+  haulShare(v: Village, x: number, y: number): number {
+    const h = CONFIG.haul;
+    const [sx, sy] = storeSpot(this.sim, v);
+    const far = Math.max(0, Math.hypot(x - sx, y - sy) - h.freeTiles);
+    // A paved road out to the camp, or a worn track, speeds the cart too.
+    const road = this.sim.trade.roadSpeed((x + sx) / 2, (y + sy) / 2);
+    const loss = (far * h.lossPerTile * (v.horseCart ? h.horseLossShare : 1)) / road;
+    return Math.max(h.minShare, 1 - loss);
+  }
+
+  /** A village with horses to spare puts a team in front of its haul carts. */
+  private fitHorseCart(v: Village): void {
+    const h = CONFIG.haul;
+    if (v.horseCart || v.store.horses < h.horsesForCart + 1 || v.store.wood < h.woodForCart) return;
+    v.store.horses -= h.horsesForCart;
+    v.store.wood -= h.woodForCart;
+    v.horseCart = true;
+    this.sim.emit({ kind: 'roadNews', tick: this.sim.tick, text: `${v.name} put horses to its haul carts, and timber and ore came in from the camps faster.` });
   }
 
   /** Most of a good a village can keep. */

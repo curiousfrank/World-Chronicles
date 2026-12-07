@@ -229,7 +229,9 @@ export class AnimalSystem {
       if (h.tamedBy) {
         const owner = this.sim.village(h.tamedBy);
         const cap = owner ? this.sim.buildings.pastureCap(owner) : CONFIG.buildings.pastureCapacity;
-        h.count = Math.min(cap, h.count * (1 + CONFIG.buildings.tameGrowthPerYear));
+        // Fed herds breed; a hungry village slaughters or loses its stock.
+        if (owner && owner.food <= 0 && owner.surplus < 0) h.count = Math.max(CONFIG.animals.minTameHerd, h.count * (1 - CONFIG.buildings.hungryHerdLossPerYear));
+        else h.count = Math.min(cap, h.count * (1 + CONFIG.buildings.tameGrowthPerYear));
         continue;
       }
       const max = a.herdSize[h.kind][1] * a.maxOverStart;
@@ -298,7 +300,16 @@ export class AnimalSystem {
   /** Food a year from a village's tamed herds. */
   tameFood(v: Village): number {
     let n = 0;
-    for (const h of this.herds) if (h.tamedBy === v.id) n += h.count * CONFIG.buildings.tameFoodPerAnimal;
+    for (const h of this.herds) if (h.tamedBy === v.id) n += h.count * (CONFIG.buildings.tameFood[h.kind] ?? 0);
     return n;
+  }
+
+  /** Food a year the village's livestock eat: penned herds (less what the pasture's grass gives) and stabled horses. */
+  fodder(v: Village): number {
+    const b = CONFIG.buildings;
+    const graze = Math.min(0.8, b.grazeShare * this.sim.buildings.gain(v, 'pasture'));
+    let n = 0;
+    for (const h of this.herds) if (h.tamedBy === v.id) n += h.count * (b.fodder[h.kind] ?? 0) * (1 - graze);
+    return n + Math.max(0, v.store.horses) * b.storedHorseFodder;
   }
 }
