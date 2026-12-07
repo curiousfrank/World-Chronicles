@@ -9,6 +9,7 @@
 import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import { walkable } from './world';
+import { sameLand } from './land';
 import { structures, structuresKey } from './claims';
 
 /** Lots for each village, nearest first, as tile-space centres. */
@@ -53,7 +54,8 @@ function rebuild(sim: Sim): void {
         const street = isStreet(gx, gy);
         const tx = v.x + gx;
         const ty = v.y + gy;
-        if (!walkable(sim.world, tx, ty)) continue;
+        // Only land the townsfolk can walk to: never across water.
+        if (!walkable(sim.world, tx, ty) || !sameLand(sim.world, v.x, v.y, tx, ty)) continue;
         const d = Math.hypot(gx, gy);
         if (d > R) continue;
         // Belongs to the nearest village (ties to the lower id).

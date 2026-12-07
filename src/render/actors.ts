@@ -515,7 +515,8 @@ export class ActorLayer {
       i = j + 1;
     }
     if (via) out.push([tx, ty]);
-    else if (found >= 0 || bestD > 1.5) out.push([tx, ty]);
+    // Off the town's grid they walk on to it; a goal on the grid that can't be reached (across water) is given up at the nearest point.
+    else if (found >= 0 || goal < 0) out.push([tx, ty]);
     return out;
   }
 

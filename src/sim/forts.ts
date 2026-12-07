@@ -16,6 +16,7 @@ import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import { housesDrawn, houseSpot } from './town';
 import { structures } from './claims';
+import { sameLand } from './land';
 import { walkable } from './world';
 
 /** 0 none, 1 wooden palisade, 2 stone walls. */
@@ -519,6 +520,8 @@ export class FortSystem {
                 }
               }
               if (nearest && nearest.civId !== civId) continue;
+              // No wall on land across the water.
+              if (nearest && !sameLand(sim.world, nearest.x, nearest.y, x, y)) continue;
               const inN = isIn(x, y - 1);
               const inS = isIn(x, y + 1);
               const inW = isIn(x - 1, y);

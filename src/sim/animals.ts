@@ -13,6 +13,7 @@ import { Rng } from './rng';
 import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
 import { pastureSpot } from './sites';
+import { sameLand } from './land';
 
 export type AnimalKind = 'deer' | 'boar' | 'cattle' | 'horse' | 'sheep';
 export const ANIMALS: AnimalKind[] = ['deer', 'boar', 'cattle', 'horse', 'sheep'];
@@ -121,7 +122,8 @@ export class AnimalSystem {
   /** Herds within a village's hunting grounds. */
   herdsNear(v: Village): Herd[] {
     const r = v.claimRadius + CONFIG.animals.huntBeyondClaimTiles;
-    return this.herds.filter((h) => !h.tamedBy && Math.hypot(h.x - v.x - 0.5, h.y - v.y - 0.5) <= r);
+    // Only herds on the village's own land: hunters don't swim.
+    return this.herds.filter((h) => !h.tamedBy && Math.hypot(h.x - v.x - 0.5, h.y - v.y - 0.5) <= r && sameLand(this.sim.world, v.x, v.y, Math.floor(h.x), Math.floor(h.y)));
   }
 
   /** Each month: herds drift about, and every village hunts. */
