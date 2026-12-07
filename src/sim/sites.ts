@@ -45,7 +45,8 @@ function own(sim: Sim): void {
 function campTile(sim: Sim, v: Village): number {
   own(sim);
   const spread = townSpread(sim, v);
-  const key = `${sim.claimVersion}|${Math.round(spread)}|${structuresKey(sim)}|${housesKey(sim, v)}`;
+  // Moves when borders grow or the woods it stood in are cut bare.
+  const key = `${sim.claimVersion}|${sim.world.version ?? 0}|${Math.round(spread)}|${structuresKey(sim)}|${housesKey(sim, v)}`;
   const c = campCache.get(v.id);
   if (c && c.key === key) return c.tile;
   const W = sim.world.width;
@@ -55,8 +56,9 @@ function campTile(sim: Sim, v: Village): number {
   let bestD = Infinity;
   let near = -1;
   let nearD = Infinity;
-  for (const i of sim.claims.get(v.id) ?? []) {
-    if (sim.world.tiles[i] !== Tile.Forest || st.has(i) || houses.has(i)) continue;
+  // The woods the woodcutters can reach: the town's own, and the unclaimed woods just past its border.
+  for (const i of sim.resources.forestTilesOf(v)) {
+    if (st.has(i) || houses.has(i)) continue;
     const d = Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y);
     // Never on the square or the store yard beside it.
     if (d < 1.5) continue;
@@ -82,7 +84,7 @@ export function campTiles(sim: Sim, v: Village): number[] {
   if (first < 0) return [];
   const n = Math.max(1, sim.buildings.camps(v));
   if (n === 1) return [first];
-  const key = `${first}|${n}|${sim.claimVersion}|${structuresKey(sim)}|${housesKey(sim, v)}`;
+  const key = `${first}|${n}|${sim.claimVersion}|${sim.world.version ?? 0}|${structuresKey(sim)}|${housesKey(sim, v)}`;
   const c = campsCache.get(v.id);
   if (c && c.key === key) return c.tiles;
   const W = sim.world.width;
@@ -90,7 +92,7 @@ export function campTiles(sim: Sim, v: Village): number[] {
   const houses = houseTiles(sim, v);
   const spread = townSpread(sim, v);
   const out = [first];
-  const forest = (sim.claims.get(v.id) ?? []).filter((i) => sim.world.tiles[i] === Tile.Forest && !st.has(i) && !houses.has(i) && Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y) >= spread + 1.5);
+  const forest = sim.resources.forestTilesOf(v).filter((i) => !st.has(i) && !houses.has(i) && Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y) >= spread + 1.5);
   forest.sort((a, b) => Math.hypot((a % W) - v.x, Math.floor(a / W) - v.y) - Math.hypot((b % W) - v.x, Math.floor(b / W) - v.y));
   for (const i of forest) {
     if (out.length >= n) break;

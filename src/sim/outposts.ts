@@ -68,7 +68,9 @@ export class OutpostSystem {
   private need(v: Village): OutpostKind | null {
     const sim = this.sim;
     const o = CONFIG.outposts;
-    if (sim.resources.forestOf(v) === 0 && v.store.wood < o.woodLowBelow && !this.of(v).some((p) => p.kind === 'wood')) return 'wood';
+    // With the near woods gone, a timber camp further out; a big town keeps several.
+    const woodCamps = this.of(v).filter((p) => p.kind === 'wood').length;
+    if (sim.resources.forestOf(v) < o.nearForestBelow && v.store.wood < o.woodLowBelow + v.population * o.woodLowPerPerson && woodCamps < 1 + Math.floor(v.population / o.peoplePerWoodCamp)) return 'wood';
     // A nation that can work metal but has no iron of its own looks for some.
     const civ = sim.civ(v.civId);
     if (civ && civ.capitalId === v.id && sim.tech.knows(v.civId, 'mining')) {
@@ -230,7 +232,8 @@ export class OutpostSystem {
     if (this.outposts.some((p) => p.x === site.x && p.y === site.y)) return;
     if (home.coins < o.costCoins || home.population < o.minPeople) return;
     home.coins -= o.costCoins;
-    const workers = Math.min(o.workers, Math.floor(home.population * 0.1));
+    // A timber camp for a big town takes more hands.
+    const workers = Math.min(kind === 'wood' ? o.workers + Math.floor(home.population * o.woodWorkersPerPerson) : o.workers, Math.floor(home.population * 0.1));
     this.outposts.push({ id: this.nextId++, civId: home.civId, homeId: home.id, kind, x: site.x, y: site.y, depositId: site.depositId, workers, walled: false, siege: 0, foundedTick: sim.tick });
     sim.emit({ kind: 'outpostFounded', tick: sim.tick, villageName: home.name, what: kind, tiles: Math.round(Math.hypot(site.x - home.x, site.y - home.y)) });
   }

@@ -48,7 +48,9 @@ export const CONFIG = {
     pitUpgrade: { quarry: [{ wood: 30, stone: 25 }, { wood: 50, stone: 60, iron: 5 }], mine: [{ wood: 40, stone: 30 }, { wood: 60, stone: 60, iron: 10 }] } as Record<string, Partial<Record<string, number>>[]>,
     pitUpgradeWork: [30, 50],
     pitUpgradeLeft: 60, // only worth enlarging a pit with at least this much left in it
-    woodcuttersByHand: 3, // with no camp, only this many cut wood, by hand near town
+    woodcuttersByHand: 3, // with no camp, only this many cut wood, by hand near town...
+    woodReachTiles: 6, // woodcutters walk this far past the town's land to unclaimed woods
+    woodcuttersPerPerson: 0.02, // ...and this many more for each townsperson (camps add more again)
     woodcuttersPerCamp: 6, // each woodcutters' camp works this many, and this many more again per level above the first
     campCost: { wood: 15, stone: 5 } as Record<string, number>, // a second camp; each one after costs this much again (the first is free)
     maxCamps: 4,
@@ -216,6 +218,21 @@ export const CONFIG = {
   buildings: {
     minPeople: 25, // villages smaller than this build nothing but huts
     busyFrom: 50, // towns this big start their next building as soon as the last is done
+    // The builders' yard: every town starts with one (size 1: one work at a time); each size adds one more.
+    yardMaxLevel: 4,
+    yardPeople: [0, 80, 200, 450], // people a town needs before it wants a yard of the next size (by its current size)
+    yardUpgrade: [{ wood: 60, stone: 30 }, { wood: 120, stone: 60, iron: 8 }, { wood: 240, stone: 120, iron: 20 }] as Partial<Record<string, number>>[],
+    yardLotFrom: 15, // the yard gets a lot of its own once the town is this big
+    // People who work in each building, per size (they no longer farm or gather). Buildings not listed need nobody.
+    staffShare: 0.25, // most of a town's people that can work in its buildings
+    staff: {
+      granary: 2, storehouse: 2, windmill: 2, market: 3, shipyard: 4, lodge: 3, pasture: 2,
+      bakery: 3, fishery: 4, smokehouse: 2, orchard: 3, dairy: 3, brewery: 3,
+      sawmill: 3, kiln: 3, charcoal: 2, smelter: 4, smithy: 3, forge: 4, armourer: 3, weaponsmith: 3, fletcher: 2,
+      weaver: 3, tannery: 3, warehouse: 2, inn: 3, mint: 3,
+      library: 3, chapel: 2, church: 4, bathhouse: 2, apothecary: 2, hospital: 5, garden: 2, festival: 2,
+      barracks: 3, stable: 3, range: 2, yard: 2, armoury: 2, tourney: 3,
+    } as Partial<Record<string, number>>,
     minPeopleFactor: 1,
     edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
     builderShareOnWorks: 0.8, // while a building goes up, this share of the builders work on it (as well as on huts)
@@ -566,7 +583,9 @@ export const CONFIG = {
   expansion: {
     claimRadiusStart: 3, // tiles claimed around a new village
     claimRadiusPerPeople: 100, // +1 tile of radius per this many people
-    claimRadiusMax: 9,
+    claimRadiusMax: 60, // a safety limit only: borders keep growing with the town (they stop where a neighbour's begin)
+    claimMarginTiles: 4, // borders always reach this far past the town's outermost houses and buildings
+    metalReachTiles: 9, // settlers count unclaimed metal this close to a site
     settlers: 15, // people sent to found a new village
     surplusYearsNeeded: 3, // years in a row with spare food before sending settlers
     housingFullShare: 0.8, // and at least this full
@@ -622,7 +641,6 @@ export const CONFIG = {
       radiusMax: 5, // ...up to this
       shiftMonths: 4, // the rota between camp and lines turns this often
       linesInTen: 4, // of every ten soldiers besieging a walled town, this many walk the siege lines; the rest rest in camp
-      openInTen: 7, // ...and this many press an open town
       patrolArc: 0.18, // how far (radians) a patrol walks back and forth along its stretch of the lines
       countryEveryMonths: 3, // a party goes out to the countryside this often when there is no village to make pay
       countryTiles: [6, 11] as [number, number], // this far from camp
@@ -864,14 +882,18 @@ export const CONFIG = {
   // Outposts: camps away from home for what a village's own land lacks.
   outposts: {
     minPeople: 30, // a village this big may send scouts
-    woodLowBelow: 15, // a village with no forest sends scouts once its wood falls below this
+    woodLowBelow: 15, // a village with no forest sends scouts once its wood falls below this...
+    woodLowPerPerson: 0.1, // ...plus this much per townsperson
+    nearForestBelow: 6, // "no forest": fewer forest tiles than this within its woodcutters' reach
+    peoplePerWoodCamp: 300, // a town keeps one timber camp, and one more for each this many people
     stoneFromPeople: 120, // a town this big without stone looks for some
     scoutEveryYears: 6, // at most one search this often
     searchTiles: 45, // scouts walk at most this far looking
     scoutTilesPerMonth: 1.5,
     maxPerVillage: 2,
     costCoins: 25, // setting up a camp
-    workers: 6, // people who go to live and work at a camp
+    workers: 6, // people who go to live and work at a camp...
+    woodWorkersPerPerson: 0.03, // ...and a timber camp this many more for each person in the home town
     carryFalloffTiles: 70, // what reaches home falls off with distance (at least 30% always does)
     raidTiles: 2.5, // enemy soldiers this close find the camp
     walledHolds: 40, // soldier-months it takes to break into a walled camp
@@ -1060,9 +1082,17 @@ export const CONFIG = {
     roomShare: 1.3, // newcomers patch up roofs for this many times their number
     staffShare: 1, // ...and run the workshops their numbers would call for
     fieldsBack: 1, // old fields brought back: one for every ten newcomers
-    settlerPull: 0.6, // settlers looking for a site favour a ruin this much
-    hardYearsToLeave: 4, // years of famine or misery in a row before a small town gives up...
-    leaveMaxPeople: 80, // ...if it has no more people than this...
+    settlerPull: 1.5, // settlers looking for a site favour a ruin this much...
+    buildingWorth: 4, // ...and more for what still stands there: each workshop or hall counts as this many houses...
+    wallWorth: 0.5, // ...each stretch of wall this many
+    settleNearShare: 0.4, // settlers will take over a ruin this much closer to other towns than they would settle fresh land
+    dwindleAfterYears: 2, // after this many hard years in a row, families start to leave each year...
+    dwindleShare: 0.1, // ...this share of the town at first...
+    dwindleSharePerYear: 0.05, // ...more each further hard year...
+    dwindleMax: 0.3, // ...up to this
+    tellLeavingFrom: 5, // the Chronicle notes it when at least this many leave
+    hardYearsToLeave: 4, // the last few leave together once the town is down to...
+    abandonBelow: 15, // ...this many people
     leaveMoodBelow: 25, // (a year this miserable counts as hard)
     sisterTiles: 80, // ...and a town of its own people this close to go to
   },
@@ -1247,5 +1277,14 @@ export const CONFIG = {
     quakeFireChance: 0.15,
     quakeWallShare: 0.25,
     quakeDeaths: 0.02,
+  },
+  planner: {
+    // What towns save up for, and when they feel unsafe.
+    frightYears: 10, // a town that saw soldiers or raiders close by feels unsafe this long
+    neighbourTiles: 30, // a foreign town this close is a threat
+    banditTiles: 20, // so is an outlaw camp
+    wallSoonShare: 0.75, // a town starts saving for walls at this share of the size that raises them
+    scaredWallShare: 0.5, // a threatened town walls itself in at this share of the usual size
+    capShare: 0.8, // a goal never holds back more than this share of what the store can take
   },
 };

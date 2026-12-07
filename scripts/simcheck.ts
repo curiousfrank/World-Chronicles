@@ -95,6 +95,9 @@ function runWorld(seed: number): Sim {
       const food = v.food;
       sim.spawnFood(v.x + 0.5, v.y + 0.5);
       if (!(v.food > food)) fail('Spawn Food did not add food to the village under it.');
+      // A natural drought may already lie on the land: clear it so the god's drought shows.
+      (sim as unknown as { droughtUntil: Int32Array | number[] }).droughtUntil.fill(0);
+      sim.refreshLandFood();
       const land = v.landFood;
       sim.drought(v.x + 0.5, v.y + 0.5);
       if (!(v.landFood < land)) fail('Drought did not lower the land food of the village under it.');

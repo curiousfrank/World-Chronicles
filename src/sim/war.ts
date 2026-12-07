@@ -1065,6 +1065,8 @@ export class WarSystem {
     const sim = this.sim;
     const c = CONFIG.war.camp;
     if (ringers < c.minSoldiers) return;
+    // Only a walled town is besieged; an open one is simply attacked.
+    if (!war.camp && !this.standingFort(target)) return;
     if (!war.camp) {
       // Out of bowshot, toward home.
       const home = sim.village(sim.civ(war.attackerId)?.capitalId ?? -1);
@@ -1818,13 +1820,11 @@ export class WarSystem {
   private campDuty(s: Soldier, war: War, goal: Village): boolean {
     const camp = war.camp;
     if (!camp || goal.id !== war.targetId || war.over || war.storm || war.raid) return false;
-    // Walled towns while they are invested; open towns all through the siege.
-    if (this.standingFort(goal) && !this.investing(war)) return false;
+    // Only while a walled town is invested: against open ground (or walls now down) everyone attacks.
+    if (!this.investing(war)) return false;
     const c = CONFIG.war.camp;
     const shift = Math.floor(this.sim.tick / c.shiftMonths);
-    // An open town is pressed hard, so fewer rest; a walled one is starved out from the lines.
-    const walled = !!this.standingFort(goal);
-    const onLines = !s.leader && (s.id * 7 + shift * 3) % 10 < (walled ? c.linesInTen : c.openInTen);
+    const onLines = !s.leader && (s.id * 7 + shift * 3) % 10 < c.linesInTen;
     if (onLines) return false;
     const R = this.campRadius(war);
     // Only once the army has arrived: not while still on the road.

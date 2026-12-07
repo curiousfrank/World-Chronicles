@@ -239,7 +239,7 @@ export class FortSystem {
       const tech = sim.tech;
       // Stone walls need the Stone Walls technology and stone in the store; a keep needs Castles, stone and iron.
       const hadStone = (old?.level ?? 0) >= 2;
-      const canStone = hadStone || (tech.knows(v.civId, 'stoneWalls') && v.store.stone >= f.stoneWallStone);
+      const canStone = hadStone || (tech.knows(v.civId, 'stoneWalls') && v.store.stone >= f.stoneWallStone && sim.buildings.mayStart(v, 'works'));
       // Every wall must be paid for: a palisade in wood (by its length), towers in wood or stone.
       // Walls once built stay where they are: houses that go up beyond them are the outskirts, until the
       // town decides it is worth the great cost of moving its walls out round them.
@@ -252,8 +252,10 @@ export class FortSystem {
       const length = 8 * ring;
       const hadWall = (old?.level ?? 0) >= 1;
       // A palisade starts once the first timber is in; the rest is paid stretch by stretch as it goes up.
-      const canPalisade = hadWall || (tech.knows(v.civId, 'palisades') && v.store.wood >= length * f.palisadeWoodPerTile * f.palisadeDownShare);
-      let level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears && canStone ? 2 : v.huts >= f.palisadeHuts && canPalisade ? 1 : 0;
+      const canPalisade = hadWall || (tech.knows(v.civId, 'palisades') && sim.planner.free(v, 'wood', 'walls', 'walls') >= length * f.palisadeWoodPerTile * f.palisadeDownShare && sim.buildings.mayStart(v, 'works'));
+      // A town that feels threatened walls itself in sooner.
+      const palisadeHuts = sim.planner.threatened(v) ? f.palisadeHuts * CONFIG.planner.scaredWallShare : f.palisadeHuts;
+      let level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears && canStone ? 2 : v.huts >= palisadeHuts && canPalisade ? 1 : 0;
       if (old && level < old.level) level = old.level; // walls once built stay up
       const towerCost = level === 2 ? { stone: f.towerStone } : { wood: f.towerWood };
       const canTowers = !!old?.towers || (tech.knows(v.civId, 'watchTowers') && Object.entries(towerCost).every(([g, n]) => (v.store as Record<string, number>)[g] >= n));
@@ -347,6 +349,38 @@ export class FortSystem {
   outskirts(v: Village): number {
     const w = this.walledHouses(v);
     return w === null ? 0 : Math.max(0, housesDrawn(this.sim, v) - w);
+  }
+
+  /**
+   * What the town is saving toward for its walls: a palisade once it is nearly
+   * big enough (sooner, and the whole cost, when it feels threatened), or
+   * stone walls once it nearly qualifies for them. Null when nothing is due.
+   */
+  wallGoal(v: Village, scared: boolean): { stone: boolean; need: { wood?: number; stone?: number } } | null {
+    const sim = this.sim;
+    const f = CONFIG.forts;
+    const P = CONFIG.planner;
+    const old = this.works.get(v.id);
+    const level = old?.level ?? 0;
+    if (level === 0) {
+      if (!sim.tech.knows(v.civId, 'palisades')) return null;
+      if (v.huts < f.palisadeHuts * (scared ? P.scaredWallShare : P.wallSoonShare)) return null;
+      const full = 8 * this.ringFor(v, housesDrawn(sim, v)) * f.palisadeWoodPerTile;
+      const want = scared ? Math.min(full, sim.resources.cap(v, 'wood') * P.capShare) : full * f.palisadeDownShare;
+      return { stone: false, need: { wood: want } };
+    }
+    if (level === 1 && sim.tech.knows(v.civId, 'stoneWalls') && v.huts >= f.stoneHuts * P.wallSoonShare) {
+      const age = (sim.tick - v.foundedTick) / CONFIG.time.ticksPerYear;
+      if (age < f.stoneAgeYears * P.wallSoonShare) return null;
+      return { stone: true, need: { stone: Math.min(f.stoneWallStone, sim.resources.cap(v, 'stone') * P.capShare) } };
+    }
+    return null;
+  }
+
+  /** Is a stretch of this town's walls still going up (its builders busy on it)? */
+  rising(v: Village): boolean {
+    const fort = this.byVillage.get(v.id);
+    return !!fort && fort.tiles.some((t) => t.rising);
   }
 
   /** The ring just outside the town's first n houses. */

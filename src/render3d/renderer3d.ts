@@ -103,6 +103,8 @@ const SMOKE = rgb('#6b6a68');
 const FIRE_ORANGE = rgb('#ff7a1a');
 const FIRE_YELLOW = rgb('#ffd23a');
 const GOLD = rgb('#f2c230');
+const SNOW: [number, number, number] = [0.93, 0.95, 0.98];
+const ICE: [number, number, number] = [0.78, 0.88, 0.95];
 const DROUGHT = rgb('#b07028');
 const PIT = rgb('#2e2924');
 const STONE_LIGHT = rgb('#c4beb2');
@@ -207,6 +209,10 @@ export class Renderer3D {
   private landVersion = 0;
   private landBuiltAt = 0;
   private terrain: THREE.InstancedMesh | null = null;
+  /** Each tree part's own colour, before any snow. */
+  private treeBase: Float32Array | null = null;
+  /** Snow lying this month (0 to about 0.9), for roofs. */
+  private snowNow = 0;
   private trees: THREE.InstancedMesh | null = null;
   private baseColors: Float32Array = new Float32Array(0);
   /** Top of the land at each tile. */
@@ -515,6 +521,7 @@ export class Renderer3D {
       trees.instanceColor!.array.set(p.c, i * 3);
     });
     trees.count = parts.length;
+    this.treeBase = new Float32Array(trees.instanceColor.array as Float32Array);
     trees.castShadow = true;
     trees.receiveShadow = true;
     this.trees = trees;
@@ -532,7 +539,10 @@ export class Renderer3D {
       droughtCount++;
       droughtSum += i;
     }
-    const sig = `${sim.claimVersion}|${droughtCount}|${droughtSum}`;
+    // Snow in winter: a dusting in December, deep in January and February, and lying into March after a harsh one.
+    const snow = this.snowAmount(sim);
+    this.snowNow = snow;
+    const sig = `${sim.claimVersion}|${droughtCount}|${droughtSum}|${snow}`;
     if (sig === this.colorSig || !this.terrain) return;
     const claimsChanged = !this.colorSig.startsWith(`${sim.claimVersion}|`);
     this.colorSig = sig;
@@ -545,12 +555,40 @@ export class Renderer3D {
       const vc = o ? colorOf.get(o) : undefined;
       if (vc && sim.world.tiles[i] !== Tile.Water) c = mix(c, vc, 0.28);
       if (sim.droughtUntil[i] > sim.tick) c = mix(c, DROUGHT, 0.5);
+      if (snow > 0) {
+        const t = sim.world.tiles[i];
+        // Water freezes pale at the edges only in a harsh winter; the desert gets little.
+        if (t === Tile.Water) c = mix(c, ICE, snow > 0.6 ? 0.25 : 0);
+        else c = mix(c, SNOW, snow * (t === Tile.Desert ? 0.35 : t === Tile.Mountains ? 1.15 : 1));
+      }
       out[i * 3] = c[0];
       out[i * 3 + 1] = c[1];
       out[i * 3 + 2] = c[2];
     }
     this.terrain.instanceColor!.needsUpdate = true;
+    // Snow on the trees too.
+    if (this.trees && this.treeBase) {
+      const tc = this.trees.instanceColor!.array as Float32Array;
+      const n = Math.min(tc.length, this.treeBase.length);
+      const k = snow * 0.6;
+      for (let j = 0; j < n; j += 3) {
+        tc[j] = this.treeBase[j] + (SNOW[0] - this.treeBase[j]) * k;
+        tc[j + 1] = this.treeBase[j + 1] + (SNOW[1] - this.treeBase[j + 1]) * k;
+        tc[j + 2] = this.treeBase[j + 2] + (SNOW[2] - this.treeBase[j + 2]) * k;
+      }
+      this.trees.instanceColor!.needsUpdate = true;
+    }
     if (claimsChanged) this.buildBorderLines(sim);
+  }
+
+  /** How much snow lies on the land this month (0 none, about 0.75 deep). */
+  private snowAmount(sim: Sim): number {
+    const m = sim.seasons.month();
+    const harsh = sim.seasons.harsh();
+    if (m === 11) return harsh ? 0.7 : 0.45;
+    if (m === 0 || m === 1) return harsh ? 0.92 : 0.78;
+    if (m === 2 && harsh) return 0.65;
+    return 0;
   }
 
   /** Lines along the edges between different peoples' land. */
@@ -1036,8 +1074,9 @@ export class Renderer3D {
     win(fw / 2 + 0.008, wy, 0, true);
     win(-fw / 2 - 0.008, wy, 0, true);
     // Gabled roof: layers along the ridge, narrowing front to back, with overhanging eaves.
-    const roof = kind === 1 ? SHINGLE : THATCH;
-    const roofDark = kind === 1 ? SHINGLE_DARK : THATCH_DARK;
+    // Snow lies on the roofs in winter.
+    const roof = mix(kind === 1 ? SHINGLE : THATCH, SNOW, this.snowNow * 0.85);
+    const roofDark = mix(kind === 1 ? SHINGLE_DARK : THATCH_DARK, SNOW, this.snowNow * 0.75);
     const layers = kind === 2 ? 6 : 5;
     const lh = kind === 2 ? 0.06 : 0.055;
     const rw = fw + 0.1;
@@ -1817,15 +1856,14 @@ export class Renderer3D {
     }
     this.addFishingBoats(sim, vil);
     // The newer buildings, on their lots.
-    for (const id of CIVIC) {
+    for (const id of [...CIVIC, 'builders' as BuildingId]) {
       if (!works.built.has(id)) continue;
       const spot = this.buildingSpot(sim, vil, id, sites);
       if (!spot || !this.onScreen(spot[0], spot[1], 4)) continue;
       this.addWorkshop(id, spot[0], this.groundAt(spot[0], spot[1]), spot[1], vil, sim.buildings.level(vil, id));
     }
     // Something under construction: a timber frame and a heap of materials.
-    const p = works.project;
-    if (p) {
+    for (const p of works.projects) {
       let spot: [number, number] | null = null;
       if (p.id === 'quarry' || p.id === 'mine') {
         const d = sim.resources.deposit(p.depositId);
@@ -1901,6 +1939,15 @@ export class Renderer3D {
         house(x, z, 0.5, 0.36, 0.24, WALL, THATCH_DARK);
         for (let k = 0; k < 3; k++) b.box(x - 0.15 + k * 0.1, g + 0.06, z + 0.28, 0.06, 0.12, 0.06, STONE_LIGHT);
         break;
+      case 'builders': {
+        // The builders' yard: a lean-to shed, a crane of poles, timber and dressed stone stacked ready; bigger with each size.
+        house(x - 0.15, z - 0.12, 0.34, 0.26, 0.2, WALL, SHINGLE);
+        for (let k = 0; k < Math.min(4, level + 1); k++) b.box(x + 0.22, g + 0.02 + k * 0.035, z - 0.05, 0.3, 0.03, 0.1, k % 2 ? PLANK : PLANK_DARK);
+        for (let k = 0; k < level; k++) b.box(x - 0.2 + k * 0.13, g + 0.05, z + 0.25, 0.1, 0.09, 0.1, STONE_DARK);
+        b.box(x + 0.28, g + 0.3, z + 0.18, 0.03, 0.6, 0.03, LOG_DARK);
+        b.box(x + 0.18, g + 0.58, z + 0.18, 0.24, 0.03, 0.03, LOG_DARK);
+        break;
+      }
       case 'sawmill':
         // An open shed over the saw pit, and stacks of sawn planks.
         for (const [px, pz] of [[-0.25, -0.18], [0.25, -0.18], [-0.25, 0.18], [0.25, 0.18]]) b.box(x + px, g + 0.16, z + pz, 0.04, 0.32, 0.04, LOG_DARK);

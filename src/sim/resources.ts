@@ -11,6 +11,7 @@ import { Rng } from './rng';
 import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
 import { CAMP_ID_BASE, storeSpot, workSites } from './sites';
+import { sameLand } from './land';
 
 export type Ore = 'stone' | 'iron' | 'gold' | 'silver' | 'copper' | 'coal';
 /** Goods from the pastures: wool from sheep, leather from cattle, and horses broken in for riding and carrying. */
@@ -154,8 +155,28 @@ export class ResourceSystem {
 
   /** Forest tiles a village has claimed. */
   /** Forest tiles on a village's land. */
+  /**
+   * The woods a town's woodcutters can reach: forest on its own land, and
+   * unclaimed forest a short walk beyond it on the same shore. As the near
+   * woods are cut bare they walk further out.
+   */
   forestTilesOf(v: Village): number[] {
-    return (this.sim.claims.get(v.id) ?? []).filter((i) => this.sim.world.tiles[i] === Tile.Forest);
+    const sim = this.sim;
+    const world = sim.world;
+    const W = world.width;
+    const R = v.claimRadius + CONFIG.resources.woodReachTiles;
+    const out: number[] = [];
+    for (let y = Math.max(0, v.y - R); y <= Math.min(world.height - 1, v.y + R); y++) {
+      for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
+        const i = y * W + x;
+        if (world.tiles[i] !== Tile.Forest) continue;
+        const own = sim.owner[i];
+        if (own !== 0 && own !== v.id) continue;
+        if (own === 0 && !sameLand(world, v.x, v.y, x, y)) continue;
+        out.push(i);
+      }
+    }
+    return out;
   }
 
   /**
@@ -206,9 +227,7 @@ export class ResourceSystem {
   }
 
   forestOf(v: Village): number {
-    let n = 0;
-    for (const i of this.sim.claims.get(v.id) ?? []) if (this.sim.world.tiles[i] === Tile.Forest) n++;
-    return n;
+    return this.forestTilesOf(v).length;
   }
 
   /** One month of gathering for a village: share out the workers, dig, carry home. */
@@ -315,8 +334,9 @@ export class ResourceSystem {
   woodcutterRoom(v: Village): number {
     const r = CONFIG.resources;
     const camps = this.sim.buildings.camps(v);
-    if (camps === 0) return r.woodcuttersByHand;
-    return camps * r.woodcuttersPerCamp * Math.max(1, this.sim.buildings.level(v, 'camp'));
+    const hands = r.woodcuttersByHand + Math.floor(v.population * r.woodcuttersPerPerson);
+    if (camps === 0) return hands;
+    return hands + camps * r.woodcuttersPerCamp * Math.max(1, this.sim.buildings.level(v, 'camp'));
   }
 
   /** How much more each worker digs at an enlarged quarry or mine. */

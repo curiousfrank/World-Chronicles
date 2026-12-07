@@ -2,7 +2,7 @@
 // Pure logic: no drawing, no browser code. One tick = one in-game month.
 
 import { CONFIG } from '../config';
-import { householdSize, townLots, townSpread } from './town';
+import { householdSize, houseSpot, housesDrawn, townLots, townSpread } from './town';
 import { fieldStillGood, fieldTiles, newFieldTile, newPenTile, penStillGood } from './sites';
 import { OutpostSystem } from './outposts';
 import { Rng } from './rng';
@@ -21,6 +21,7 @@ import { TradeSystem } from './trade';
 import { AnimalSystem } from './animals';
 import { LoyaltySystem } from './loyalty';
 import { NotableSystem } from './notables';
+import { Planner } from './planner';
 import { SeasonSystem } from './seasons';
 import { GovernorSystem } from './governors';
 import { BuildingSystem } from './buildings';
@@ -289,6 +290,7 @@ export class Sim {
   readonly royals: RoyalSystem;
   readonly notables: NotableSystem;
   readonly seasons: SeasonSystem;
+  readonly planner: Planner;
   readonly ruins: RuinSystem;
   readonly forts: FortSystem;
   readonly resources: ResourceSystem;
@@ -393,6 +395,7 @@ export class Sim {
     this.royals = new RoyalSystem(this);
     this.notables = new NotableSystem(this);
     this.seasons = new SeasonSystem(this);
+    this.planner = new Planner(this);
     this.ruins = new RuinSystem(this);
   }
 
@@ -780,10 +783,12 @@ export class Sim {
     const done = v.stoneHouses ?? 0;
     if (done >= v.huts || hands <= 0 || !this.tech.knows(v.civId, 'masonry')) return;
     if (v.mood < h.stoneHouseMinMood || v.alarm > 0.2) return;
-    if (v.store.stone < h.stoneHouseStone + h.stoneHouseReserve || v.store.wood - this.settlerWood(v) < h.stoneHouseWood) return;
+    if (this.planner.free(v, 'stone', 'works') < h.stoneHouseStone + h.stoneHouseReserve || this.planner.free(v, 'wood', 'works') < h.stoneHouseWood) return;
+    // A new start needs room in the builders' yard.
+    if (!(v.stoneWork ?? 0) && !this.buildings.mayStart(v, 'works')) return;
     v.stoneWork = (v.stoneWork ?? 0) + hands;
     if (v.stoneWork < h.stoneHouseWork) return;
-    v.stoneWork -= h.stoneHouseWork;
+    v.stoneWork = 0;
     v.store.stone -= h.stoneHouseStone;
     v.store.wood -= h.stoneHouseWood;
     v.stoneHouses = done + 1;
@@ -811,7 +816,8 @@ export class Sim {
     // People hiding from a battle nearby don't work the fields.
     const out = 1 - v.alarm;
     // Scholars at their books don't work the fields.
-    const workers = Math.max(0, v.population * e.workingShare - this.scholarsIn(v) - this.patrols.away(v)) * out;
+    // Nor do the people working in the town's buildings.
+    const workers = Math.max(0, v.population * e.workingShare - this.scholarsIn(v) - this.patrols.away(v) - this.buildings.staffed(v)) * out;
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food + ((v.royalVisit ?? -1) > this.tick ? CONFIG.royals.visitWork : 0);
     const t = CONFIG.tech;
@@ -925,7 +931,8 @@ export class Sim {
     const stone = v.keepLevel === 1;
     if (stone ? v.huts < K.stoneHuts || !this.tech.knows(v.civId, 'castles') : v.huts < K.woodHuts) return;
     // The materials are gathered before work starts.
-    if (v.keepWork === 0 && (stone ? v.store.stone < K.stone || v.store.iron < K.iron : v.store.wood - this.settlerWood(v) < K.wood)) return;
+    if (v.keepWork === 0 && (stone ? this.planner.free(v, 'stone', 'works') < K.stone || this.planner.free(v, 'iron', 'works') < K.iron : this.planner.free(v, 'wood', 'works') < K.wood)) return;
+    if (v.keepWork === 0 && !this.buildings.mayStart(v, 'works')) return;
     if (v.keepWork === 0) {
       if (stone) {
         v.store.stone -= K.stone;
@@ -954,6 +961,7 @@ export class Sim {
     this.resources.monthly(v);
     // Winter: every house burns firewood first; builders get what is left.
     this.seasons.warm(v);
+    this.planner.monthly(v);
     this.buildings.monthly(v);
     this.makeFields(v);
     this.buildKeep(v);
@@ -1013,11 +1021,18 @@ export class Sim {
     const nearlyFull = v.population >= this.housing(v) * h.buildWhenFullAbove;
     // A town can only build on the lots it has: hemmed in by water, rock or neighbours, it fills up.
     const lotsLeft = townLots(this, v).length * CONFIG.town.hutsPerHouse - v.huts;
-    if (lotsLeft > 0 && (crowded || (nearlyFull && v.surplus > 0 && v.food > 0))) {
+    const wantsHouse = lotsLeft > 0 && (crowded || (nearlyFull && v.surplus > 0 && v.food > 0));
+    this.buildings.of(v).wantsHouse = wantsHouse;
+    // A new house waits for room in the builders' yard (one already going up carries on).
+    if (wantsHouse && v.buildProgress <= 0 && !this.buildings.mayStart(v, 'house')) {
+      // Nothing to do on houses this month.
+    } else if (wantsHouse) {
+      v.stoneWork = 0; // a house to build: a half-done stone rebuild waits
       // Without wood for beams, building goes at half speed.
       // Sawn planks go further than hewn logs.
       const hutWood = h.woodPerHut * (1 - CONFIG.works.sawmillHut * Math.min(1, this.buildings.gain(v, 'sawmill')));
-      const wood = v.store.wood - this.settlerWood(v) >= hutWood;
+      // The town's goals (walls when threatened, settlers, mending) keep their timber back.
+      const wood = this.planner.free(v, 'wood', 'house') >= hutWood;
       // Coins hire extra builders: the village purse, and for the capital the nation's treasury too.
       const civ = this.civ(v.civId);
       const purse = civ?.capitalId === v.id ? v.coins + civ.treasury : v.coins;
@@ -1036,6 +1051,8 @@ export class Sim {
         v.buildProgress -= h.workMonthsPerHut;
         if (wood) v.store.wood -= hutWood;
         v.huts++;
+        v.buildProgress = 0;
+        this.buildings.houseDone(v);
         this.emit({ kind: 'hutBuilt', tick: this.tick, villageId: v.id, huts: v.huts });
       }
     } else {
@@ -1413,9 +1430,9 @@ export class Sim {
       const hard = hungry || v.mood < R.leaveMoodBelow;
       v.famished = false;
       v.hardYears = hard ? (v.hardYears ?? 0) + 1 : 0;
-      if (v.hardYears < R.hardYearsToLeave || v.population > R.leaveMaxPeople || this.war.besieged(v)) continue;
+      if (v.hardYears < R.dwindleAfterYears || this.war.besieged(v)) continue;
       const civ = this.civ(v.civId);
-      if (!civ || civ.capitalId === v.id) continue;
+      if (!civ) continue;
       let to: Village | null = null;
       let best = Infinity;
       for (const o of this.villagesOf(v.civId)) {
@@ -1425,6 +1442,18 @@ export class Sim {
           best = d;
           to = o;
         }
+      }
+      // Hard times: some families give up each year and leave, to a sister town or off down the roads.
+      // The town dwindles; only once few are left do the last of them go together.
+      const last = v.population <= R.abandonBelow && v.hardYears >= R.hardYearsToLeave && civ.capitalId !== v.id && !!to;
+      if (!last) {
+        const share = Math.min(R.dwindleMax, R.dwindleShare + R.dwindleSharePerYear * (v.hardYears - R.dwindleAfterYears));
+        const going = Math.min(Math.floor(v.population) - 1, Math.round(v.population * share));
+        if (going <= 0) continue;
+        v.population -= going;
+        if (to) to.population += going;
+        if (going >= R.tellLeavingFrom) this.emit({ kind: 'roadNews', tick: this.tick, text: `After ${v.hardYears} ${hungry ? 'years of hunger' : 'hard years'}, ${going} people gave up on ${v.name} and left${to ? ` for ${to.name}` : ' to seek their fortune on the roads'}.` });
+        continue;
       }
       if (!to) continue;
       const why = hungry ? 'years of hunger' : 'years of misery';
@@ -1527,7 +1556,15 @@ export class Sim {
   /** How far a village's claim reaches, from its population. */
   claimRadiusFor(v: Village): number {
     const e = CONFIG.expansion;
-    return Math.min(e.claimRadiusMax, e.claimRadiusStart + Math.floor(v.population / e.claimRadiusPerPeople));
+    // By its people, and always a margin past its outermost houses and buildings: borders grow with the town.
+    let reach = 0;
+    const n = housesDrawn(this, v);
+    for (let i = 0; i < n; i++) {
+      const [x, y] = houseSpot(this, v, i);
+      reach = Math.max(reach, Math.hypot(x - v.x - 0.5, y - v.y - 0.5));
+    }
+    for (const [x, y] of this.buildings.of(v).spots.values()) reach = Math.max(reach, Math.hypot(x - v.x - 0.5, y - v.y - 0.5));
+    return Math.min(e.claimRadiusMax, Math.max(e.claimRadiusStart + Math.floor(v.population / e.claimRadiusPerPeople), Math.ceil(reach) + e.claimMarginTiles));
   }
 
   /**
@@ -1648,7 +1685,7 @@ export class Sim {
     // With a shipyard, settlers can sail across the water to new shores.
     const byShip = this.buildings.has(v, 'shipyard');
     // Word of metal in the hills draws settlers: unclaimed iron, silver and gold.
-    const reach = CONFIG.expansion.claimRadiusMax;
+    const reach = CONFIG.expansion.metalReachTiles;
     const metals = this.resources.deposits.filter((m) => m.kind !== 'stone' && m.spentTick < 0 && this.owner[m.y * width + m.x] === 0);
     for (let qi = 0; qi < queue.length; qi++) {
       const p = queue[qi];
@@ -1667,15 +1704,22 @@ export class Sim {
         queue.push(n);
         if (!land) continue;
         const straight = dist(n, start);
-        if (straight < e.minDistance || this.owner[key] !== 0) continue;
+        // An empty town is worth settling even close to others: its houses, halls, walls and fields are already there.
+        const ruin = this.ruins.at(n.x, n.y);
+        const minD = ruin ? e.minDistance * CONFIG.ruins.settleNearShare : e.minDistance;
+        if (straight < minD || this.owner[key] !== 0) continue;
         const near = this.nearestVillage(n.x, n.y);
-        if (near && dist(near, n) < e.minDistance) continue;
+        if (near && dist(near, n) < minD) continue;
         let ore = 0;
         for (const m of metals) if (Math.abs(m.x - n.x) <= reach && Math.abs(m.y - n.y) <= reach) ore++;
         const food = this.freeFood(n.x, n.y, e.claimRadiusStart);
         let score = food * (1 + e.metalPull * Math.min(ore, 4)) - straight * 0.5;
         // An empty town to move into: houses and fields half ready.
-        if (this.ruins.at(n.x, n.y)) score = (Math.max(0, score) + 5) * (1 + CONFIG.ruins.settlerPull);
+        if (ruin) {
+          // The more still standing, the better: houses, workshops and walls.
+          const standing = (1 - ruin.decay) * (ruin.huts + CONFIG.ruins.buildingWorth * ruin.buildings.length + CONFIG.ruins.wallWorth * ruin.walls.length);
+          score = (Math.max(0, score) + 5 + standing) * (1 + CONFIG.ruins.settlerPull);
+        }
         if (score > bestScore) {
           bestScore = score;
           best = n;
@@ -1884,11 +1928,9 @@ export class Sim {
       }
     }
     this.refreshLandFood();
-    const w = this.world.width;
     const hit = this.villages.filter((v) => (this.claims.get(v.id) ?? []).some((i) => this.droughtUntil[i] === until));
     if (hit.length === 0) return;
     this.emit({ kind: 'roadNews', tick: this.tick, text: `The rains failed over ${listNames(hit.map((v) => v.name))}. The crops withered in the fields${years > 1 ? `, and the dry years went on for ${years} summers` : ''}.` });
-    void w;
   }
 
   drought(x: number, y: number, r: number = CONFIG.powers.brushRadius): Village[] {

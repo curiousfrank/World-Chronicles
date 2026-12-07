@@ -85,7 +85,7 @@ export class PatrolSystem {
     for (const v of sim.villages) {
       if (this.patrols.some((p) => p.villageId === v.id) || (this.restUntil.get(v.id) ?? -1) > sim.tick) continue;
       if (!this.needs(v)) continue;
-      const men = P.men + (sim.buildings.has(v, 'barracks') ? 1 : 0) + (v.population >= P.extraManFrom ? 1 : 0);
+      const men = P.men + (sim.buildings.working(v, 'barracks') ? 1 : 0) + (v.population >= P.extraManFrom ? 1 : 0);
       if (v.coins < P.wagePerManMonth * men * P.dutyMonths) continue;
       const route = this.routeFor(v, this.nextId % 2 ? 1 : -1);
       if (route.length < 3) continue;

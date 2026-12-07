@@ -11,7 +11,7 @@
 import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import { Tile } from './tiles';
-import { houseSpot, housesDrawn } from './town';
+import { householdSize, houseSpot, housesDrawn } from './town';
 
 export const SEASON_NAMES = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
 
@@ -72,7 +72,9 @@ export class SeasonSystem {
   warm(v: Village): void {
     if (!this.isWinter() || v.huts <= 0) return;
     const S = CONFIG.seasons;
-    const need = v.huts * S.heatWoodPerHouse * (this.harsh() ? S.harshHeat : 1);
+    // Only lived-in houses burn firewood: a town that has shrunk heats fewer.
+    const homes = Math.min(v.huts, Math.ceil(v.population / householdSize()));
+    const need = homes * S.heatWoodPerHouse * (this.harsh() ? S.harshHeat : 1);
     const burn = Math.min(need, v.store.wood);
     v.store.wood -= burn;
     const short = need > 0 ? 1 - burn / need : 0;
@@ -169,7 +171,7 @@ export class SeasonSystem {
       v.population -= dead;
       v.deathsThisYear += dead;
     }
-    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `The water rose over the banks at ${v.name}${hit > 0 ? `, flooding ${hit} ${hit === 1 ? 'house' : 'houses'}` : ''} and spoiling the stored grain${dead > 0 ? `. ${dead} ${dead === 1 ? 'was' : 'were'} drowned` : ''}.` });
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `The water rose over the banks at ${v.name}${hit > 0 ? `, flooding ${hit} ${hit === 1 ? 'house' : 'houses'} and spoiling` : ', spoiling'} the stored grain${dead > 0 ? `. ${dead} ${dead === 1 ? 'was' : 'were'} drowned` : ''}.` });
   }
 
   private quake(at: Village): void {

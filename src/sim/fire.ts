@@ -51,6 +51,15 @@ export class FireSystem {
   }
 
   /** Houses standing too badly damaged to live in. */
+  /** Timber still needed to mend every burned or broken house in the town. */
+  repairWood(v: Village): number {
+    const m = this.houses.get(v.id);
+    if (!m) return 0;
+    let n = 0;
+    for (const [i, s] of m) if (i < v.huts && s.fire <= 0 && s.hp < 100) n += ((100 - s.hp) / 100) * CONFIG.huts.woodPerHut;
+    return n;
+  }
+
   unfit(v: Village): number {
     const m = this.houses.get(v.id);
     if (!m) return 0;
@@ -174,11 +183,11 @@ export class FireSystem {
       const houses = [...blaze.reached].filter((k) => k >= 0).length;
       if (houses >= f.tellFromHouses || blaze.died > 0) sim.emit({ kind: 'townFire', tick: sim.tick, villageName: v.name, houses, lost: blaze.lost, months: Math.max(1, sim.tick - blaze.since), cause: blaze.cause, firefightersDied: blaze.died });
     }
-    // Mend: the builders work on damaged houses (not burning ones), worst first, before any new house.
+    // Mend: the builders work on damaged houses (not burning ones), burned-out shells first, before any new house.
     // Not while soldiers are about.
     if (v.alarm > f.noRepairAlarm) return 0;
     let work = builders;
-    const hurt = [...m].filter(([i, s]) => s.fire <= 0 && s.hp < 100 && i < v.huts).sort((a, b) => b[1].hp - a[1].hp);
+    const hurt = [...m].filter(([i, s]) => s.fire <= 0 && s.hp < 100 && i < v.huts).sort((a, b) => a[1].hp - b[1].hp);
     for (const [i, s] of hurt) {
       if (work <= 0) break;
       const per = 100 / CONFIG.huts.workMonthsPerHut;
@@ -196,6 +205,8 @@ export class FireSystem {
     // Forget states of houses that are gone (the town shrank).
     for (const i of [...m.keys()]) if (i >= v.huts) m.delete(i);
     if (m.size === 0) this.houses.delete(v.id);
+    // While any house still stands burned or broken, nobody starts a new one: the hands wait for timber.
+    if ([...m].some(([i, s]) => i < v.huts && s.fire <= 0 && s.hp < 100)) return 0;
     return Math.max(0, work);
   }
 

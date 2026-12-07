@@ -399,7 +399,8 @@ export class TradeSystem {
   /** What a village never sells: enough for itself. */
   private keep(v: Village, w: Ware): number {
     if (w === 'food') return v.population * CONFIG.economy.foodEatenPerPerson * CONFIG.trade.keepFoodYears;
-    return this.sim.resources.cap(v, w) * CONFIG.trade.keepShare;
+    // Never what the town is saving for.
+    return Math.max(this.sim.resources.cap(v, w) * CONFIG.trade.keepShare, this.sim.planner.held(v, w, 'works'));
   }
 
   /** Same people, or two peoples at peace whose borders have met. */

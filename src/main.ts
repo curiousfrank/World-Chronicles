@@ -344,6 +344,7 @@ function storeRows(v: Village): { label: string; value: string }[] {
     loyaltyRow(v),
     armouryRow(v),
     buildingsRow(v),
+    ...plannerRows(v),
     pastureRow(v),
     huntRow(v),
   ];
@@ -387,12 +388,27 @@ function buildingsRow(v: Village): { label: string; value: string } {
   if (quarries) names.push(quarries === 1 ? 'a quarry' : `${quarries} quarries`);
   if (mines) names.push(mines === 1 ? 'a mine' : `${mines} mines`);
   let text = names.length ? names.join(', ') : 'none yet';
-  if (w.project) {
-    const t = buildingType(w.project.id);
-    const pct = Math.min(99, Math.floor((w.project.progress / sim.buildings.workAt(t.id, w.project.level)) * 100));
-    text += w.project.level > 1 ? `; enlarging the ${t.name} to size ${w.project.level} (${pct}%)` : `; building a ${t.name} (${pct}%)`;
+  for (const p of w.projects) {
+    const t = buildingType(p.id);
+    const pct = Math.min(99, Math.floor((p.progress / sim.buildings.workAt(t.id, p.level)) * 100));
+    text += p.level > 1 ? `; enlarging the ${t.name} to size ${p.level} (${pct}%)` : `; building a ${t.name} (${pct}%)`;
   }
+  // Buildings short of workers.
+  const short = BUILDINGS.filter((b) => w.built.has(b.id) && sim.buildings.manned(v, b.id) < 1).map((b) => b.name);
+  if (short.length) text += `; short of workers: ${short.join(', ')}`;
   return { label: 'Buildings', value: text };
+}
+
+/** The builders' yard, the people at work in the buildings, and what the town is saving for. */
+function plannerRows(v: Village): { label: string; value: string }[] {
+  const b = sim.buildings;
+  const GOAL: Record<string, string> = { repairs: 'mending houses', walls: 'a palisade', stoneWalls: 'stone walls', yard: "a bigger builders' yard", settlers: 'settlers', age: 'the next age' };
+  const goals = sim.planner.goals(v).map((g) => `${GOAL[g.purpose]} (${Object.entries(g.need).map(([k, n]) => `${Math.round(n!)} ${k}`).join(', ')})`);
+  return [
+    { label: "Builders' yard", value: `size ${b.yardLevel(v)}, ${Math.min(b.occupied(v), b.yardLevel(v))} of ${b.yardLevel(v)} busy` },
+    { label: 'Building workers', value: `${b.staffed(v)} of ${Math.round(v.population)} people` },
+    { label: 'Saving for', value: goals.length ? goals.join('; ') : 'nothing' + (sim.planner.threatened(v) ? ' (feels threatened)' : '') },
+  ];
 }
 
 /** What the nation knows and is learning. */
