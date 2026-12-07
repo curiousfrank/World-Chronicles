@@ -222,7 +222,7 @@ export class AnimalSystem {
       for (const h of this.tamedOf(v)) {
         if (h.kind === 'sheep') v.store.wool = Math.min(this.sim.resources.cap(v, 'wool'), v.store.wool + h.count * a.woolPerSheep);
         if (h.kind === 'cattle') v.store.leather = Math.min(this.sim.resources.cap(v, 'leather'), v.store.leather + h.count * a.leatherPerCow);
-        if (h.kind === 'horse') v.store.horses = Math.min(this.sim.resources.cap(v, 'horses'), v.store.horses + h.count * a.horsesPerHorse);
+        if (h.kind === 'horse') v.store.horses = Math.min(this.sim.resources.cap(v, 'horses'), v.store.horses + h.count * a.horsesPerHorse * (1 + CONFIG.works.stableBreed * this.sim.buildings.gain(v, 'stable')));
       }
       if (this.rng.next() < a.tameMoreChancePerYear) this.tame(v);
     }
@@ -331,7 +331,8 @@ export class AnimalSystem {
   /** Food a year from a village's tamed herds. */
   tameFood(v: Village): number {
     let n = 0;
-    for (const h of this.herds) if (h.tamedBy === v.id) n += h.count * (CONFIG.buildings.tameFood[h.kind] ?? 0);
+    const dairy = 1 + CONFIG.works.dairy * this.sim.buildings.gain(v, 'dairy');
+    for (const h of this.herds) if (h.tamedBy === v.id) n += h.count * (CONFIG.buildings.tameFood[h.kind] ?? 0) * (h.kind === 'horse' ? 1 : dairy);
     return n;
   }
 

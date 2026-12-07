@@ -116,7 +116,7 @@ export class TradeSystem {
       for (const m of ['gold', 'silver'] as const) {
         const n = v.store[m] * (t.mintSharePerYear / months);
         v.store[m] -= n;
-        v.coins += n * t.mintValue[m];
+        v.coins += n * t.mintValue[m] * (1 + CONFIG.works.mintValue * this.sim.buildings.gain(v, 'mint'));
       }
       if (this.sim.tick % t.tradeEveryMonths === v.id % t.tradeEveryMonths) this.sendTrader(v);
     }
@@ -435,6 +435,8 @@ export class TradeSystem {
       if (civ && civ.alive) civ.treasury += c.coins;
       return true;
     }
+    // Traders and tax men carry sickness with them.
+    if (to && from) this.sim.catchPlague(to, from);
     if (c.leg === 'out') {
       if (!to || !c.ware) return true;
       const price = this.price(to, c.ware);
@@ -608,6 +610,13 @@ export class TradeSystem {
   /** Is this tile a road: a worn dirt track or a paved one? */
   isRoad(i: number): boolean {
     return this.paved.has(i) || (this.wear.get(i) ?? 0) >= CONFIG.trade.roadWear;
+  }
+
+  /** Paved road tiles on a village's land. */
+  pavedNear(v: Village): number {
+    let n = 0;
+    for (const i of this.paved) if (this.sim.owner[i] === v.id) n++;
+    return n;
   }
 
   /** Is this tile paved with stone? */

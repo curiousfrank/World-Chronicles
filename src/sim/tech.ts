@@ -18,7 +18,8 @@ export type TechId =
   | 'archery' | 'crossbows' | 'chivalry' | 'siegeEngines'
   | 'masonry' | 'stoneWalls' | 'castles'
   | 'mining' | 'bronze' | 'iron' | 'currency'
-  | 'fishing' | 'shipbuilding' | 'navigation';
+  | 'fishing' | 'shipbuilding' | 'navigation'
+  | 'faith' | 'medicine';
 
 export type Age = 0 | 1 | 2 | 3;
 export const AGE_NAMES = ['Stone Age', 'Bronze Age', 'Iron Age', 'Medieval Age'];
@@ -49,12 +50,14 @@ export const TECHS: Tech[] = [
   { id: 'husbandry', name: 'Animal Husbandry', age: 1, lane: 'animals', needs: ['hunting'], gives: 'tamed herds' },
   { id: 'masonry', name: 'Masonry', age: 1, lane: 'stone', needs: ['stoneTools'], gives: 'quarries' },
   { id: 'bronze', name: 'Bronze Working', age: 1, lane: 'metal', needs: ['mining'], gives: 'bronze weapons' },
+  { id: 'faith', name: 'Faith', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'chapels and churches' },
   { id: 'shipbuilding', name: 'Shipbuilding', age: 1, lane: 'sea', needs: ['fishing'], gives: 'boats' },
   { id: 'milling', name: 'Milling', age: 2, lane: 'food', needs: ['pottery'], gives: 'windmills' },
   { id: 'horseback', name: 'Horseback Riding', age: 2, lane: 'animals', needs: ['husbandry'], needsLand: 'wild horses', gives: 'riders' },
   { id: 'stoneWalls', name: 'Stone Walls', age: 2, lane: 'defense', needs: ['watchTowers', 'masonry'], needsLand: 'stone', gives: 'stone walls' },
   { id: 'iron', name: 'Iron Working', age: 2, lane: 'metal', needs: ['bronze'], needsLand: 'iron ore', gives: 'iron weapons and armour' },
   { id: 'currency', name: 'Currency', age: 2, lane: 'wealth', needs: ['mining'], needsLand: 'gold or silver', gives: 'more coin from trade' },
+  { id: 'medicine', name: 'Medicine', age: 2, lane: 'food', needs: ['pottery', 'faith'], gives: 'apothecaries and hospitals against plague' },
   { id: 'siegeEngines', name: 'Siege Engines', age: 2, lane: 'war', needs: ['bronze', 'masonry'], gives: 'siege towers' },
   { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
   { id: 'crossbows', name: 'Crossbows', age: 3, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },

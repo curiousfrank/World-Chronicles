@@ -26,6 +26,9 @@ export function troop(k: TroopClass) {
 
 export interface Soldier {
   id: number;
+  /** Better aim and better steel from the town's ranges, smiths and yards. */
+  drill?: number;
+  edge?: number;
   civId: number;
   homeId: number;
   warId: number;
@@ -558,8 +561,11 @@ export class WarSystem {
         kind = k;
         break;
       }
-      if (this.canPay(v, civId, tc.kit)) {
-        this.pay(v, civId, tc.kit);
+      // A smithy and an armoury make the iron and coin go further.
+      const cut = Math.min(0.6, CONFIG.works.smithyKit * this.sim.buildings.gain(v, 'smithy') + CONFIG.works.armouryKit * this.sim.buildings.gain(v, 'armoury'));
+      const need = Object.fromEntries(Object.entries(tc.kit).map(([g, n]) => [g, g === 'iron' || g === 'coins' ? (n as number) * (1 - cut) : n])) as typeof tc.kit;
+      if (this.canPay(v, civId, need)) {
+        this.pay(v, civId, need);
         kind = k;
         break;
       }
@@ -570,6 +576,15 @@ export class WarSystem {
     }
     s.kind = kind;
     s.hp = troop(kind).hp + this.armourBonus(civId);
+    // What the town's own buildings give the men it raises.
+    const B = this.sim.buildings;
+    const E = CONFIG.works;
+    s.hp += E.barracksHp * B.gain(v, 'barracks') + E.armourerHp * B.gain(v, 'armourer');
+    if (kind === 'horse' || kind === 'knight') s.hp += E.stableHp * B.gain(v, 'stable');
+    s.edge = E.weaponsmithDamage * B.gain(v, 'weaponsmith');
+    const shoots = kind === 'archer' || kind === 'crossbow';
+    s.drill = (shoots ? E.fletcherHit * B.gain(v, 'fletcher') + E.rangeHit * B.gain(v, 'range') : 0) + E.yardHit * B.gain(v, 'yard');
+    s.xp = (s.xp ?? 0) + E.barracksXp * B.gain(v, 'barracks') + E.yardXp * B.gain(v, 'yard') + (kind === 'knight' ? E.tourneyXp * B.gain(v, 'tourney') : 0);
     // Light troops get a leather jerkin if there is leather to spare.
     if ((kind === 'spear' || kind === 'archer') && v.store.leather >= 1) {
       v.store.leather -= 1;
@@ -675,7 +690,7 @@ export class WarSystem {
   private hitChance(s: Soldier, foe: Soldier): number {
     const sim = this.sim;
     const l = CONFIG.leaders;
-    let p = CONFIG.war.hitChance + sim.heroEffects(s.civId).soldierHit + this.rankHit(s) + this.slopeHit(s, foe);
+    let p = CONFIG.war.hitChance + sim.heroEffects(s.civId).soldierHit + this.rankHit(s) + this.slopeHit(s, foe) + (s.drill ?? 0);
     if (s.charId !== null) p += l.battle[sim.char(s.charId).trait].hit + this.generalRank(s.charId) * l.hitPerRank;
     // The best leader nearby lifts the soldiers around them.
     let aura = 0;
@@ -1378,7 +1393,7 @@ export class WarSystem {
         if (range && d <= range && d >= w.archerMinRange) {
           s.state = 'fight';
           s.lastStrike = this.substep;
-          this.shoot(s.x, s.y, 0.6, foe, w.archerHit - (d / range) * w.archerFalloff + sim.heroEffects(s.civId).soldierHit + this.rankHit(s) + this.slopeHit(s, foe), s);
+          this.shoot(s.x, s.y, 0.6, foe, w.archerHit - (d / range) * w.archerFalloff + sim.heroEffects(s.civId).soldierHit + this.rankHit(s) + this.slopeHit(s, foe) + (s.drill ?? 0), s);
           return;
         }
         if (d <= w.reachTiles) {
@@ -1386,7 +1401,7 @@ export class WarSystem {
           s.lastStrike = this.substep;
           s.fought = true;
           if (sim.rng.chance(this.hitChance(s, foe))) {
-            const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId) + this.rankDamage(s);
+            const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId) + this.rankDamage(s) + (s.edge ?? 0);
             const dmg = s.leader ? w.damage : troop(s.kind).damage;
             const counter = CONFIG.troops.counters[s.kind]?.[foe.kind] ?? 1;
             this.wound(foe, Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1) * this.slope(s, foe))));
@@ -1669,7 +1684,7 @@ export class WarSystem {
     s.state = 'fight';
     s.lastStrike = this.substep;
     const h = at.fort.level === 2 ? 1.75 : 1.2;
-    this.shoot(s.x, s.y, h, foe, w.archerHit - (d / range) * w.archerFalloff + CONFIG.forts.wallHitBonus + sim.heroEffects(s.civId).soldierHit, s);
+    this.shoot(s.x, s.y, h, foe, w.archerHit - (d / range) * w.archerFalloff + CONFIG.forts.wallHitBonus + sim.heroEffects(s.civId).soldierHit + (s.drill ?? 0), s);
     return true;
   }
 

@@ -472,6 +472,7 @@ export class Sim {
       this.migrate();
       this.leaveCrowdedTowns();
       this.buildings.yearly();
+      this.plagueYear();
       this.yearlyExpansion();
       this.resources.yearly();
       this.outposts.yearly();
@@ -535,6 +536,60 @@ export class Sim {
       out.food += e.food;
     }
     return out;
+  }
+
+  /** Towns with plague, and the month it burns out. */
+  private plague = new Map<number, number>();
+
+  plagueIn(v: Village): boolean {
+    return (this.plague.get(v.id) ?? -1) > this.tick;
+  }
+
+  /** How likely a town is to keep plague out (1 = no help): wells, bathhouses and fountains. */
+  private plagueGuard(v: Village): number {
+    const W = CONFIG.works;
+    const b = this.buildings;
+    return Math.max(0.15, 1 - W.wellPlague * Math.min(1, b.gain(v, 'well')) - W.bathhousePlague * Math.min(1, b.gain(v, 'bathhouse')) - W.fountainPlague * Math.min(1, b.gain(v, 'fountain')));
+  }
+
+  /** Plague comes to a town: by itself in a crowded one, or with a trader from a sick one. */
+  catchPlague(v: Village, from: Village | null): void {
+    const W = CONFIG.works;
+    if (this.plagueIn(v) || v.population < 20) return;
+    if (from ? !this.plagueIn(from) || !this.rng.chance(W.plagueSpreadChance * this.plagueGuard(v)) : false) return;
+    this.plague.set(v.id, this.tick + W.plagueMonths);
+    this.emit({
+      kind: 'roadNews',
+      tick: this.tick,
+      text: from ? `A trader from ${from.name} brought the plague to ${v.name}.` : `Plague broke out in the crowded streets of ${v.name}.`,
+    });
+  }
+
+  /** Once a year: crowded towns may catch plague of their own. */
+  private plagueYear(): void {
+    const W = CONFIG.works;
+    for (const v of this.villages) {
+      if (v.population < W.plagueFrom * 0.5 || this.plagueIn(v)) continue;
+      const crowd = this.housing(v) > 0 ? Math.max(1, v.population / this.housing(v)) : 1;
+      const chance = W.plagueChancePerYear * (v.population / W.plagueFrom) * crowd * this.plagueGuard(v);
+      if (this.rng.chance(chance)) this.catchPlague(v, null);
+    }
+  }
+
+  /** A month of plague: some die, fewer with an apothecary and a hospital. */
+  private plagueMonth(v: Village): void {
+    if (!this.plagueIn(v)) return;
+    const W = CONFIG.works;
+    const care = Math.max(0.1, 1 - W.apothecaryDeaths * Math.min(1, this.buildings.gain(v, 'apothecary')) - W.hospitalDeaths * Math.min(1, this.buildings.gain(v, 'hospital')));
+    const deaths = Math.min(v.population - 1, Math.round(v.population * W.plagueDeathsPerMonth * care));
+    if (deaths <= 0) return;
+    v.population -= deaths;
+    v.deathsThisYear += deaths;
+  }
+
+  /** How many heroes a people has ever had (a statue needs one to honour). */
+  heroesEver(civId: number): number {
+    return this.civ(civId)?.heroIds.length ?? 0;
   }
 
   /** A new hero of a people, risen from the ranks. */
@@ -643,7 +698,7 @@ export class Sim {
 
   /** Years of food a village can keep: more once it has pots to keep it in. */
   storedYears(v: Village): number {
-    return CONFIG.economy.maxStoredYears + CONFIG.tech.potteryStoredYears * this.buildings.level(v, 'granary');
+    return CONFIG.economy.maxStoredYears + CONFIG.tech.potteryStoredYears * this.buildings.level(v, 'granary') + CONFIG.works.smokehouse * this.buildings.gain(v, 'smokehouse');
   }
 
   /** Food a village makes per year right now. */
@@ -670,8 +725,13 @@ export class Sim {
       const blockaded = foe !== null && this.war.navy.ships.some((s) => s.civId === foe && Math.abs(s.x - v.x) < CONFIG.sea.blockadeTiles && Math.abs(s.y - v.y) < CONFIG.sea.blockadeTiles);
       seaOut = blockaded ? 0 : Math.max(out, CONFIG.sea.besiegedFishShare);
     }
-    // Fields give the most; the wild land still gives a little to foragers. Only so many hands to work them.
-    return Math.min(this.fieldFood(v) + v.landFood * CONFIG.farms.forageShare, workers * e.foodPerWorker) * factor * farming * out + this.animals.hunt(v).food * out + fish * seaOut + this.animals.tameFood(v) - this.animals.fodder(v);
+    // Fields give the most (more again with a bakery); the wild land still gives a little to foragers. Only so many hands to work them.
+    const B = this.buildings;
+    const W = CONFIG.works;
+    const fields = this.fieldFood(v) * (1 + W.bakery * B.gain(v, 'bakery')) + W.orchard * B.gain(v, 'orchard');
+    // The brewery's vats and the festival's feasts take their share.
+    const spent = v.population * e.foodEatenPerPerson * (W.breweryGrain * B.gain(v, 'brewery') + W.festivalFood * B.gain(v, 'festival'));
+    return -spent + Math.min(fields + v.landFood * CONFIG.farms.forageShare, workers * e.foodPerWorker) * factor * farming * out + this.animals.hunt(v).food * out + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) - this.animals.fodder(v);
   }
 
   /** Food a year a village's fields give, before bonuses: a set yield per field, less in drought. */
@@ -741,6 +801,7 @@ export class Sim {
     this.buildings.monthly(v);
     this.makeFields(v);
     this.buildKeep(v);
+    this.plagueMonth(v);
 
     // Food.
     const produced = this.foodProduced(v);
@@ -753,7 +814,8 @@ export class Sim {
     // Famine: when stores run out, some of the unfed die.
     if (v.food < 0) {
       const unfed = Math.min(v.population, (-v.food / e.foodEatenPerPerson) * months);
-      const deaths = Math.min(v.population, Math.max(1, Math.round((unfed * e.famineDeathShare) / months)));
+      // An almshouse feeds some of the poorest through the worst of it.
+      const deaths = Math.min(v.population, Math.max(1, Math.round((unfed * e.famineDeathShare * (1 - CONFIG.works.hospitalFamine * this.buildings.gain(v, 'hospital'))) / months)));
       v.population -= deaths;
       v.deathsThisYear += deaths;
       v.food = 0;
@@ -794,7 +856,9 @@ export class Sim {
     const lotsLeft = townLots(this, v).length * CONFIG.town.hutsPerHouse - v.huts;
     if (lotsLeft > 0 && (crowded || (nearlyFull && v.surplus > 0 && v.food > 0))) {
       // Without wood for beams, building goes at half speed.
-      const wood = v.store.wood >= h.woodPerHut;
+      // Sawn planks go further than hewn logs.
+      const hutWood = h.woodPerHut * (1 - CONFIG.works.sawmillHut * Math.min(1, this.buildings.gain(v, 'sawmill')));
+      const wood = v.store.wood >= hutWood;
       // Coins hire extra builders: the village purse, and for the capital the nation's treasury too.
       const civ = this.civ(v.civId);
       const purse = civ?.capitalId === v.id ? v.coins + civ.treasury : v.coins;
@@ -811,7 +875,7 @@ export class Sim {
       v.buildProgress += (Math.min(crew, spareHands) + hired) * (wood ? 1 : h.noWoodSpeed);
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
-        if (wood) v.store.wood -= h.woodPerHut;
+        if (wood) v.store.wood -= hutWood;
         v.huts++;
         this.emit({ kind: 'hutBuilt', tick: this.tick, villageId: v.id, huts: v.huts });
       }
@@ -830,6 +894,9 @@ export class Sim {
     if (chief) target += CONFIG.traits[chief.trait].moodBonus;
     // The royal keep in the capital is a point of pride.
     target += CONFIG.keep.mood[v.keepLevel] ?? 0;
+    // Chapels and churches, gardens and fountains, feasts and ale.
+    target += this.buildings.mood(v);
+    if (this.plagueIn(v)) target -= CONFIG.works.plagueMood;
     target += this.heroEffects(v.civId).mood;
     target += this.governors.effect(v).mood;
     // Money in hand makes for good times: coins per person (the capital also has the treasury).
@@ -837,7 +904,8 @@ export class Sim {
     const wealth = v.coins + (civOf?.capitalId === v.id ? civOf.treasury : 0);
     target += Math.min(m.wealthMoodMax, (wealth / Math.max(1, v.population)) * m.wealthMoodPerCoin);
     // Wool from the pastures (or bought from traders) is spun into clothes; people dressed warm are happier.
-    const woolNeed = (v.population * CONFIG.animals.woolWornPerPerson) / CONFIG.time.ticksPerYear;
+    // Woven cloth wears longer than homespun.
+    const woolNeed = (v.population * CONFIG.animals.woolWornPerPerson * (1 - CONFIG.works.weaverWool * Math.min(1, this.buildings.gain(v, 'weaver')))) / CONFIG.time.ticksPerYear;
     const woolUsed = Math.min(v.store.wool, woolNeed);
     v.store.wool -= woolUsed;
     v.clothed = woolNeed > 0 ? woolUsed / woolNeed : 0;

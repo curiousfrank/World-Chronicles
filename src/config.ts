@@ -192,6 +192,8 @@ export const CONFIG = {
   // Everyday buildings.
   buildings: {
     minPeople: 25, // villages smaller than this build nothing but huts
+    busyFrom: 80, // towns this big start their next building as soon as the last is done
+    edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
     builderShareOnWorks: 0.5, // while a building goes up, this share of the builders work on it (as well as on huts)
     campBonus: 0.5, // woodcutters' camp: this much more wood
     lodgeBonus: 0.4, // hunting lodge: hunters catch this much more
@@ -283,6 +285,66 @@ export const CONFIG = {
     maxFields: 90,
     reachTiles: 7, // fields lie at most this far past the houses
     trampleChance: 0.35, // each month of siege, besiegers trample or burn a field outside the walls
+  },
+
+  // What the newer buildings do (see buildings.ts for what they cost and need).
+  works: {
+    bakery: 0.12, // more food from the fields: grain baked into bread wastes less
+    fishery: 0.35, // more fish
+    smokehouse: 0.4, // years more food can be kept
+    orchard: 10, // food a year
+    dairy: 0.5, // more food from penned cattle and sheep
+    breweryMood: 3,
+    breweryGrain: 0.03, // share of what people eat that goes into the vats
+    sawmillWood: 0.2, // more timber from the woodcutters, sawn into planks...
+    sawmillHut: 0.3, // ...and less wood for each house
+    kilnStone: 0.04, // bricks a year for each person, counted as stone
+    charcoalWood: 6, // wood a year burned for charcoal
+    smelterIron: 0.4, // more iron from the mines
+    smithyGather: 0.1, // better tools: more from woodcutters, quarries and mines
+    smithyKit: 0.2, // less iron and coin for each soldier's kit
+    armouryKit: 0.2,
+    armourerHp: 2, // soldiers raised here
+    weaponsmithDamage: 1,
+    fletcherHit: 0.05, // archers raised here
+    rangeHit: 0.05,
+    yardHit: 0.03, // everyone raised here
+    yardXp: 20,
+    barracksHp: 1,
+    barracksXp: 15,
+    stableHp: 2, // riders raised here
+    stableBreed: 0.5, // more foals from penned horses
+    tourneyXp: 40, // knights raised here
+    tourneyMood: 2,
+    weaverWool: 0.4, // less wool worn out per person
+    weaverCoins: 0.06, // coins a year per person from cloth sold
+    tanneryLeather: 0.02, // leather a year per person
+    warehouseCap: 0.3, // more room for every good
+    innCoins: 0.6, // coins a year for each paved tile on the town's land...
+    innMax: 25, // ...up to this
+    mintValue: 0.5, // more coin from each unit of gold and silver
+    chapelMood: 3,
+    churchMood: 4,
+    gardenMood: 2,
+    fountainMood: 2,
+    statueMood: 3,
+    festivalMood: 3,
+    festivalFood: 0.02, // share of what people eat spent on feasts
+    bathhouseMood: 1,
+    // Plague: a big crowded town may catch it, and traders carry it from town to town.
+    plagueFrom: 150, // towns smaller than this rarely catch it
+    plagueChancePerYear: 0.008, // ...each year, for a town of plagueFrom people (more for bigger ones)
+    plagueSpreadChance: 0.25, // a trader arriving from a sick town brings it in
+    plagueMonths: 8,
+    plagueDeathsPerMonth: 0.02, // share of the people who die each month while it lasts
+    plagueMood: 15,
+    wellPlague: 0.3, // less chance of catching it (clean water)
+    bathhousePlague: 0.4,
+    fountainPlague: 0.15,
+    apothecaryDeaths: 0.3, // fewer deaths
+    hospitalDeaths: 0.5,
+    hospitalFamine: 0.3, // fewer famine deaths
+    wellFire: 0.5, // fires put out faster
   },
 
   // The royal keep: the capital's seat, where the royal family lives. A timber keep first, rebuilt in stone later.

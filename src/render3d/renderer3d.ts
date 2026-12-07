@@ -19,7 +19,7 @@ import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
 import { addAnimal, addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
 import { civicSpots, fieldTiles, pastureSpot, resetSites, shipyardSpot, storeSpot, workSites } from '../sim/sites';
-import type { BuildingId } from '../sim/buildings';
+import { CIVIC, type BuildingId } from '../sim/buildings';
 import type { TroopClass } from '../sim/war';
 import type { Good } from '../sim/resources';
 import { dropSpot, type Carrier, type HaulCart } from '../render/actors';
@@ -1598,6 +1598,12 @@ export class Renderer3D {
       if (!w) return null;
       return id === 'camp' ? [w.x + 0.25, w.y - 0.25] : [w.x - 0.55, w.y + 0.5];
     }
+    const own = sim.buildings.of(vil).spots.get(id);
+    if (own) return own;
+    if (id === 'fishery') {
+      const yard = shipyardSpot(sim, vil);
+      return yard ? [yard.x + 0.5 - yard.dx * 0.6, yard.y + 0.5 - yard.dy * 0.6] : null;
+    }
     if (id === 'granary' || id === 'market' || id === 'storehouse') {
       const c = civicSpots(sim, vil);
       const spot = c[id === 'granary' ? 0 : id === 'market' ? 1 : 2];
@@ -1636,6 +1642,13 @@ export class Renderer3D {
       if (yard) this.addShipyard(yard.x + 0.5, yard.y + 0.5, yard.dx, yard.dy, vil.color);
     }
     this.addFishingBoats(sim, vil);
+    // The newer buildings, on their lots.
+    for (const id of CIVIC) {
+      if (!works.built.has(id)) continue;
+      const spot = this.buildingSpot(sim, vil, id, sites);
+      if (!spot || !this.onScreen(spot[0], spot[1], 4)) continue;
+      this.addWorkshop(id, spot[0], this.groundAt(spot[0], spot[1]), spot[1], vil, sim.buildings.level(vil, id));
+    }
     // Something under construction: a timber frame and a heap of materials.
     const p = works.project;
     if (p) {
@@ -1648,6 +1661,295 @@ export class Renderer3D {
       if (spot && p.level > 1) spot = [spot[0] + 0.3, spot[1] + 0.3];
       if (spot) this.addScaffold(spot[0], this.groundAt(spot[0], spot[1]), spot[1], p.progress / Math.max(1, sim.buildings.workAt(p.id, p.level)));
     }
+  }
+
+  /** The newer buildings: each a small building with something to show what it is. */
+  private addWorkshop(id: BuildingId, x: number, g: number, z: number, vil: Village, level: number): void {
+    const b = this.cubes;
+    const t = performance.now() / 1000;
+    const flag = rgb(vil.color);
+    // A plain building: walls, a roof in two slopes, a door.
+    const house = (cx: number, cz: number, w: number, d: number, h: number, wall: [number, number, number], roof: [number, number, number], stone = false) => {
+      b.box(cx, g + 0.02, cz, w + 0.04, 0.04, d + 0.04, stone ? STONE_DARK : FOOTING);
+      b.box(cx, g + 0.04 + h / 2, cz, w, h, d, wall);
+      b.box(cx, g + 0.04 + h + 0.04, cz - d / 4, w + 0.06, 0.08, d / 2 + 0.04, roof);
+      b.box(cx, g + 0.04 + h + 0.04, cz + d / 4, w + 0.06, 0.08, d / 2 + 0.04, roof);
+      b.box(cx, g + 0.04 + h + 0.12, cz, w + 0.06, 0.08, d / 2, roof);
+      b.box(cx, g + 0.04 + h + 0.18, cz, w + 0.08, 0.04, 0.08, SHINGLE_DARK);
+      b.box(cx, g + 0.04 + 0.1, cz + d / 2 + 0.005, 0.1, 0.2, 0.01, DOOR);
+      if (h > 0.22) b.box(cx + w * 0.3, g + 0.04 + h * 0.65, cz + d / 2 + 0.005, 0.07, 0.07, 0.01, WINDOW);
+    };
+    const smoke = (sx: number, sy: number, sz: number, n = 3) => {
+      for (let j = 0; j < n; j++) {
+        const p = (t * 0.3 + j / n + x * 0.37) % 1;
+        const s = 0.08 + p * 0.1;
+        b.box(sx + Math.sin(p * 4 + z) * 0.05, sy + p * 0.6, sz, s, s, s, SMOKE);
+      }
+    };
+    const tree = (tx: number, tz: number, h: number, leaf: [number, number, number]) => {
+      b.box(tx, g + h / 2, tz, 0.04, h, 0.04, LOG_DARK);
+      b.box(tx, g + h + 0.06, tz, 0.18, 0.14, 0.18, leaf);
+    };
+    switch (id) {
+      case 'bakery':
+        house(x, z, 0.5, 0.42, 0.28, WALL, THATCH);
+        b.box(x - 0.18, g + 0.5, z - 0.1, 0.08, 0.2, 0.08, STONE_DARK);
+        smoke(x - 0.18, g + 0.62, z - 0.1);
+        // The oven: a clay dome by the door, glowing.
+        b.box(x + 0.32, g + 0.07, z + 0.12, 0.16, 0.14, 0.16, CLAY);
+        b.box(x + 0.32, g + 0.07, z + 0.205, 0.06, 0.06, 0.01, FIRE_ORANGE);
+        break;
+      case 'brewery':
+        house(x, z, 0.56, 0.42, 0.3, WALL, SHINGLE);
+        for (let k = 0; k < 3; k++) b.box(x - 0.18 + k * 0.14, g + 0.06, z + 0.32, 0.1, 0.12, 0.1, BARREL);
+        b.box(x - 0.11, g + 0.17, z + 0.32, 0.1, 0.1, 0.1, BARREL);
+        break;
+      case 'smokehouse':
+        house(x, z, 0.34, 0.34, 0.26, LOG_DARK, SHINGLE_DARK);
+        smoke(x, g + 0.44, z, 4);
+        break;
+      case 'fishery':
+        // Drying racks hung with fish, and a pile of nets.
+        for (let k = 0; k < 2; k++) {
+          const rx = x + (k - 0.5) * 0.34;
+          b.box(rx - 0.12, g + 0.14, z, 0.03, 0.28, 0.03, POLE);
+          b.box(rx + 0.12, g + 0.14, z, 0.03, 0.28, 0.03, POLE);
+          b.box(rx, g + 0.27, z, 0.28, 0.02, 0.02, POLE);
+          for (let f = 0; f < 4; f++) b.box(rx - 0.09 + f * 0.06, g + 0.21, z, 0.03, 0.1, 0.02, STONE_LIGHT);
+        }
+        b.box(x, g + 0.03, z + 0.25, 0.22, 0.06, 0.14, ROPE);
+        break;
+      case 'orchard':
+        for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) tree(x - 0.3 + c * 0.3, z - 0.3 + r * 0.3, 0.16, (r + c) % 3 ? CROP_GREEN : rgb('#4f8a3a'));
+        for (let k = 0; k < 4; k++) b.box(x - 0.3 + k * 0.2, g + 0.25, z - 0.27 + (k % 2) * 0.3, 0.03, 0.03, 0.03, FIRE_ORANGE);
+        break;
+      case 'dairy':
+        house(x, z, 0.5, 0.36, 0.24, WALL, THATCH_DARK);
+        for (let k = 0; k < 3; k++) b.box(x - 0.15 + k * 0.1, g + 0.06, z + 0.28, 0.06, 0.12, 0.06, STONE_LIGHT);
+        break;
+      case 'sawmill':
+        // An open shed over the saw pit, and stacks of sawn planks.
+        for (const [px, pz] of [[-0.25, -0.18], [0.25, -0.18], [-0.25, 0.18], [0.25, 0.18]]) b.box(x + px, g + 0.16, z + pz, 0.04, 0.32, 0.04, LOG_DARK);
+        b.box(x, g + 0.34, z, 0.6, 0.05, 0.46, SHINGLE);
+        b.box(x, g + 0.06, z, 0.5, 0.06, 0.08, LOG);
+        for (let k = 0; k < 4; k++) b.box(x + 0.36, g + 0.02 + k * 0.035, z, 0.14, 0.03, 0.4, k % 2 ? PLANK : PLANK_DARK);
+        break;
+      case 'kiln':
+        b.box(x, g + 0.12, z, 0.32, 0.24, 0.32, CLAY);
+        b.box(x, g + 0.28, z, 0.2, 0.1, 0.2, CLAY);
+        b.box(x, g + 0.08, z + 0.165, 0.08, 0.08, 0.01, FIRE_ORANGE);
+        smoke(x, g + 0.36, z);
+        for (let k = 0; k < 6; k++) b.box(x + 0.3, g + 0.03 + Math.floor(k / 2) * 0.05, z - 0.1 + (k % 2) * 0.1, 0.12, 0.05, 0.08, rgb('#a5533a'));
+        break;
+      case 'charcoal':
+        // A turf-covered clamp, smouldering, and a stack of wood waiting.
+        b.box(x, g + 0.08, z, 0.42, 0.16, 0.42, rgb('#4a3b2a'));
+        b.box(x, g + 0.18, z, 0.26, 0.08, 0.26, rgb('#3b2e22'));
+        smoke(x, g + 0.24, z, 4);
+        for (let k = 0; k < 3; k++) b.box(x + 0.34, g + 0.04 + k * 0.07, z, 0.08, 0.07, 0.36, k % 2 ? LOG_DARK : LOG);
+        break;
+      case 'smelter':
+        b.box(x, g + 0.22, z, 0.3, 0.44, 0.3, STONE);
+        b.box(x, g + 0.48, z, 0.2, 0.1, 0.2, STONE_DARK);
+        b.box(x, g + 0.1, z + 0.155, 0.1, 0.1, 0.01, FIRE_YELLOW);
+        this.glow.box(x, g + 0.54, z, 0.1, 0.04, 0.1, FIRE_ORANGE);
+        smoke(x, g + 0.56, z);
+        b.box(x + 0.3, g + 0.04, z, 0.16, 0.08, 0.16, IRON);
+        break;
+      case 'smithy':
+      case 'armourer':
+      case 'weaponsmith': {
+        house(x - 0.08, z - 0.06, 0.44, 0.34, 0.26, STONE, SHINGLE_DARK, true);
+        // The forge out front under a lean-to, the anvil, and what this smith makes.
+        b.box(x + 0.22, g + 0.08, z + 0.2, 0.14, 0.16, 0.14, STONE_DARK);
+        this.glow.box(x + 0.22, g + 0.17, z + 0.2, 0.08, 0.02, 0.08, FIRE_ORANGE);
+        b.box(x + 0.02, g + 0.07, z + 0.24, 0.1, 0.06, 0.05, IRON);
+        b.box(x + 0.02, g + 0.03, z + 0.24, 0.05, 0.06, 0.04, LOG_DARK);
+        smoke(x + 0.22, g + 0.26, z + 0.2, 2);
+        if (id === 'armourer') {
+          // A suit of mail on a stand.
+          b.box(x - 0.3, g + 0.14, z + 0.22, 0.02, 0.28, 0.02, POLE);
+          b.box(x - 0.3, g + 0.22, z + 0.22, 0.12, 0.12, 0.06, IRON);
+          b.box(x - 0.3, g + 0.32, z + 0.22, 0.07, 0.07, 0.07, IRON);
+        } else if (id === 'weaponsmith') {
+          // A rack of swords and spears.
+          b.box(x - 0.3, g + 0.18, z + 0.22, 0.2, 0.02, 0.02, POLE);
+          for (let k = 0; k < 4; k++) b.box(x - 0.38 + k * 0.055, g + 0.13, z + 0.23, 0.015, 0.24, 0.015, IRON);
+        }
+        break;
+      }
+      case 'fletcher':
+        house(x, z, 0.42, 0.34, 0.24, WALL, THATCH);
+        for (let k = 0; k < 3; k++) b.box(x - 0.12 + k * 0.08, g + 0.1, z + 0.26, 0.04, 0.2, 0.04, ARROW_SHAFT);
+        b.box(x + 0.28, g + 0.16, z + 0.2, 0.02, 0.2, 0.14, rgb('#e8dcc0'));
+        b.box(x + 0.29, g + 0.17, z + 0.2, 0.01, 0.06, 0.06, rgb('#b8322a'));
+        break;
+      case 'weaver':
+        house(x, z, 0.46, 0.36, 0.26, WALL, THATCH);
+        // Bolts of cloth in the doorway, in the town's colour.
+        for (let k = 0; k < 3; k++) b.box(x - 0.14 + k * 0.1, g + 0.04, z + 0.28, 0.08, 0.08, 0.16, k === 1 ? flag : rgb('#e8e2d6'));
+        break;
+      case 'tannery':
+        for (let k = 0; k < 3; k++) {
+          const rx = x - 0.24 + k * 0.24;
+          b.box(rx, g + 0.15, z - 0.15, 0.03, 0.3, 0.03, POLE);
+          b.box(rx, g + 0.18, z - 0.1, 0.18, 0.16, 0.01, rgb('#8a5a35'));
+        }
+        b.box(x - 0.1, g + 0.05, z + 0.2, 0.18, 0.1, 0.18, BARREL);
+        b.box(x + 0.15, g + 0.05, z + 0.2, 0.18, 0.1, 0.18, BARREL);
+        break;
+      case 'warehouse':
+        house(x, z, 0.74, 0.5, 0.32, TIMBER, SHINGLE);
+        for (let k = 0; k < 3; k++) b.box(x - 0.24 + k * 0.24, g + 0.06, z + 0.33, 0.12, 0.12, 0.12, PLANK_DARK);
+        break;
+      case 'inn':
+        house(x, z, 0.56, 0.44, 0.44, WALL, SHINGLE);
+        // A hanging sign and a lantern.
+        b.box(x + 0.32, g + 0.34, z + 0.22, 0.12, 0.02, 0.02, POLE);
+        b.box(x + 0.36, g + 0.28, z + 0.22, 0.08, 0.1, 0.01, flag);
+        b.box(x - 0.2, g + 0.2, z + 0.23, 0.04, 0.05, 0.04, FIRE_YELLOW);
+        break;
+      case 'mint':
+        house(x, z, 0.5, 0.42, 0.34, STONE_LIGHT, STONE_DARK, true);
+        b.box(x, g + 0.3, z + 0.215, 0.5, 0.03, 0.01, GOLD);
+        b.box(x, g + 0.48, z, 0.1, 0.1, 0.1, GOLD);
+        break;
+      case 'chapel':
+      case 'church': {
+        const big = id === 'church';
+        const w = big ? 0.5 : 0.36;
+        const d = big ? 0.72 : 0.5;
+        const h = big ? 0.42 : 0.3;
+        house(x, z + 0.06, w, d, h, STONE_LIGHT, SHINGLE_DARK, true);
+        // A bell tower at the front, a spire on a church.
+        const th = big ? 0.9 : 0.58;
+        b.box(x, g + th / 2, z - d / 2 + 0.06, w * 0.5, th, w * 0.5, STONE_LIGHT);
+        b.box(x, g + th - 0.12, z - d / 2 + 0.06 + w * 0.25 + 0.005, 0.06, 0.1, 0.01, WINDOW);
+        if (big) {
+          b.box(x, g + th + 0.12, z - d / 2 + 0.06, w * 0.36, 0.24, w * 0.36, SHINGLE_DARK);
+          b.box(x, g + th + 0.3, z - d / 2 + 0.06, w * 0.18, 0.14, w * 0.18, SHINGLE_DARK);
+        } else b.box(x, g + th + 0.06, z - d / 2 + 0.06, w * 0.56, 0.1, w * 0.56, SHINGLE_DARK);
+        const top = g + th + (big ? 0.42 : 0.14);
+        b.box(x, top + 0.06, z - d / 2 + 0.06, 0.02, 0.14, 0.02, GOLD);
+        b.box(x, top + 0.09, z - d / 2 + 0.06, 0.08, 0.02, 0.02, GOLD);
+        // Lit windows down the side.
+        for (let k = 0; k < (big ? 3 : 2); k++) b.box(x + w / 2 + 0.005, g + h * 0.6, z - 0.05 + k * 0.18, 0.01, 0.12, 0.05, k % 2 ? WINDOW : rgb('#6f8fc9'));
+        break;
+      }
+      case 'well':
+        for (const [ox, oz, w, d] of [[0, -0.09, 0.22, 0.04], [0, 0.09, 0.22, 0.04], [-0.09, 0, 0.04, 0.22], [0.09, 0, 0.04, 0.22]] as [number, number, number, number][]) b.box(x + ox, g + 0.06, z + oz, w, 0.12, d, STONE);
+        b.box(x, g + 0.08, z, 0.14, 0.02, 0.14, rgb('#3a6f9a'));
+        b.box(x - 0.1, g + 0.2, z, 0.025, 0.28, 0.025, POLE);
+        b.box(x + 0.1, g + 0.2, z, 0.025, 0.28, 0.025, POLE);
+        b.box(x, g + 0.36, z, 0.28, 0.05, 0.2, SHINGLE);
+        b.box(x, g + 0.24, z, 0.02, 0.1, 0.02, ROPE);
+        break;
+      case 'fountain': {
+        b.box(x, g + 0.05, z, 0.4, 0.1, 0.4, STONE_LIGHT);
+        b.box(x, g + 0.09, z, 0.32, 0.03, 0.32, rgb('#4a8ac0'));
+        b.box(x, g + 0.18, z, 0.08, 0.2, 0.08, STONE_LIGHT);
+        const p = (t * 1.5) % 1;
+        this.glow.box(x, g + 0.3 + p * 0.06, z, 0.04, 0.06, 0.04, rgb('#9fd0f0'));
+        break;
+      }
+      case 'statue':
+        b.box(x, g + 0.1, z, 0.26, 0.2, 0.26, STONE);
+        b.box(x, g + 0.22, z, 0.2, 0.04, 0.2, STONE_LIGHT);
+        // A hero with a raised sword, in bronze.
+        b.box(x, g + 0.36, z, 0.1, 0.24, 0.07, rgb('#9a7a40'));
+        b.box(x, g + 0.52, z, 0.07, 0.07, 0.07, rgb('#9a7a40'));
+        b.box(x + 0.07, g + 0.56, z, 0.02, 0.2, 0.02, rgb('#c8c8c8'));
+        break;
+      case 'bathhouse':
+        house(x, z - 0.12, 0.6, 0.34, 0.28, STONE_LIGHT, SHINGLE, true);
+        b.box(x, g + 0.04, z + 0.24, 0.5, 0.06, 0.2, STONE);
+        b.box(x, g + 0.075, z + 0.24, 0.42, 0.01, 0.14, rgb('#4a8ac0'));
+        smoke(x + 0.2, g + 0.44, z - 0.12, 2);
+        break;
+      case 'apothecary':
+        house(x, z, 0.4, 0.34, 0.28, WALL, THATCH);
+        for (let k = 0; k < 3; k++) b.box(x - 0.12 + k * 0.12, g + 0.24, z + 0.18, 0.04, 0.08, 0.02, CROP_GREEN);
+        b.box(x + 0.26, g + 0.05, z + 0.18, 0.14, 0.1, 0.14, rgb('#6e9a4a'));
+        break;
+      case 'hospital':
+        house(x, z, 0.74, 0.44, 0.34, STONE_LIGHT, SHINGLE_DARK, true);
+        b.box(x, g + 0.3, z + 0.225, 0.12, 0.03, 0.01, rgb('#f4efe2'));
+        b.box(x, g + 0.3, z + 0.225, 0.03, 0.12, 0.01, rgb('#f4efe2'));
+        break;
+      case 'garden':
+        for (const [ox, oz, w, d] of [[0, -0.36, 0.8, 0.06], [0, 0.36, 0.8, 0.06], [-0.36, 0, 0.06, 0.8], [0.36, 0, 0.06, 0.8]] as [number, number, number, number][]) b.box(x + ox, g + 0.05, z + oz, w, 0.1, d, rgb('#3f6a32'));
+        for (let k = 0; k < 8; k++) b.box(x - 0.24 + (k % 4) * 0.16, g + 0.04, z - 0.12 + Math.floor(k / 4) * 0.24, 0.1, 0.06, 0.1, [rgb('#d0507a'), rgb('#f2c230'), rgb('#e8e2d6'), rgb('#8a6ad0')][k % 4]);
+        tree(x, z, 0.22, CROP_GREEN);
+        break;
+      case 'festival':
+        // A paved square strung with bunting, with long tables.
+        b.box(x, g + 0.01, z, 0.9, 0.02, 0.9, PAVE_LIGHT);
+        for (const [ox, oz] of [[-0.4, -0.4], [0.4, -0.4], [-0.4, 0.4], [0.4, 0.4]]) b.box(x + ox, g + 0.25, z + oz, 0.03, 0.5, 0.03, POLE);
+        for (let k = 0; k < 8; k++) {
+          const f = (k + 0.5) / 8;
+          b.box(x - 0.4 + f * 0.8, g + 0.44 - Math.sin(f * Math.PI) * 0.06, z - 0.4, 0.05, 0.05, 0.01, k % 2 ? flag : GOLD);
+          b.box(x - 0.4 + f * 0.8, g + 0.44 - Math.sin(f * Math.PI) * 0.06, z + 0.4, 0.05, 0.05, 0.01, k % 2 ? GOLD : flag);
+        }
+        b.box(x, g + 0.08, z - 0.12, 0.5, 0.03, 0.1, PLANK);
+        b.box(x, g + 0.08, z + 0.12, 0.5, 0.03, 0.1, PLANK);
+        break;
+      case 'barracks':
+        house(x, z, 0.76, 0.4, 0.3, TIMBER, SHINGLE_DARK);
+        b.box(x + 0.42, g + 0.4, z, 0.03, 0.8, 0.03, POLE);
+        b.box(x + 0.52, g + 0.72, z, 0.18, 0.12, 0.01, flag);
+        break;
+      case 'armoury':
+        house(x, z, 0.5, 0.4, 0.34, STONE, STONE_DARK, true);
+        b.box(x, g + 0.22, z + 0.205, 0.14, 0.14, 0.01, IRON);
+        b.box(x, g + 0.22, z + 0.21, 0.06, 0.06, 0.01, flag);
+        break;
+      case 'stable': {
+        // An open-fronted stable with stalls, and a horse looking out.
+        b.box(x, g + 0.18, z - 0.18, 0.7, 0.36, 0.04, PLANK_DARK);
+        b.box(x - 0.35, g + 0.18, z, 0.04, 0.36, 0.4, PLANK_DARK);
+        b.box(x + 0.35, g + 0.18, z, 0.04, 0.36, 0.4, PLANK_DARK);
+        b.box(x, g + 0.4, z - 0.02, 0.78, 0.05, 0.46, THATCH);
+        for (let k = 0; k < 3; k++) b.box(x - 0.24 + k * 0.24, g + 0.08, z + 0.18, 0.02, 0.16, 0.02, POLE);
+        addAnimal(this.cubes, x - 0.1, g, z, 0, this.figSize('trader') * 0.8, 'horse', 0, false, false, vil.id);
+        break;
+      }
+      case 'range':
+        // Butts with targets at one end, a line of stakes to shoot from.
+        for (let k = 0; k < 3; k++) {
+          const tx = x - 0.28 + k * 0.28;
+          b.box(tx, g + 0.1, z - 0.32, 0.18, 0.2, 0.06, THATCH);
+          b.box(tx, g + 0.12, z - 0.285, 0.12, 0.12, 0.01, rgb('#e8dcc0'));
+          b.box(tx, g + 0.12, z - 0.28, 0.05, 0.05, 0.01, rgb('#b8322a'));
+          b.box(tx, g + 0.04, z + 0.3, 0.03, 0.08, 0.03, POLE);
+        }
+        break;
+      case 'yard':
+        for (const [ox, oz, w, d] of [[0, -0.42, 0.84, 0.03], [0, 0.42, 0.84, 0.03], [-0.42, 0, 0.03, 0.84], [0.42, 0, 0.03, 0.84]] as [number, number, number, number][]) b.box(x + ox, g + 0.08, z + oz, w, 0.04, d, POLE);
+        b.box(x, g + 0.008, z, 0.82, 0.016, 0.82, DUST);
+        // Straw dummies to hit.
+        for (let k = 0; k < 2; k++) {
+          const dx = x - 0.18 + k * 0.36;
+          b.box(dx, g + 0.12, z, 0.03, 0.24, 0.03, POLE);
+          b.box(dx, g + 0.2, z, 0.12, 0.1, 0.06, THATCH);
+          b.box(dx, g + 0.28, z, 0.06, 0.06, 0.06, THATCH_DARK);
+        }
+        break;
+      case 'tourney': {
+        // The lists: a long tilt barrier, a fence round the field, and striped pavilions.
+        for (const [ox, oz, w, d] of [[0, -0.44, 0.9, 0.03], [0, 0.44, 0.9, 0.03], [-0.44, 0, 0.03, 0.9], [0.44, 0, 0.03, 0.9]] as [number, number, number, number][]) b.box(x + ox, g + 0.07, z + oz, w, 0.04, d, PLANK);
+        b.box(x, g + 0.08, z, 0.7, 0.1, 0.03, flag);
+        for (let k = 0; k < 2; k++) {
+          const px = x + (k ? 0.32 : -0.32);
+          b.box(px, g + 0.12, z + 0.3, 0.16, 0.24, 0.16, k ? flag : rgb('#e8e2d6'));
+          b.box(px, g + 0.28, z + 0.3, 0.06, 0.1, 0.06, k ? rgb('#e8e2d6') : flag);
+          b.box(px, g + 0.4, z + 0.3, 0.015, 0.16, 0.015, POLE);
+        }
+        break;
+      }
+      default:
+        house(x, z, 0.44, 0.36, 0.26, WALL, THATCH);
+    }
+    if (level > 1) b.box(x + 0.4, g + 0.02, z + 0.4, 0.08, 0.04, 0.08, GOLD);
   }
 
   /** A farm field: furrowed earth with rows of crop, green early in the year and gold by harvest. */

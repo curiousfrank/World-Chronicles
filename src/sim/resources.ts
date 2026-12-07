@@ -240,13 +240,15 @@ export class ResourceSystem {
     // Far camps lose working time to the cart going back and forth to town.
     const haul = new Map<number, number>();
     for (const s of workSites(this.sim, v)) if (s.kind !== 'hunt') haul.set(s.depositId, this.haulShare(v, s.x, s.y));
-    const camp = 1 + CONFIG.buildings.campBonus * this.sim.buildings.gain(v, 'camp');
+    const camp = 1 + CONFIG.buildings.campBonus * this.sim.buildings.gain(v, 'camp') + CONFIG.works.sawmillWood * this.sim.buildings.gain(v, 'sawmill') + CONFIG.works.smithyGather * this.sim.buildings.gain(v, 'smithy');
     const cut = (crew.wood * r.yieldPerWorker.wood * camp * (haul.get(0) ?? 1)) / months;
     v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + cut);
     this.fell(this.forestTilesOf(v), v.x, v.y, cut);
     for (const [id, n] of crew.sites) {
       const d = this.deposit(id)!;
-      const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind] * (haul.get(id) ?? 1)) / months);
+      // Better tools from the smithy; a smelter gets more iron out of the same ore.
+      const tools = 1 + CONFIG.works.smithyGather * this.sim.buildings.gain(v, 'smithy') + (d.kind === 'iron' ? CONFIG.works.smelterIron * this.sim.buildings.gain(v, 'smelter') : 0);
+      const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind] * (haul.get(id) ?? 1) * tools) / months);
       d.amount -= dug;
       v.store[d.kind] = Math.min(this.cap(v, d.kind), v.store[d.kind] + dug);
       if (d.amount <= 0.001) {
@@ -283,7 +285,7 @@ export class ResourceSystem {
   cap(v: Village, g: Good): number {
     const r = CONFIG.resources;
     // A storehouse holds more of everything, and more again each time it is enlarged.
-    const house = 1 + CONFIG.buildings.storehouseExtraPerLevel * this.sim.buildings.level(v, 'storehouse');
+    const house = 1 + CONFIG.buildings.storehouseExtraPerLevel * this.sim.buildings.level(v, 'storehouse') + CONFIG.works.warehouseCap * this.sim.buildings.gain(v, 'warehouse');
     return (r.storeBase[g] + v.population * r.storePerPerson[g]) * house;
   }
 

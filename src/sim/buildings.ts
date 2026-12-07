@@ -13,8 +13,25 @@ import type { Sim, Village } from './sim';
 import type { TechId } from './tech';
 import type { Good } from './resources';
 import { pastureSpot, shipyardSpot } from './sites';
+import { reserveLot } from './town';
 
-export type BuildingId = 'camp' | 'lodge' | 'fields' | 'granary' | 'storehouse' | 'pasture' | 'quarry' | 'mine' | 'windmill' | 'market' | 'shipyard';
+export type BuildingId =
+  | 'camp' | 'lodge' | 'fields' | 'granary' | 'storehouse' | 'pasture' | 'quarry' | 'mine' | 'windmill' | 'market' | 'shipyard'
+  // Food
+  | 'bakery' | 'fishery' | 'smokehouse' | 'orchard' | 'dairy' | 'brewery'
+  // Materials and metal
+  | 'sawmill' | 'kiln' | 'charcoal' | 'smelter' | 'smithy' | 'armourer' | 'weaponsmith' | 'fletcher'
+  // Cloth and leather
+  | 'weaver' | 'tannery'
+  // Trade and money
+  | 'warehouse' | 'inn' | 'mint'
+  // Faith, health and the good life
+  | 'chapel' | 'church' | 'well' | 'bathhouse' | 'apothecary' | 'hospital' | 'garden' | 'fountain' | 'statue' | 'festival'
+  // War
+  | 'barracks' | 'stable' | 'range' | 'yard' | 'armoury' | 'tourney';
+
+/** Where a building stands: on a lot in town, on a lot out past the houses, or at its own special place. */
+export type Placement = 'town' | 'edge' | 'square' | 'own';
 
 export interface BuildingType {
   id: BuildingId;
@@ -25,6 +42,14 @@ export interface BuildingType {
   work: number;
   /** One per deposit (quarries and mines) rather than one per village. */
   perDeposit?: boolean;
+  /** Where it goes (the old buildings place themselves). */
+  place?: Placement;
+  /** A village needs at least this many people to want one. */
+  minPeople?: number;
+  /** Other buildings it needs first. */
+  needs?: BuildingId[];
+  /** Only in the capital. */
+  capital?: boolean;
 }
 
 export const BUILDINGS: BuildingType[] = [
@@ -39,6 +64,55 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'windmill', name: 'windmill', tech: 'milling', cost: { wood: 40, stone: 20 }, work: 50 },
   { id: 'market', name: 'market', tech: 'currency', cost: { stone: 40, wood: 20 }, work: 60 },
   { id: 'shipyard', name: 'shipyard', tech: 'shipbuilding', cost: { wood: 50 }, work: 50 },
+  // Food: more from what the land and sea give, and kept longer.
+  { id: 'bakery', name: 'bakery', tech: 'milling', cost: { wood: 25, stone: 20 }, work: 30, place: 'town', minPeople: 80, needs: ['windmill'] },
+  { id: 'fishery', name: 'fishery', tech: 'shipbuilding', cost: { wood: 30 }, work: 25, place: 'own', minPeople: 50 },
+  { id: 'smokehouse', name: 'smokehouse', tech: 'pottery', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 60 },
+  { id: 'orchard', name: 'orchard', tech: 'farming', cost: { wood: 15 }, work: 30, place: 'edge', minPeople: 70 },
+  { id: 'dairy', name: 'dairy', tech: 'husbandry', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 60, needs: ['pasture'] },
+  { id: 'brewery', name: 'brewery', tech: 'milling', cost: { wood: 30, stone: 15 }, work: 30, place: 'town', minPeople: 120 },
+  // Materials: planks, bricks and charcoal.
+  { id: 'sawmill', name: 'sawmill', tech: 'masonry', cost: { wood: 40, stone: 10, iron: 2 }, work: 40, place: 'edge', minPeople: 90, needs: ['camp'] },
+  { id: 'kiln', name: 'brick kiln', tech: 'pottery', cost: { wood: 20, stone: 25 }, work: 35, place: 'edge', minPeople: 100 },
+  { id: 'charcoal', name: "charcoal burners' clamp", tech: 'bronze', cost: { wood: 30 }, work: 20, place: 'edge', minPeople: 60 },
+  // Metal: iron goes further.
+  { id: 'smelter', name: 'smelter', tech: 'bronze', cost: { stone: 40, wood: 20 }, work: 45, place: 'edge', minPeople: 80, needs: ['charcoal'] },
+  { id: 'smithy', name: 'smithy', tech: 'bronze', cost: { stone: 20, wood: 20, iron: 5 }, work: 35, place: 'town', minPeople: 60 },
+  { id: 'armourer', name: 'armourer', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
+  { id: 'weaponsmith', name: 'weaponsmith', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
+  { id: 'fletcher', name: 'fletcher', tech: 'archery', cost: { wood: 25 }, work: 25, place: 'town', minPeople: 70 },
+  // Cloth and leather.
+  { id: 'weaver', name: "weaver's shop", tech: 'husbandry', cost: { wood: 25 }, work: 25, place: 'town', minPeople: 70 },
+  { id: 'tannery', name: 'tannery', tech: 'husbandry', cost: { wood: 25, stone: 10 }, work: 30, place: 'edge', minPeople: 70 },
+  // Trade and money.
+  { id: 'warehouse', name: 'warehouse', tech: 'currency', cost: { wood: 50, stone: 40 }, work: 50, place: 'town', minPeople: 200, needs: ['storehouse'] },
+  { id: 'inn', name: 'roadside inn', tech: 'currency', cost: { wood: 40, stone: 15 }, work: 35, place: 'edge', minPeople: 80 },
+  { id: 'mint', name: 'royal mint', tech: 'currency', cost: { stone: 60, iron: 10 }, work: 60, place: 'town', minPeople: 200, capital: true },
+  // Faith, health and the good life.
+  { id: 'chapel', name: 'chapel', tech: 'faith', cost: { wood: 30, stone: 20 }, work: 35, place: 'town', minPeople: 60 },
+  { id: 'church', name: 'church', tech: 'faith', cost: { stone: 90, wood: 30 }, work: 90, place: 'town', minPeople: 300, needs: ['chapel'] },
+  { id: 'well', name: 'well', tech: 'stoneTools', cost: { stone: 10, wood: 5 }, work: 12, place: 'square', minPeople: 40 },
+  { id: 'bathhouse', name: 'bathhouse', tech: 'masonry', cost: { stone: 45, wood: 25 }, work: 45, place: 'town', minPeople: 180, needs: ['well'] },
+  { id: 'apothecary', name: 'apothecary', tech: 'medicine', cost: { wood: 20, stone: 15 }, work: 25, place: 'town', minPeople: 100 },
+  { id: 'hospital', name: 'almshouse and hospital', tech: 'medicine', cost: { stone: 60, wood: 30 }, work: 60, place: 'town', minPeople: 250, needs: ['apothecary'] },
+  { id: 'garden', name: 'gardens', tech: 'farming', cost: { wood: 10 }, work: 15, place: 'town', minPeople: 150 },
+  { id: 'fountain', name: 'fountain', tech: 'masonry', cost: { stone: 30 }, work: 25, place: 'square', minPeople: 150, needs: ['well'] },
+  { id: 'statue', name: 'statue of a hero', tech: 'masonry', cost: { stone: 40 }, work: 30, place: 'square', minPeople: 200 },
+  { id: 'festival', name: 'festival square', tech: 'pottery', cost: { wood: 20, stone: 20 }, work: 25, place: 'town', minPeople: 220 },
+  // War: soldiers raised here are better trained and better armed.
+  { id: 'barracks', name: 'barracks', tech: 'palisades', cost: { wood: 40, stone: 20 }, work: 40, place: 'town', minPeople: 120 },
+  { id: 'stable', name: 'stables', tech: 'horseback', cost: { wood: 35 }, work: 30, place: 'edge', minPeople: 90 },
+  { id: 'range', name: 'archery range', tech: 'archery', cost: { wood: 20 }, work: 20, place: 'edge', minPeople: 100 },
+  { id: 'yard', name: 'training yard', tech: 'bronze', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 120, needs: ['barracks'] },
+  { id: 'armoury', name: 'armoury', tech: 'bronze', cost: { stone: 40, wood: 20 }, work: 40, place: 'town', minPeople: 150, needs: ['barracks'] },
+  { id: 'tourney', name: 'tournament grounds', tech: 'chivalry', cost: { wood: 60 }, work: 45, place: 'edge', minPeople: 300, needs: ['stable'] },
+];
+
+/** The newer buildings, in the order a growing town thinks of them. */
+export const CIVIC: BuildingId[] = [
+  'well', 'smithy', 'chapel', 'fishery', 'orchard', 'charcoal', 'smokehouse', 'dairy', 'weaver', 'tannery', 'fletcher', 'bakery',
+  'smelter', 'sawmill', 'inn', 'barracks', 'kiln', 'range', 'stable', 'apothecary', 'brewery', 'garden', 'yard', 'armoury',
+  'fountain', 'bathhouse', 'statue', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'festival', 'hospital', 'church', 'tourney',
 ];
 const BY_ID = new Map(BUILDINGS.map((b) => [b.id, b]));
 export function buildingType(id: BuildingId): BuildingType {
@@ -56,6 +130,8 @@ export interface Project {
 
 export interface Works {
   built: Set<BuildingId>;
+  /** Where each newer building stands (or is going up). */
+  spots: Map<BuildingId, [number, number]>;
   /** How big each building has grown: 1 when first built, up to buildings.maxLevel. */
   levels: Map<BuildingId, number>;
   /** Deposits with a quarry or mine on them. */
@@ -71,7 +147,7 @@ export class BuildingSystem {
   of(v: Village): Works {
     let w = this.byVillage.get(v.id);
     if (!w) {
-      w = { built: new Set(), levels: new Map(), pits: new Set(), project: null };
+      w = { built: new Set(), levels: new Map(), pits: new Set(), project: null, spots: new Map() };
       this.byVillage.set(v.id, w);
     }
     return w;
@@ -111,6 +187,8 @@ export class BuildingSystem {
   /** Each month: builders work on the current project; when it's done, it stands. */
   monthly(v: Village): void {
     const w = this.of(v);
+    // Bigger towns don't wait a year between works: they start the next as soon as one is done.
+    if (!w.project && this.sim.tick % 3 === v.id % 3 && v.population >= CONFIG.buildings.busyFrom) this.startNext(v);
     if (!w.project) return;
     w.project.progress += v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks * (1 - v.alarm);
     const t = buildingType(w.project.id);
@@ -126,7 +204,7 @@ export class BuildingSystem {
     }
     // Quarries and mines are many and ordinary: only the others make the Chronicle, and only some of them.
     const firstInNation = !this.sim.villagesOf(v.civId).some((o) => o !== v && this.has(o, t.id));
-    if ((t.id === 'windmill' || t.id === 'market' || t.id === 'granary' || t.id === 'shipyard') && firstInNation) this.sim.emit({ kind: 'buildingBuilt', tick: this.sim.tick, villageName: v.name, building: t.name });
+    if ((t.id === 'windmill' || t.id === 'market' || t.id === 'granary' || t.id === 'shipyard' || t.id === 'church' || t.id === 'mint' || t.id === 'hospital' || t.id === 'tourney' || t.id === 'statue') && firstInNation) this.sim.emit({ kind: 'buildingBuilt', tick: this.sim.tick, villageName: v.name, building: t.name });
     if (t.id === 'pasture') this.sim.animals.tame(v);
     w.project = null;
   }
@@ -141,11 +219,89 @@ export class BuildingSystem {
         const dep = this.sim.resources.deposit(d);
         if (!dep || dep.spentTick >= 0 || !this.sim.resources.depositsOf(v).includes(dep)) w.pits.delete(d);
       }
+      this.produce(v);
       if (w.project || v.population < CONFIG.buildings.minPeople) continue;
-      const next = this.choose(v);
-      if (!next) continue;
-      for (const [g, n] of Object.entries(this.costAt(next.id, next.level))) v.store[g as Good] -= n!;
-      w.project = { id: next.id, depositId: next.depositId, level: next.level, progress: 0 };
+      this.startNext(v);
+    }
+  }
+
+  /** Mood the town's chapels, church, gardens, fountain, statue, festivals, bathhouse, brewery and tournaments give. */
+  mood(v: Village): number {
+    const W = CONFIG.works;
+    const g = (id: BuildingId) => Math.min(1.5, this.gain(v, id));
+    return (
+      W.chapelMood * g('chapel') + W.churchMood * g('church') + W.gardenMood * g('garden') + W.fountainMood * g('fountain') +
+      W.statueMood * g('statue') + W.festivalMood * g('festival') + W.bathhouseMood * g('bathhouse') + W.breweryMood * g('brewery') +
+      W.tourneyMood * g('tourney')
+    );
+  }
+
+  /** Once a year: what the kiln, the charcoal burners, the tannery, the weaver and the inn make. */
+  private produce(v: Village): void {
+    const W = CONFIG.works;
+    const sim = this.sim;
+    const r = sim.resources;
+    const add = (g: Good, n: number) => {
+      v.store[g] = Math.min(r.cap(v, g), v.store[g] + n);
+    };
+    if (this.has(v, 'kiln')) add('stone', v.population * W.kilnStone * this.gain(v, 'kiln'));
+    if (this.has(v, 'charcoal')) v.store.wood = Math.max(0, v.store.wood - W.charcoalWood);
+    if (this.has(v, 'tannery')) add('leather', v.population * W.tanneryLeather * this.gain(v, 'tannery'));
+    if (this.has(v, 'weaver')) v.coins += v.population * W.weaverCoins * this.gain(v, 'weaver');
+    if (this.has(v, 'inn')) v.coins += Math.min(W.innMax, sim.trade.pavedNear(v) * W.innCoins + sim.trade.caravans.filter((c) => c.toId === v.id || c.fromId === v.id).length * 0.5);
+  }
+
+  /** Pick the next building, pay for it, and (for the newer kinds) set its lot aside. */
+  private startNext(v: Village): void {
+    const w = this.of(v);
+    const next = this.choose(v);
+    if (!next) return;
+    const t = buildingType(next.id);
+    if (next.level === 1 && t.place && t.place !== 'own' && !w.spots.has(t.id)) {
+      const spot = t.place === 'square' ? this.squareSpot(v) : reserveLot(this.sim, v, t.place === 'edge' ? CONFIG.buildings.edgeLots : 0);
+      if (!spot) return;
+      w.spots.set(t.id, spot);
+    }
+    for (const [g, n] of Object.entries(this.costAt(next.id, next.level))) v.store[g as Good] -= n!;
+    w.project = { id: next.id, depositId: next.depositId, level: next.level, progress: 0 };
+  }
+
+  /** A spot on the square's corners for a well, fountain or statue. */
+  private squareSpot(v: Village): [number, number] {
+    const used = [...this.of(v).spots.values()];
+    for (const [dx, dy] of [[0.72, 0.72], [-0.72, 0.72], [0.72, -0.72], [-0.72, -0.72]]) {
+      const p: [number, number] = [v.x + 0.5 + dx, v.y + 0.5 + dy];
+      if (!used.some((q) => Math.abs(q[0] - p[0]) < 0.1 && Math.abs(q[1] - p[1]) < 0.1)) return p;
+    }
+    return [v.x + 0.5, v.y + 1.2];
+  }
+
+  /** Can this newer building go up here at all (the land, the town, what it already has)? */
+  private suits(v: Village, id: BuildingId): boolean {
+    const sim = this.sim;
+    const t = buildingType(id);
+    if (v.population < (t.minPeople ?? 0)) return false;
+    if (t.needs && !t.needs.every((n) => this.has(v, n))) return false;
+    if (t.capital && sim.civ(v.civId)?.capitalId !== v.id) return false;
+    switch (id) {
+      case 'fishery':
+        return sim.tech.knows(v.civId, 'fishing') && !!shipyardSpot(sim, v);
+      case 'dairy':
+        return sim.animals.tamedOf(v).some((h) => h.kind === 'cattle' || h.kind === 'sheep');
+      case 'tannery':
+        return sim.animals.hunt(v).hunters > 0 || sim.animals.tamedOf(v).some((h) => h.kind === 'cattle');
+      case 'weaver':
+        return v.store.wool > 5 || sim.animals.tamedOf(v).some((h) => h.kind === 'sheep');
+      case 'smelter':
+        return sim.resources.depositsOf(v).some((d) => d.kind === 'iron') || v.store.iron > 10;
+      case 'inn':
+        return sim.trade.pavedNear(v) >= 2 || sim.trade.caravans.length > 0;
+      case 'statue':
+        return sim.heroesEver(v.civId) > 0;
+      case 'stable':
+        return v.store.horses >= 2 || sim.animals.tamedOf(v).some((h) => h.kind === 'horse');
+      default:
+        return true;
     }
   }
 
@@ -191,6 +347,7 @@ export class BuildingSystem {
       if (knows(kind) && this.affordable(v, kind)) return { id: kind, depositId: d.id, level: 1 };
     }
     wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
+    for (const id of CIVIC) if (this.suits(v, id)) wants.push(id);
     for (const id of wants) {
       if (id === 'lodge' && sim.animals.hunt(v).hunters === 0) continue;
       if (id === 'pasture' && (!sim.animals.tameable(v) || !pastureSpot(sim, v))) continue;

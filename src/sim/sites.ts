@@ -23,9 +23,17 @@ export interface WorkSite {
 }
 
 const campCache = new Map<number, { key: string; tile: number }>();
+/** The caches belong to one world: a new Sim clears them. */
+let cacheSim: Sim | null = null;
+function own(sim: Sim): void {
+  if (cacheSim === sim) return;
+  cacheSim = sim;
+  resetSites();
+}
 
 /** The forest tile a village's woodcutters work from: the nearest one past the edge of town. */
 function campTile(sim: Sim, v: Village): number {
+  own(sim);
   const spread = townSpread(sim, v);
   const key = `${sim.claimVersion}|${Math.round(spread)}`;
   const c = campCache.get(v.id);
@@ -117,6 +125,7 @@ const fieldCache = new Map<number, { key: string; tiles: number[] }>();
  * just past its houses (never sand, forest or rock). Fewer when it runs out of good land.
  */
 export function fieldTiles(sim: Sim, v: Village, want: number = v.farms): number[] {
+  own(sim);
   const spread = townSpread(sim, v);
   const n = Math.min(CONFIG.farms.maxFields, Math.max(0, Math.floor(want)));
   const key = `${sim.claimVersion}|${Math.round(spread)}|${n}`;
@@ -156,6 +165,7 @@ export function fieldTiles(sim: Sim, v: Village, want: number = v.farms): number
 const pastureCache = new Map<number, { key: string; tile: number }>();
 
 function pastureTile(sim: Sim, v: Village): number {
+  own(sim);
   const spread = townSpread(sim, v);
   const key = `${sim.claimVersion}|${spread.toFixed(1)}|${sim.villages.length}`;
   const c = pastureCache.get(v.id);

@@ -93,10 +93,56 @@ function fresh(sim: Sim): void {
   }
 }
 
-/** All the lots of a village, nearest the square first. */
+/** Lots taken by a village's other buildings (bakeries, chapels, barracks...), by lot position. */
+let reservedAll = new WeakMap<Sim, Map<number, Set<string>>>();
+const reservedOf = (sim: Sim) => {
+  let m = reservedAll.get(sim);
+  if (!m) reservedAll.set(sim, (m = new Map()));
+  return m;
+};
+const freeCache = new Map<number, { key: string; lots: [number, number][] }>();
+let freeSim: Sim | null = null;
+
+const lotKey = (p: [number, number]) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
+
+/** All the lots of a village free for houses, nearest the square first. */
 export function townLots(sim: Sim, v: Village): [number, number][] {
   fresh(sim);
-  return lots.get(v.id) ?? [];
+  const all = lots.get(v.id) ?? [];
+  if (freeSim !== sim) {
+    freeSim = sim;
+    freeCache.clear();
+  }
+  const taken = reservedOf(sim).get(v.id);
+  if (!taken || taken.size === 0) return all;
+  const key = `${signature.length}|${all.length}|${taken.size}`;
+  const c = freeCache.get(v.id);
+  if (c && c.key === key) return c.lots;
+  const free = all.filter((p) => !taken.has(lotKey(p)));
+  freeCache.set(v.id, { key, lots: free });
+  return free;
+}
+
+/**
+ * Set a lot aside for a building: the free lot `skip` places past the last house
+ * (so it stands at the edge of town and houses grow round it). Returns where.
+ */
+export function reserveLot(sim: Sim, v: Village, skip: number): [number, number] | null {
+  const free = townLots(sim, v);
+  if (free.length === 0) return null;
+  const p = free[Math.min(free.length - 1, housesDrawn(sim, v) + skip)];
+  const reserved = reservedOf(sim);
+  let taken = reserved.get(v.id);
+  if (!taken) reserved.set(v.id, (taken = new Set()));
+  taken.add(lotKey(p));
+  freeCache.delete(v.id);
+  return p;
+}
+
+/** Give back a building's lot (the building is gone). */
+export function releaseLot(sim: Sim, v: Village, p: [number, number]): void {
+  reservedOf(sim).get(v.id)?.delete(lotKey(p));
+  freeCache.delete(v.id);
 }
 
 /** Where house i of a village stands (falls back to the square if the town is full). */
@@ -129,6 +175,8 @@ export function townStreets(sim: Sim, v: Village, within: number): [number, numb
 
 /** Forget everything (a new world). */
 export function resetTowns(): void {
+  reservedAll = new WeakMap();
+  freeCache.clear();
   lots.clear();
   streets.clear();
   signature = '';

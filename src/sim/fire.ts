@@ -119,7 +119,8 @@ export class FireSystem {
     const burning = [...m].filter(([, s]) => s.fire > 0);
     if (burning.length > 0) {
       // Everyone who can carries water: fewer when soldiers are about and people are hiding.
-      const hands = v.population * f.fightShare * (1 - Math.min(0.8, v.alarm * 0.8));
+      // A well on the square means water close at hand.
+      const hands = v.population * f.fightShare * (1 - Math.min(0.8, v.alarm * 0.8)) * (1 + CONFIG.works.wellFire * this.sim.buildings.gain(v, 'well'));
       const each = hands / burning.length;
       const blaze = this.blazes.get(v.id);
       for (const [i, s] of burning) {
