@@ -881,7 +881,7 @@ export class Renderer3D {
         b.box(x - 0.18 * k, g + 0.15 * k, z - 0.15 * k, 0.07 * k, 0.3 * k, 0.07 * k, CHAR);
         b.box(x + 0.2 * k, g + 0.1 * k, z + 0.12 * k, 0.07 * k, 0.2 * k, 0.07 * k, CHAR);
         b.box(x, g + 0.1 * k, z, 0.46 * k, 0.06 * k, 0.06 * k, CHAR, 0.6);
-      } else this.addHouse(x, g, z, yaw, k, peak, night, i, vil.population, stage);
+      } else this.addHouse(x, g, z, yaw, k, peak, night, i, vil.population, stage, sim.fire.stone(vil, i));
       if (st && st.fire > 0) this.addFire(x, g + (stage >= 3 ? 0.1 : 0.45) * k, z, k * (0.5 + st.fire * 0.6), performance.now() / 1000, i);
     }
     // The hut being built: corner posts, and a roof that grows.
@@ -947,11 +947,16 @@ export class Renderer3D {
    * by the lot: a thatched cottage, a plank longhouse, and (in big towns) a
    * two-storey house. Front faces +z before turning by yaw.
    */
-  private addHouse(x: number, g: number, z: number, yaw: number, k: number, peak: [number, number, number], night: number, lot: number, population: number, stage: DamageStage = 0): void {
+  private addHouse(x: number, g: number, z: number, yaw: number, k: number, peak: [number, number, number], night: number, lot: number, population: number, stage: DamageStage = 0, stone = false): void {
     const b = this.cubes;
+    // A house rebuilt in stone: stone walls, dark stone quoins for the timbers, a shingle roof for the thatch.
+    const mason = (c: [number, number, number]): [number, number, number] =>
+      !stone ? c : c === WALL || c === PLANK ? STONE_LIGHT : c === TIMBER ? STONE_DARK : c === THATCH ? SHINGLE : c === THATCH_DARK ? SHINGLE_DARK : c;
     // Damage: scorch marks on a lightly hurt house, soot over a badly hurt one.
-    const sooty = (c: [number, number, number], n: number): [number, number, number] =>
-      stage === 0 ? c : mix(c, CHAR, stage === 1 ? (n % 3 === 0 ? 0.55 : 0) : stage === 2 ? 0.45 : 0.7);
+    const sooty = (c0: [number, number, number], n: number): [number, number, number] => {
+      const c = mason(c0);
+      return stage === 0 ? c : mix(c, CHAR, stage === 1 ? (n % 3 === 0 ? 0.55 : 0) : stage === 2 ? 0.45 : 0.7);
+    };
     let part = 0;
     const P = (cx: number, cy: number, cz: number, sx: number, sy: number, sz: number, c: [number, number, number]) =>
       b.part(x, g, z, yaw, k, cx, cy, cz, 0, 0, 0, 0, sx, sy, sz, sooty(c, part++));

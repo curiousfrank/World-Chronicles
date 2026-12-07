@@ -207,7 +207,7 @@ export class Chronicle {
           break;
         case 'townFire': {
           const how = e.cause === 'war' ? 'Soldiers set the roofs alight, and the fire' : e.cause === 'lightning' ? 'Lightning set a roof alight, and the fire' : 'A spark from a hearth caught the thatch, and the fire';
-          this.add(year, e.kind, `${how} spread through ${e.villageName}: ${e.houses} houses burned${e.lost ? `, ${e.lost} of them to the ground` : ''}, before the people beat it out${e.months > 1 ? ` after ${e.months} months` : ''}.`);
+          this.add(year, e.kind, `${how} spread through ${e.villageName}: ${e.houses} houses burned${e.lost ? `, ${e.lost} of them to the ground` : ''}, before the people beat it out${e.months > 1 ? ` after ${e.months} months` : ''}.${e.firefightersDied ? ` ${e.firefightersDied === 1 ? 'One of those carrying water was' : `${e.firefightersDied} of those carrying water were`} killed fighting it.` : ''}`);
           break;
         }
         case 'fleetSailed':

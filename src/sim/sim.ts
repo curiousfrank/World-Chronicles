@@ -116,6 +116,12 @@ export interface Village {
   population: number;
   food: number;
   huts: number;
+  /** How many of its houses (the oldest, by the square, first) are built of stone. */
+  stoneHouses?: number;
+  /** Builder-months put into the stone house going up. */
+  stoneWork?: number;
+  /** Share of its workers with metal tools this year (1 = all). */
+  tools?: number;
   /** 0-100, from food and recent deaths. */
   mood: number;
   /** Houses are on fire until this tick (troops set them alight). */
@@ -240,7 +246,7 @@ export type SimEvent =
   | { kind: 'roadNews'; tick: number; text: string }
   | { kind: 'ransomPaid'; tick: number; payer: string; holder: string; who: CharSnap | null; count: number; coins: number }
   | { kind: 'heroTaken'; tick: number; civName: string; captor: string; who: CharSnap; placeName: string }
-  | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string }
+  | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string; firefightersDied?: number }
   | { kind: 'fleetSailed'; tick: number; civName: string; port: string; target: string; transports: number; warships: number }
   | { kind: 'warshipsOut'; tick: number; civName: string; port: string; count: number }
   | { kind: 'armyLanded'; tick: number; civName: string; target: string; soldiers: number }
@@ -757,6 +763,25 @@ export class Sim {
     return s;
   }
 
+  /**
+   * Rebuild wooden houses in stone, the oldest (by the square) first: a stone house is far
+   * harder to set alight and stands up to more. Only with Masonry, stone to spare, and content people.
+   */
+  private stoneHouse(v: Village, hands: number): void {
+    const h = CONFIG.huts;
+    const done = v.stoneHouses ?? 0;
+    if (done >= v.huts || hands <= 0 || !this.tech.knows(v.civId, 'masonry')) return;
+    if (v.mood < h.stoneHouseMinMood || v.alarm > 0.2) return;
+    if (v.store.stone < h.stoneHouseStone + h.stoneHouseReserve || v.store.wood < h.stoneHouseWood) return;
+    v.stoneWork = (v.stoneWork ?? 0) + hands;
+    if (v.stoneWork < h.stoneHouseWork) return;
+    v.stoneWork -= h.stoneHouseWork;
+    v.store.stone -= h.stoneHouseStone;
+    v.store.wood -= h.stoneHouseWood;
+    v.stoneHouses = done + 1;
+    if (v.stoneHouses === v.huts && v.huts >= 20) this.emit({ kind: 'roadNews', tick: this.tick, text: `The last wooden house of ${v.name} was rebuilt in stone: the whole town now stands in stone.` });
+  }
+
   /** People who can live in a village's houses: one family each, two grown-ups and their children (on average fewer than two). */
   housing(v: Village): number {
     return Math.floor(Math.max(0, v.huts - this.fire.unfit(v)) * householdSize());
@@ -784,7 +809,8 @@ export class Sim {
     const t = CONFIG.tech;
     const b = CONFIG.buildings;
     // Fields (Farming) and a windmill (Milling) get more out of the land.
-    const farming = 1 + t.farmingBonus * this.buildings.gain(v, 'fields') + b.windmillBonus * this.buildings.gain(v, 'windmill');
+    // Iron (or bronze) ploughshares and sickles help too, at a fifth of what they do for woodcutters and miners.
+    const farming = (1 + t.farmingBonus * this.buildings.gain(v, 'fields') + b.windmillBonus * this.buildings.gain(v, 'windmill')) * (1 + (this.resources.toolGain(v) - 1) * 0.2);
     // Fields and gathering, plus what the hunters and fishers bring in.
     // Boats from a shipyard fish further out, and bring in more.
     const yard = this.buildings.gain(v, 'shipyard');
@@ -1002,7 +1028,10 @@ export class Sim {
       }
     } else {
       v.buildProgress = 0;
+      // No new house needed: with stone to spare, the builders rebuild an old wooden one in stone.
+      this.stoneHouse(v, spareHands);
     }
+    v.stoneHouses = Math.min(v.stoneHouses ?? 0, v.huts);
 
     // Mood drifts toward a target set by food, recent deaths and the chief.
     const m = CONFIG.mood;

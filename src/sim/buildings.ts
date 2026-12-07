@@ -55,11 +55,12 @@ export interface BuildingType {
 }
 
 export const BUILDINGS: BuildingType[] = [
-  { id: 'camp', name: "woodcutters' camp", tech: 'stoneTools', cost: { wood: 15 }, work: 20 },
+  // The first camp and the first quarry cost nothing but work; more of them, and enlarging them, cost (see costFor).
+  { id: 'camp', name: "woodcutters' camp", tech: 'stoneTools', cost: {}, work: 20 },
   { id: 'lodge', name: 'hunting lodge', tech: 'hunting', cost: { wood: 20 }, work: 20 },
   { id: 'fields', name: 'farm fields', tech: 'farming', cost: { wood: 20 }, work: 30 },
-  { id: 'quarry', name: 'quarry', tech: 'masonry', cost: { wood: 20 }, work: 30, perDeposit: true },
-  { id: 'mine', name: 'mine', tech: 'mining', cost: { wood: 25, stone: 10 }, work: 45, perDeposit: true },
+  { id: 'quarry', name: 'quarry', tech: 'stoneTools', cost: { wood: 20 }, work: 30, perDeposit: true },
+  { id: 'mine', name: 'mine', tech: 'mining', cost: { wood: 25 }, work: 45, perDeposit: true },
   { id: 'granary', name: 'granary', tech: 'pottery', cost: { wood: 30, stone: 20 }, work: 40 },
   { id: 'storehouse', name: 'storehouse', tech: 'masonry', cost: { wood: 30, stone: 25 }, work: 40 },
   { id: 'pasture', name: 'pasture', tech: 'husbandry', cost: { wood: 25 }, work: 30 },
@@ -158,6 +159,10 @@ export interface Works {
   levels: Map<BuildingId, number>;
   /** Deposits with a quarry or mine on them. */
   pits: Set<number>;
+  /** How far each quarry or mine has been enlarged (1 when first dug). */
+  pitLevels: Map<number, number>;
+  /** Woodcutters' camps (0 before the first). */
+  camps: number;
   project: Project | null;
 }
 
@@ -174,7 +179,7 @@ export class BuildingSystem {
   of(v: Village): Works {
     let w = this.byVillage.get(v.id);
     if (!w) {
-      w = { built: new Set(), levels: new Map(), pits: new Set(), project: null, spots: new Map() };
+      w = { built: new Set(), levels: new Map(), pits: new Set(), pitLevels: new Map(), camps: 0, project: null, spots: new Map() };
       this.byVillage.set(v.id, w);
     }
     return w;
@@ -203,7 +208,50 @@ export class BuildingSystem {
   }
 
   workAt(id: BuildingId, level: number): number {
+    if ((id === 'quarry' || id === 'mine') && level > 1) return CONFIG.resources.pitUpgradeWork[level - 2];
     return buildingType(id).work * level;
+  }
+
+  /** How far a quarry or mine has been enlarged. */
+  pitLevel(v: Village, depositId: number): number {
+    return this.of(v).pitLevels.get(depositId) ?? 1;
+  }
+
+  /** How many woodcutters' camps a village has. */
+  camps(v: Village): number {
+    const w = this.of(v);
+    return Math.max(w.camps, w.built.has('camp') ? 1 : 0);
+  }
+
+  /**
+   * What a project costs this village. The first woodcutters' camp and the first quarry cost only
+   * the work; every further one costs more than the last (an investment in more output), and
+   * enlarging a camp, quarry or mine has its own price.
+   */
+  costFor(v: Village, id: BuildingId, level: number, depositId: number): Partial<Record<Good, number>> {
+    const r = CONFIG.resources;
+    const w = this.of(v);
+    if (id === 'quarry' || id === 'mine') {
+      if (level > 1) return (r.pitUpgrade[id][level - 2] ?? {}) as Partial<Record<Good, number>>;
+      const k = [...w.pits].filter((d) => this.sim.resources.deposit(d)?.kind === 'stone' ? id === 'quarry' : id === 'mine').length;
+      // The first quarry is free; the second costs the base price, each after that more again. Every mine costs.
+      const n = id === 'quarry' ? k : k + 1;
+      if (n === 0) return {};
+      const out: Partial<Record<Good, number>> = {};
+      for (const [g, c] of Object.entries(buildingType(id).cost)) out[g as Good] = Math.round(c! * (1 + r.pitCostStep * (n - 1)));
+      return out;
+    }
+    if (id === 'camp') {
+      // Another camp (depositId -1): the second costs campCost, the third twice that...
+      if (depositId === -1) {
+        const out: Partial<Record<Good, number>> = {};
+        for (const [g, c] of Object.entries(r.campCost)) out[g as Good] = c * (this.camps(v) - 0);
+        return out;
+      }
+      if (level > 1) return (r.pitUpgrade.quarry[level - 2] ?? {}) as Partial<Record<Good, number>>;
+      return {};
+    }
+    return this.costAt(id, level);
   }
 
   /** Is there a quarry or mine on this deposit? */
@@ -221,10 +269,17 @@ export class BuildingSystem {
     const t = buildingType(w.project.id);
     if (w.project.progress < this.workAt(t.id, w.project.level)) return;
     if (t.perDeposit) {
-      w.pits.add(w.project.depositId);
+      if (w.project.level > 1) w.pitLevels.set(w.project.depositId, w.project.level);
+      else w.pits.add(w.project.depositId);
       touchClaims();
-    }
-    else {
+    } else if (t.id === 'camp' && w.project.depositId === -1) {
+      // Another woodcutters' camp, further into the woods.
+      w.camps = this.camps(v) + 1;
+      touchClaims();
+      w.project = null;
+      return;
+    } else {
+      if (t.id === 'camp') w.camps = Math.max(1, w.camps);
       w.built.add(t.id);
       w.levels.set(t.id, w.project.level);
     }
@@ -277,7 +332,15 @@ export class BuildingSystem {
     const add = (g: Good, n: number) => {
       v.store[g] = Math.min(r.cap(v, g), v.store[g] + n);
     };
-    if (this.has(v, 'kiln')) add('stone', v.population * W.kilnStone * this.gain(v, 'kiln'));
+    // The brick kiln fires clay into bricks: every brick burns fuel, coal where there is some, else wood.
+    if (this.has(v, 'kiln')) {
+      const want = Math.min(v.population * W.kilnStone * this.gain(v, 'kiln'), r.cap(v, 'stone') - v.store.stone);
+      const byCoal = Math.min(want, v.store.coal / (W.kilnFuelWood / 4));
+      const byWood = Math.min(want - byCoal, Math.max(0, v.store.wood - 10) / W.kilnFuelWood);
+      v.store.coal -= byCoal * (W.kilnFuelWood / 4);
+      v.store.wood -= byWood * W.kilnFuelWood;
+      add('stone', Math.max(0, byCoal + byWood));
+    }
     // Furnaces burn coal where there is coal; otherwise the charcoal burners eat into the timber.
     if (this.has(v, 'smelter') && v.store.coal >= W.smelterCoal) v.store.coal -= W.smelterCoal;
     else if (this.has(v, 'charcoal')) v.store.wood = Math.max(0, v.store.wood - W.charcoalWood);
@@ -310,7 +373,7 @@ export class BuildingSystem {
       w.spots.set(t.id, spot);
       touchClaims();
     }
-    for (const [g, n] of Object.entries(this.costAt(next.id, next.level))) v.store[g as Good] -= n!;
+    for (const [g, n] of Object.entries(this.costFor(v, next.id, next.level, next.depositId))) v.store[g as Good] -= n!;
     w.project = { id: next.id, depositId: next.depositId, level: next.level, progress: 0 };
   }
 
@@ -412,7 +475,14 @@ export class BuildingSystem {
   }
 
   private affordable(v: Village, id: BuildingId, level = 1): boolean {
-    return Object.entries(this.costAt(id, level)).every(([g, n]) => v.store[g as Good] >= n!);
+    return this.payable(v, id, level, 0);
+  }
+
+  private payable(v: Village, id: BuildingId, level: number, depositId: number): boolean {
+    // A capital saving up for the nation's next age keeps that much back (camps and quarries that bring it in excepted).
+    const civ = this.sim.civ(v.civId);
+    const saving = civ?.capitalId === v.id && id !== 'camp' && id !== 'quarry' && id !== 'mine';
+    return Object.entries(this.costFor(v, id, level, depositId)).every(([g, n]) => v.store[g as Good] - (saving ? this.sim.tech.reserve(v.civId, g) : 0) >= n!);
   }
 
   /** Is this building full or stretched, so that a bigger one would help? */
@@ -453,8 +523,22 @@ export class BuildingSystem {
       const on = claimed(sim).get(d.y * sim.world.width + d.x);
       if (on && on !== 'field' && on !== 'pen' && on !== 'camp') continue;
       const kind: BuildingId = d.kind === 'stone' ? 'quarry' : 'mine';
-      if (knows(kind) && this.affordable(v, kind)) return { id: kind, depositId: d.id, level: 1 };
+      if (knows(kind) && this.payable(v, kind, 1, d.id)) return { id: kind, depositId: d.id, level: 1 };
     }
+    // Enlarge a quarry or mine that is working flat out, with plenty left in it and room in the store.
+    const r = CONFIG.resources;
+    const crew = sim.resources.crew(v);
+    for (const id of w.pits) {
+      const d = sim.resources.deposit(id);
+      if (!d) continue;
+      const l = this.pitLevel(v, id);
+      const kind: BuildingId = d.kind === 'stone' ? 'quarry' : 'mine';
+      if (l >= CONFIG.buildings.maxLevel || d.amount < r.pitUpgradeLeft * l || v.population < 80 * l) continue;
+      if ((crew.sites.get(id) ?? 0) < r.workersPerDeposit * l || v.store[d.kind] > sim.resources.cap(v, d.kind) * 0.7) continue;
+      if (this.payable(v, kind, l + 1, id)) return { id: kind, depositId: id, level: l + 1 };
+    }
+    // Another woodcutters' camp, when the woodcutters there are all the camps can take and timber is short.
+    if (this.camps(v) >= 1 && this.camps(v) < r.maxCamps && crew.wood >= sim.resources.woodcutterRoom(v) && v.store.wood < sim.resources.cap(v, 'wood') * 0.6 && sim.resources.forestOf(v) * r.woodcuttersPerForest > crew.wood + r.woodcuttersPerCamp && this.payable(v, 'camp', 1, -1)) return { id: 'camp', depositId: -1, level: 1 };
     wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
     // The newer buildings: no limit on how many, but the ones the town's situation calls for come first.
     const scored = CIVIC.filter((id) => !w.built.has(id) && this.suits(v, id))

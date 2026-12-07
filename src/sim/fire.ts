@@ -30,6 +30,8 @@ interface Blaze {
   reached: Set<number>;
   lost: number;
   cause: string;
+  /** People who died fighting it. */
+  died: number;
 }
 
 export class FireSystem {
@@ -73,14 +75,23 @@ export class FireSystem {
     return s;
   }
 
-  /** Set a house alight (troops with torches, lightning, a stray spark). */
+  /** Is house i of the village built of stone? (The oldest houses, by the square, are rebuilt first.) */
+  stone(v: Village, i: number): boolean {
+    return i < (v.stoneHouses ?? 0);
+  }
+
+  /** Set a house alight (troops with torches, lightning, a stray spark). A stone house often doesn't catch. */
   ignite(v: Village, i: number, fire: number, cause: string): void {
     if (i < 0 || i >= v.huts) return;
     const s = this.get(v, i);
     if (s.hp <= 0) return;
+    if (this.stone(v, i)) {
+      if (!this.sim.rng.chance(CONFIG.fire.stoneCatch)) return;
+      fire *= CONFIG.fire.stoneCatch;
+    }
     s.fire = Math.max(s.fire, fire);
     let b = this.blazes.get(v.id);
-    if (!b) this.blazes.set(v.id, (b = { since: this.sim.tick, reached: new Set(), lost: 0, cause }));
+    if (!b) this.blazes.set(v.id, (b = { since: this.sim.tick, reached: new Set(), lost: 0, cause, died: 0 }));
     b.reached.add(i);
   }
 
@@ -100,7 +111,7 @@ export class FireSystem {
   strike(v: Village, i: number, damage: number, fire: number, cause: string): void {
     if (i < 0 || i >= v.huts) return;
     const s = this.get(v, i);
-    s.hp = Math.max(0, s.hp - damage);
+    s.hp = Math.max(0, s.hp - damage * (this.stone(v, i) ? CONFIG.fire.stoneBurn : 1));
     if (fire > 0) this.ignite(v, i, fire, cause);
   }
 
@@ -124,7 +135,15 @@ export class FireSystem {
       const each = hands / burning.length;
       const blaze = this.blazes.get(v.id);
       for (const [i, s] of burning) {
-        s.hp = Math.max(0, s.hp - f.burnPerMonth * s.fire);
+        // Fighting a fire is dangerous: now and then someone carrying water is caught by falling beams or flames.
+        const risk = Math.min(1, each * f.fighterDeathPerMonth * s.fire);
+        const dead = Math.min(Math.floor(v.population) - 1, Math.floor(risk) + (sim.rng.chance(risk % 1) ? 1 : 0));
+        if (dead > 0) {
+          v.population -= dead;
+          v.deathsThisYear += dead;
+          if (blaze) blaze.died += dead;
+        }
+        s.hp = Math.max(0, s.hp - f.burnPerMonth * s.fire * (this.stone(v, i) ? f.stoneBurn : 1));
         const douse = Math.min(f.maxDousePerMonth, each * f.dousePerPerson);
         s.fire = Math.min(1, s.fire + f.growPerMonth - douse);
         if (s.hp <= 0) {
@@ -153,7 +172,7 @@ export class FireSystem {
     if (blaze && ![...m.values()].some((s) => s.fire > 0)) {
       this.blazes.delete(v.id);
       const houses = [...blaze.reached].filter((k) => k >= 0).length;
-      if (houses >= f.tellFromHouses) sim.emit({ kind: 'townFire', tick: sim.tick, villageName: v.name, houses, lost: blaze.lost, months: Math.max(1, sim.tick - blaze.since), cause: blaze.cause });
+      if (houses >= f.tellFromHouses || blaze.died > 0) sim.emit({ kind: 'townFire', tick: sim.tick, villageName: v.name, houses, lost: blaze.lost, months: Math.max(1, sim.tick - blaze.since), cause: blaze.cause, firefightersDied: blaze.died });
     }
     // Mend: the builders work on damaged houses (not burning ones), worst first, before any new house.
     // Not while soldiers are about.
@@ -168,13 +187,15 @@ export class FireSystem {
       // Timber for the mending, as for a new house.
       const wood = (can / 100) * CONFIG.huts.woodPerHut;
       if (v.store.wood < wood) {
-        s.hp += can * CONFIG.huts.noWoodSpeed;
-        work = 0;
-        break;
+        // No timber: patched up with what is to hand (mud, wattle, salvage), far more slowly.
+        const slow = Math.min(want, work * per * f.repairSpeed * CONFIG.huts.noWoodSpeed);
+        s.hp += slow;
+        work -= slow / (per * f.repairSpeed * CONFIG.huts.noWoodSpeed);
+      } else {
+        v.store.wood -= wood;
+        s.hp += can;
+        work -= can / (per * f.repairSpeed);
       }
-      v.store.wood -= wood;
-      s.hp += can;
-      work -= can / (per * f.repairSpeed);
       if (s.hp >= 99.5) m.delete(i);
     }
     // Forget states of houses that are gone (the town shrank).

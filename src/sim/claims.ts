@@ -70,7 +70,7 @@ export function structures(sim: Sim): Map<number, Claim> {
  */
 export function claimedWith(
   sim: Sim,
-  more: { houses: (v: import('./sim').Village) => Iterable<number>; camp: (v: import('./sim').Village) => number; yard: (v: import('./sim').Village) => [number, number] },
+  more: { houses: (v: import('./sim').Village) => Iterable<number>; camps: (v: import('./sim').Village) => number[]; yard: (v: import('./sim').Village) => [number, number] },
 ): Map<number, Claim> {
   structures(sim);
   const c = caches.get(sim)!;
@@ -85,8 +85,7 @@ export function claimedWith(
     m.set(v.y * W + v.x, 'square');
     const y = more.yard(v);
     m.set(tileOf(sim, y), 'yard');
-    const camp = more.camp(v);
-    if (camp >= 0 && !m.has(camp)) m.set(camp, 'camp');
+    for (const camp of more.camps(v)) if (!m.has(camp)) m.set(camp, 'camp');
   }
   c.claimed = m;
   return m;

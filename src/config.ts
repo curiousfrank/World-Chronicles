@@ -37,11 +37,26 @@ export const CONFIG = {
     regionTiles: 18, // how far a rich region reaches from its centre
     stoneOnOpenGround: 0.35, // share of stone deposits out on open ground instead of by the mountains
     knownAtStart: 0.6, // share of deposits people know of from the start; prospectors find the rest
-    depositSize: { stone: [300, 500], iron: [180, 300], silver: [100, 160], gold: [60, 110], copper: [180, 300], coal: [250, 400] } as Record<string, [number, number]>,
+    depositSize: { stone: [120, 200], iron: [60, 120], silver: [30, 60], gold: [20, 40], copper: [60, 120], coal: [100, 160] } as Record<string, [number, number]>,
     gatherShare: 0.12, // share of a village's people who cut wood, quarry and mine
     woodWeight: 2, // woodcutters get this many shares of the gatherers, each worked deposit one share
     woodcuttersPerForest: 2, // at most this many woodcutters per forest tile
-    workersPerDeposit: 6, // at most this many people dig one deposit
+    workersPerDeposit: 6, // at most this many people dig one deposit, per level of its quarry or mine
+    pitYieldPerLevel: 0.15, // each level of a quarry or mine above the first gets this much more out of every worker
+    pitCostStep: 0.5, // each quarry (or mine) past a village's first costs this much more again than the one before
+    // Upgrading a quarry or mine: what level 2 and level 3 cost, and the builder-months of work.
+    pitUpgrade: { quarry: [{ wood: 30, stone: 25 }, { wood: 50, stone: 60, iron: 5 }], mine: [{ wood: 40, stone: 30 }, { wood: 60, stone: 60, iron: 10 }] } as Record<string, Partial<Record<string, number>>[]>,
+    pitUpgradeWork: [30, 50],
+    pitUpgradeLeft: 60, // only worth enlarging a pit with at least this much left in it
+    woodcuttersByHand: 3, // with no camp, only this many cut wood, by hand near town
+    woodcuttersPerCamp: 6, // each woodcutters' camp works this many, and this many more again per level above the first
+    campCost: { wood: 15, stone: 5 } as Record<string, number>, // a second camp; each one after costs this much again (the first is free)
+    maxCamps: 4,
+    campSpacing: 3, // camps stand at least this many tiles apart
+    // Tools wear out: iron a year for each worker, or copper (bronze tools) where there is no iron, at this much more.
+    toolWearPerPerson: 0.006,
+    bronzeToolWear: 1.5,
+    metalToolsBonus: 0.25, // woodcutters, miners and farmers with metal tools get this much more done
     yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6, copper: 1.2, coal: 1.8 } as Record<string, number>, // per year
     storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25, copper: 40, coal: 60, steel: 20, wool: 30, leather: 20, horses: 6 } as Record<string, number>,
     storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25, copper: 0.5, coal: 0.6, steel: 0.2, wool: 0.3, leather: 0.15, horses: 0.03 } as Record<string, number>,
@@ -228,6 +243,16 @@ export const CONFIG = {
     smallLandTiles: 4000, // a nation on less land than this (coast to coast) turns to the sea
     pointsPerPerson: 0.03, // research points a person earns a year
     costByAge: [50, 220, 600, 1400], // points to learn a technology of each age
+    // Entering a new age is a great undertaking for a nation: it must know this many technologies of
+    // the age it is in, and then pay for it out of its towns' stores and the treasury...
+    ageTechsNeeded: [4, 4, 4],
+    ageCost: [
+      { wood: 120, stone: 80, copper: 20, coins: 40 }, // the Bronze Age
+      { wood: 250, stone: 250, copper: 40, iron: 30, coins: 200 }, // the Iron Age
+      { wood: 400, stone: 500, iron: 100, coal: 40, coins: 600 }, // the Medieval Age
+    ] as Record<string, number>[],
+    ageMetalInCoins: 3, // ...metal it hasn't got it may buy in, at this many times its price in coin
+    ageSaveShare: 0.5, // while saving for the next age, a nation's towns spend at most this share of what is set aside
     traitFactor: { wise: 1.35, foolish: 0.7, kind: 1, cruel: 1, brave: 1 } as Record<string, number>,
     wiseHeroBonus: 0.1,
     farmingBonus: 0.2, // Farming: this much more food from the land
@@ -316,7 +341,8 @@ export const CONFIG = {
     breweryGrain: 0.03, // share of what people eat that goes into the vats
     sawmillWood: 0.2, // more timber from the woodcutters, sawn into planks...
     sawmillHut: 0.3, // ...and less wood for each house
-    kilnStone: 0.04, // bricks a year for each person, counted as stone
+    kilnStone: 0.04, // bricks a year for each person, counted as stone...
+    kilnFuelWood: 0.5, // ...each burning this much wood, or a quarter as much coal
     charcoalWood: 6, // wood a year burned for charcoal
     smelterIron: 0.4, // more iron and copper from the mines (more again burning coal)
     smelterCoal: 5, // coal a smelter burns in a year, when the town has it
@@ -478,6 +504,12 @@ export const CONFIG = {
     peoplePerExtraBuilder: 100, // ...plus one for every this many people in town
     noWoodSpeed: 0.3, // how fast huts go up with no wood for beams
     buildWhenFullAbove: 0.9, // start a new hut when housing is this full
+    // Rebuilding a wooden house in stone (needs Masonry): far harder to burn, and it stands up to more.
+    stoneHouseStone: 12,
+    stoneHouseWood: 2,
+    stoneHouseWork: 10, // builder-months for each
+    stoneHouseReserve: 40, // a town spends stone on its houses only while it has this much more put by
+    stoneHouseMinMood: 40, // and only while its people are this content
   },
 
   mood: {
@@ -796,8 +828,8 @@ export const CONFIG = {
 
   // Forests: woodcutters fell them; left alone they grow back.
   forests: {
-    woodPerTile: 30, // timber standing on a forest tile (2-3 trees drawn, so 10-15 wood a tree)
-    regrowPerYear: 0.67, // a forest tile thickens again this much a year, up to the full amount
+    woodPerTile: 15, // timber standing on a forest tile (2-3 trees drawn, so 5-7 wood a tree)
+    regrowPerYear: 0.33, // a forest tile thickens again this much a year, up to the full amount
     regrowAfterYears: 40, // a felled tile nobody lives on turns back to forest after about this long...
     regrowChancePerYear: 0.03, // ...with this chance each year once it has been that long
   },
@@ -904,13 +936,16 @@ export const CONFIG = {
   fire: {
     burnPerMonth: 30, // hit points a house loses each month while fully ablaze (a house has 100)
     growPerMonth: 0.25, // an untended fire grows this much a month
-    dousePerPerson: 0.03, // each person carrying water puts this much of a fire out a month
+    dousePerPerson: 0.045, // each person carrying water puts this much of a fire out a month
     maxDousePerMonth: 0.9,
     fightShare: 0.3, // share of a town's people who fight fires (fewer when hiding from soldiers)
-    spreadChance: 0.25, // chance a month a fully ablaze house sets the one next door alight
+    spreadChance: 0.12, // chance a month a fully ablaze house sets the one next door alight
+    stoneCatch: 0.3, // stone houses catch a spark or flames from next door this much as often
+    stoneBurn: 0.4, // ...and lose this share of the hit points a wooden one would
     spreadTiles: 1.2, // houses this close are next door
     neighbourLook: 40, // houses checked for spreading, either side in lot order
-    spreadFire: 0.3,
+    spreadFire: 0.2,
+    fighterDeathPerMonth: 0.002, // chance a month each person fighting a fully ablaze house is burned to death (less for a smaller fire)
     torchFire: 0.7, // how hard a house set alight by soldiers burns at first
     sparkFire: 0.25, // ...and one caught by a stray spark from the hearth
     sparkChancePerHouseYear: 0.002,

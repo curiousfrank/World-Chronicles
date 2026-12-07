@@ -14,9 +14,12 @@ import { sameLand } from './land';
 import { houseTiles, townSpread } from './town';
 import { claimedWith, structures, structuresKey, type Claim } from './claims';
 
+/** Work-site ids of a village's second, third... woodcutters' camps (the first is 0). */
+export const CAMP_ID_BASE = -1000000;
+
 /** Every tile something already stands on: houses, buildings, walls, pits, fields, pens, camps, squares and store yards. */
 export function claimed(sim: Sim): Map<number, Claim> {
-  return claimedWith(sim, { houses: (v) => houseTiles(sim, v), camp: (v) => campTile(sim, v), yard: (v) => storeSpot(sim, v) });
+  return claimedWith(sim, { houses: (v) => houseTiles(sim, v), camps: (v) => campTiles(sim, v), yard: (v) => storeSpot(sim, v) });
 }
 
 export interface WorkSite {
@@ -71,14 +74,44 @@ function campTile(sim: Sim, v: Village): number {
   return tile;
 }
 
+const campsCache = new Map<number, { key: string; tiles: number[] }>();
+
+/** The forest tiles of all a village's woodcutters' camps: the first, then each further one deeper in the woods, spaced apart. */
+export function campTiles(sim: Sim, v: Village): number[] {
+  const first = campTile(sim, v);
+  if (first < 0) return [];
+  const n = Math.max(1, sim.buildings.camps(v));
+  if (n === 1) return [first];
+  const key = `${first}|${n}|${sim.claimVersion}|${structuresKey(sim)}|${housesKey(sim, v)}`;
+  const c = campsCache.get(v.id);
+  if (c && c.key === key) return c.tiles;
+  const W = sim.world.width;
+  const st = structures(sim);
+  const houses = houseTiles(sim, v);
+  const spread = townSpread(sim, v);
+  const out = [first];
+  const forest = (sim.claims.get(v.id) ?? []).filter((i) => sim.world.tiles[i] === Tile.Forest && !st.has(i) && !houses.has(i) && Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y) >= spread + 1.5);
+  forest.sort((a, b) => Math.hypot((a % W) - v.x, Math.floor(a / W) - v.y) - Math.hypot((b % W) - v.x, Math.floor(b / W) - v.y));
+  for (const i of forest) {
+    if (out.length >= n) break;
+    if (out.every((o) => Math.hypot((o % W) - (i % W), Math.floor(o / W) - Math.floor(i / W)) >= CONFIG.resources.campSpacing)) out.push(i);
+  }
+  campsCache.set(v.id, { key, tiles: out });
+  return out;
+}
+
 /** Where a village's gatherers are working this month. */
 export function workSites(sim: Sim, v: Village): WorkSite[] {
   const crew = sim.resources.crew(v);
   const out: WorkSite[] = [];
   const W = sim.world.width;
   if (crew.wood > 0) {
-    const t = campTile(sim, v);
-    if (t >= 0) out.push({ kind: 'wood', x: (t % W) + 0.5, y: Math.floor(t / W) + 0.5, depositId: 0, workers: crew.wood });
+    // The woodcutters share out among the village's camps.
+    const camps = campTiles(sim, v);
+    camps.forEach((t, k) => {
+      const n = Math.floor(crew.wood / camps.length) + (k < crew.wood % camps.length ? 1 : 0);
+      if (n > 0) out.push({ kind: 'wood', x: (t % W) + 0.5, y: Math.floor(t / W) + 0.5, depositId: k === 0 ? 0 : CAMP_ID_BASE - k, workers: n });
+    });
   }
   // Hunters go after the nearest herd in reach.
   const hunt = sim.animals.hunt(v);
@@ -358,6 +391,7 @@ const housesKey = (sim: Sim, v: Village) => houseTiles(sim, v).size;
 export function resetSites(): void {
   fieldCache.clear();
   campCache.clear();
+  campsCache.clear();
   pastureCache.clear();
 }
 

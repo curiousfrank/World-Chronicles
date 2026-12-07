@@ -81,6 +81,8 @@ export interface Research {
   progress: number;
   /** Points earned last year, for the panel. */
   rate: number;
+  /** The age the nation has paid its way into: it can only learn technologies of this age or before. */
+  age?: Age;
 }
 
 /** What each trait leans toward. */
@@ -103,7 +105,7 @@ export class TechSystem {
   of(civId: number): Research {
     let r = this.research.get(civId);
     if (!r) {
-      r = { known: new Set(STARTING_TECHS), current: null, progress: 0, rate: 0 };
+      r = { known: new Set(STARTING_TECHS), current: null, progress: 0, rate: 0, age: 0 };
       this.research.set(civId, r);
     }
     return r;
@@ -112,18 +114,92 @@ export class TechSystem {
   /** A people that breaks away keeps all it knew. */
   inherit(civId: number, fromId: number): void {
     const from = this.of(fromId);
-    this.research.set(civId, { known: new Set(from.known), current: null, progress: 0, rate: 0 });
+    this.research.set(civId, { known: new Set(from.known), current: null, progress: 0, rate: 0, age: this.age(fromId) });
   }
 
   knows(civId: number, id: TechId): boolean {
     return this.of(civId).known.has(id);
   }
 
-  /** The age a people has reached: the latest age of anything it knows. */
+  /** The age a people has reached: the one it last paid its way into. */
   age(civId: number): Age {
-    let a: Age = 0;
-    for (const id of this.of(civId).known) a = Math.max(a, tech(id).age) as Age;
-    return a;
+    const r = this.of(civId);
+    if (r.age === undefined) {
+      let a: Age = 0;
+      for (const id of r.known) a = Math.max(a, tech(id).age) as Age;
+      r.age = a;
+    }
+    return r.age;
+  }
+
+  /** Is the nation ready to enter its next age (knows enough of this one), if it can pay? */
+  readyForNextAge(civId: number): boolean {
+    const a = this.age(civId);
+    if (a >= 3) return false;
+    const known = [...this.of(civId).known].filter((id) => tech(id).age === a).length;
+    return known >= CONFIG.tech.ageTechsNeeded[a];
+  }
+
+  /** What entering the next age costs, or null at the last age. */
+  nextAgeCost(civId: number): Record<string, number> | null {
+    const a = this.age(civId);
+    return a >= 3 ? null : CONFIG.tech.ageCost[a];
+  }
+
+  /**
+   * Try to enter the next age: gather the price from the nation's towns (the capital's first)
+   * and the treasury. Metal short is bought in with coin. True if it paid and advanced.
+   */
+  private advance(civ: Civ): boolean {
+    const sim = this.sim;
+    const cost = this.nextAgeCost(civ.id);
+    if (!cost || !this.readyForNextAge(civ.id)) return false;
+    const T = CONFIG.tech;
+    const towns = sim.villagesOf(civ.id).sort((a, b) => (a.id === civ.capitalId ? -1 : b.id === civ.capitalId ? 1 : b.population - a.population));
+    const have = (g: string) => towns.reduce((s, v) => s + ((v.store as Record<string, number>)[g] ?? 0), 0);
+    const coinsHave = civ.treasury + towns.reduce((s, v) => s + v.coins, 0);
+    let coins = cost.coins ?? 0;
+    for (const [g, n] of Object.entries(cost)) {
+      if (g === 'coins') continue;
+      const short = Math.max(0, n - have(g));
+      if (short <= 0) continue;
+      if (g === 'wood' || g === 'stone') return false;
+      coins += short * (CONFIG.trade.basePrice[g] ?? 3) * T.ageMetalInCoins;
+    }
+    if (coinsHave < coins) return false;
+    // Pay: goods from the towns, the coin from the treasury and then the town purses.
+    for (const [g, n] of Object.entries(cost)) {
+      if (g === 'coins') continue;
+      let left = Math.min(n, have(g));
+      for (const v of towns) {
+        const s = v.store as Record<string, number>;
+        const take = Math.min(left, s[g] ?? 0);
+        s[g] -= take;
+        left -= take;
+        if (left <= 0) break;
+      }
+    }
+    const fromTreasury = Math.min(civ.treasury, coins);
+    civ.treasury -= fromTreasury;
+    let owe = coins - fromTreasury;
+    for (const v of towns) {
+      const take = Math.min(owe, v.coins);
+      v.coins -= take;
+      owe -= take;
+      if (owe <= 0) break;
+    }
+    const r = this.of(civ.id);
+    r.age = (this.age(civ.id) + 1) as Age;
+    const what = Object.entries(cost).map(([g, n]) => `${n} ${g}`).join(', ');
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${civ.name} spent ${what} on great works, schools and workshops, and entered the ${AGE_NAMES[r.age]}. New learning lies open to its people.` });
+    return true;
+  }
+
+  /** While a nation saves for its next age, how much of each good its towns must keep back. */
+  reserve(civId: number, g: string): number {
+    if (!this.readyForNextAge(civId)) return 0;
+    const cost = this.nextAgeCost(civId);
+    return cost ? (cost[g] ?? 0) * CONFIG.tech.ageSaveShare : 0;
   }
 
   cost(id: TechId): number {
@@ -172,7 +248,8 @@ export class TechSystem {
   /** What a nation could start on now. */
   available(civ: Civ): TechId[] {
     const r = this.of(civ.id);
-    return TECHS.filter((t) => !r.known.has(t.id) && t.needs.every((n) => r.known.has(n)) && this.hasLand(civ, t.id)).map((t) => t.id);
+    const age = this.age(civ.id);
+    return TECHS.filter((t) => t.age <= age && !r.known.has(t.id) && t.needs.every((n) => r.known.has(n)) && this.hasLand(civ, t.id)).map((t) => t.id);
   }
 
   /** Research points a nation earns in a year. */
@@ -197,19 +274,24 @@ export class TechSystem {
     for (const civ of this.sim.livingCivs()) {
       const r = this.of(civ.id);
       r.rate = this.points(civ);
+      // Ready, and able to pay: into the next age.
+      this.advance(civ);
       if (!r.current || !this.available(civ).includes(r.current)) {
         r.current = this.choose(civ);
-        if (!r.current) continue;
+        if (!r.current) {
+          // Nothing left to learn in this age: the learning keeps (up to one technology's worth) until the nation moves on.
+          r.progress = Math.min(r.progress + r.rate, this.cost(TECHS.find((t) => t.age === Math.min(3, this.age(civ.id) + 1))!.id));
+          continue;
+        }
       }
       r.progress += r.rate;
       if (r.progress >= this.cost(r.current)) {
         const done = r.current;
         r.progress -= this.cost(done);
-        const before = this.age(civ.id);
         r.known.add(done);
         r.current = null;
         const chief = this.sim.characters.get(civ.chiefId);
-        this.sim.emit({ kind: 'techLearned', tick: this.sim.tick, civName: civ.name, tech: done, chiefName: chief ? chief.name : '', newAge: this.age(civ.id) > before ? AGE_NAMES[this.age(civ.id)] : null });
+        this.sim.emit({ kind: 'techLearned', tick: this.sim.tick, civName: civ.name, tech: done, chiefName: chief ? chief.name : '', newAge: null });
         // Carry on straight away with the next.
         r.current = this.choose(civ);
       }

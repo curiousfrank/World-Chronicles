@@ -10,7 +10,7 @@ import { CONFIG } from '../config';
 import { Rng } from './rng';
 import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
-import { storeSpot, workSites } from './sites';
+import { CAMP_ID_BASE, storeSpot, workSites } from './sites';
 
 export type Ore = 'stone' | 'iron' | 'gold' | 'silver' | 'copper' | 'coal';
 /** Goods from the pastures: wool from sheep, leather from cattle, and horses broken in for riding and carrying. */
@@ -229,10 +229,11 @@ export class ResourceSystem {
     const woodWeight = forest > 0 ? r.woodWeight : 0;
     const total = woodWeight + sites.length;
     if (total <= 0) return;
-    crew.wood = Math.min(forest * r.woodcuttersPerForest, Math.round((people * woodWeight) / total));
+    crew.wood = Math.min(forest * r.woodcuttersPerForest, this.woodcutterRoom(v), Math.round((people * woodWeight) / total));
     let left = people - crew.wood;
     for (const d of sites) {
-      const n = Math.min(r.workersPerDeposit, Math.ceil(left / Math.max(1, sites.length)), left);
+      // A bigger quarry or mine takes more hands.
+      const n = Math.min(r.workersPerDeposit * this.sim.buildings.pitLevel(v, d.id), Math.ceil(left / Math.max(1, sites.length)), left);
       if (n <= 0) break;
       crew.sites.set(d.id, n);
       left -= n;
@@ -243,14 +244,17 @@ export class ResourceSystem {
     const haul = new Map<number, number>();
     for (const s of workSites(this.sim, v)) if (s.kind !== 'hunt') haul.set(s.depositId, this.haulShare(v, s.x, s.y));
     const camp = 1 + CONFIG.buildings.campBonus * this.sim.buildings.gain(v, 'camp') + CONFIG.works.sawmillWood * this.sim.buildings.gain(v, 'sawmill') + CONFIG.works.smithyGather * this.sim.buildings.gain(v, 'smithy');
-    const cut = (crew.wood * r.yieldPerWorker.wood * camp * (haul.get(0) ?? 1)) / months;
+    // Each camp's woodcutters lose their own share to hauling.
+    const woodSites = [...haul.entries()].filter(([id]) => id === 0 || id <= CAMP_ID_BASE);
+    const woodHaul = woodSites.length > 0 ? woodSites.reduce((a, [, h]) => a + h, 0) / woodSites.length : 1;
+    const cut = (crew.wood * r.yieldPerWorker.wood * camp * this.toolGain(v) * woodHaul) / months;
     v.store.wood = Math.min(this.cap(v, 'wood'), v.store.wood + cut);
     this.fell(this.forestTilesOf(v), v.x, v.y, cut);
     for (const [id, n] of crew.sites) {
       const d = this.deposit(id)!;
       // Better tools from the smithy; a smelter gets more iron out of the same ore.
       const tools = 1 + CONFIG.works.smithyGather * this.sim.buildings.gain(v, 'smithy') + (d.kind === 'iron' || d.kind === 'copper' ? CONFIG.works.smelterIron * this.sim.buildings.gain(v, 'smelter') * (v.store.coal >= 1 ? 1 + CONFIG.works.coalHeat : 1) : 0);
-      const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind] * (haul.get(id) ?? 1) * tools) / months);
+      const dug = Math.min(d.amount, (n * r.yieldPerWorker[d.kind] * (haul.get(id) ?? 1) * tools * this.toolGain(v) * this.pitGain(v, id)) / months);
       d.amount -= dug;
       v.store[d.kind] = Math.min(this.cap(v, d.kind), v.store[d.kind] + dug);
       if (d.amount <= 0.001) {
@@ -291,9 +295,44 @@ export class ResourceSystem {
     return (r.storeBase[g] + v.population * r.storePerPerson[g]) * house;
   }
 
+  /**
+   * Once a year: tools wear out and are replaced. Every worker needs a little iron a year for
+   * axes, picks and ploughshares, or more copper for bronze ones where there is no iron.
+   * Sets the share of the town working with metal tools.
+   */
+  private wearTools(v: Village): void {
+    const r = CONFIG.resources;
+    const need = v.population * r.toolWearPerPerson;
+    if (need <= 0) return;
+    const iron = Math.min(need, v.store.iron);
+    v.store.iron -= iron;
+    const copper = Math.min((need - iron) * r.bronzeToolWear, v.store.copper);
+    v.store.copper -= copper;
+    v.tools = Math.min(1, (iron + copper / r.bronzeToolWear) / need);
+  }
+
+  /** How many woodcutters the village's camps can take: a few by hand with no camp, more per camp and per level. */
+  woodcutterRoom(v: Village): number {
+    const r = CONFIG.resources;
+    const camps = this.sim.buildings.camps(v);
+    if (camps === 0) return r.woodcuttersByHand;
+    return camps * r.woodcuttersPerCamp * Math.max(1, this.sim.buildings.level(v, 'camp'));
+  }
+
+  /** How much more each worker digs at an enlarged quarry or mine. */
+  pitGain(v: Village, depositId: number): number {
+    return 1 + CONFIG.resources.pitYieldPerLevel * (this.sim.buildings.pitLevel(v, depositId) - 1);
+  }
+
+  /** How much more the town's workers get done with metal tools. */
+  toolGain(v: Village): number {
+    return 1 + CONFIG.resources.metalToolsBonus * (v.tools ?? 0);
+  }
+
   /** Once a year: prospectors search the village's land for new deposits. */
   yearly(): void {
     this.regrow();
+    for (const v of this.sim.villages) this.wearTools(v);
     const r = CONFIG.resources;
     const W = this.sim.world.width;
     for (const v of this.sim.villages) {
