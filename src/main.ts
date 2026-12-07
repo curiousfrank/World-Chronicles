@@ -85,6 +85,8 @@ function newWorld(seed: number): void {
     // Some embedded viewers do not allow this; the game works without it.
   }
   camera.fit(sim.world.width, sim.world.height, canvas.clientWidth, canvas.clientHeight);
+  // Europe looks right only with north at the top: Britain top left, Africa along the bottom.
+  if (sim.world.type === 'europe') camera.setYaw(Math.PI / 2);
   if (toolbar.tool === 'none') toolbar.showHint('Start by clicking Drop People, then click on land.', 0);
 }
 

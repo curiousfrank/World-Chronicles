@@ -177,6 +177,12 @@ export class Camera3D implements Projector {
     this.targetYaw += (dir * Math.PI) / 2;
   }
 
+  /** Face a direction at once, with no turn. */
+  setYaw(radians: number): void {
+    this.yaw = radians;
+    this.targetYaw = radians;
+  }
+
   /** Turn freely by an angle (from dragging). */
   turnBy(radians: number): void {
     this.yaw += radians;
