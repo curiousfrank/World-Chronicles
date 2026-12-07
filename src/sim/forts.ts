@@ -57,6 +57,8 @@ interface TownWorks {
   towers: boolean;
   keep: boolean;
   ring: number;
+  /** Houses standing when the walls were last laid out; the wall hugs them. */
+  houses: number;
 }
 
 export class FortSystem {
@@ -176,13 +178,15 @@ export class FortSystem {
         continue;
       }
       const ring = this.ringFor(v);
-      if (old && old.level >= level && old.ring === ring && old.towers === towers && old.keep === keep) continue;
+      const houses = housesDrawn(sim, v);
+      if (old && old.level >= level && old.ring === ring && old.houses === houses && old.towers === towers && old.keep === keep) continue;
       if (besieged && old) continue; // no building works under siege
       const now: TownWorks = {
         level: old ? (Math.max(old.level, level) as WallLevel) : level,
         towers: towers || !!old?.towers,
         keep: keep || !!old?.keep,
         ring,
+        houses,
       };
       this.works.set(v.id, now);
       changed = true;
@@ -244,13 +248,48 @@ export class FortSystem {
     const civIds = [...new Set(sim.villages.filter((v) => this.works.has(v.id)).map((v) => v.civId))].sort((a, b) => a - b);
     for (const civId of civIds) {
       const members = sim.villages.filter((v) => v.civId === civId && this.works.has(v.id));
-      // Inside the walls: a square round each town...
+      // Inside the walls: the square and every house, with a little room round them,
+      // so the wall follows the town's own uneven shape...
       const inside = new Uint8Array(W * H);
-      for (const v of members) {
-        const r = this.works.get(v.id)!.ring - 1;
-        for (let y = Math.max(0, v.y - r); y <= Math.min(H - 1, v.y + r); y++) {
-          for (let x = Math.max(0, v.x - r); x <= Math.min(W - 1, v.x + r); x++) inside[y * W + x] = 1;
+      const mark = (tx: number, ty: number) => {
+        for (let y = Math.max(0, ty - 1); y <= Math.min(H - 1, ty + 1); y++) {
+          for (let x = Math.max(0, tx - 1); x <= Math.min(W - 1, tx + 1); x++) if (walkable(sim.world, x, y)) inside[y * W + x] = 1;
         }
+      };
+      for (const v of members) {
+        mark(v.x, v.y);
+        const n = this.works.get(v.id)!.houses;
+        for (let i = 0; i < n; i++) {
+          const [hx, hy] = houseSpot(sim, v, i);
+          mark(Math.floor(hx), Math.floor(hy));
+        }
+      }
+      // ...with no holes left inside...
+      {
+        let x0 = W, y0 = H, x1 = -1, y1 = -1;
+        for (const v of members) {
+          const r = CONFIG.town.maxRadius + 2;
+          x0 = Math.max(0, Math.min(x0, v.x - r));
+          y0 = Math.max(0, Math.min(y0, v.y - r));
+          x1 = Math.min(W - 1, Math.max(x1, v.x + r));
+          y1 = Math.min(H - 1, Math.max(y1, v.y + r));
+        }
+        const out = new Uint8Array(W * H);
+        const q: number[] = [];
+        for (let x = x0; x <= x1; x++) q.push(y0 * W + x, y1 * W + x);
+        for (let y = y0; y <= y1; y++) q.push(y * W + x0, y * W + x1);
+        for (let k = 0; k < q.length; k++) {
+          const c = q[k];
+          if (out[c] || inside[c]) continue;
+          out[c] = 1;
+          const cx = c % W;
+          const cy = (c - cx) / W;
+          if (cx > x0) q.push(c - 1);
+          if (cx < x1) q.push(c + 1);
+          if (cy > y0) q.push(c - W);
+          if (cy < y1) q.push(c + W);
+        }
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (!out[y * W + x]) inside[y * W + x] = 1;
       }
       // ...and the narrow strips where two of them nearly touch, so they share one wall.
       const filled = inside.slice();

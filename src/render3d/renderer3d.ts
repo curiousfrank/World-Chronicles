@@ -58,6 +58,8 @@ const THATCH = rgb('#d39a48');
 const THATCH_DARK = rgb('#b8802f');
 const POLE = rgb('#7a5230');
 const ROAD = rgb('#b59a6c');
+const PAVE_DARK = rgb('#5e5247');
+const PAVE_LIGHT = rgb('#a89a86');
 const ASH = rgb('#3a3430');
 const ARROW_SHAFT = rgb('#c9a36a');
 const ARROW_TIP = rgb('#3d3b38');
@@ -66,6 +68,8 @@ const STONE = rgb('#a29c90');
 const STONE_DARK = rgb('#7d776d');
 const LOG = rgb('#8a5c30');
 const LOG_DARK = rgb('#6b4423');
+/** Height of the walk along the top of a palisade (1) or stone wall (2), where archers stand. */
+const WALL_TOP: Record<number, number> = { 1: 0.62, 2: 1.2 };
 const IRON = rgb('#3d3b38');
 const IRON_HURT = rgb('#5d4b3a');
 const DOOR_HURT = rgb('#3e2a1c');
@@ -646,6 +650,13 @@ export class Renderer3D {
     const reach = Math.max(120, 14 * this.camera.tilePx);
     for (const vil of sim.villages) if (this.onScreen(vil.x + 0.5, vil.y + 0.5, reach)) this.addWorkSites(sim, vil);
     for (const vil of visibleVillages) this.addVillagers(vil);
+    // Walls whose town is off screen can still reach into view.
+    for (const fort of sim.forts.forts.values()) {
+      if (this.fortsDrawn.has(fort.id)) continue;
+      if (!fort.tiles.some((t) => this.onScreen(t.x + 0.5, t.y + 0.5, 60))) continue;
+      this.fortsDrawn.add(fort.id);
+      this.addFort(fort);
+    }
     for (const b of sim.bands) {
       if (!this.onScreen(b.x, b.y)) continue;
       const color = b.civId !== null ? sim.civ(b.civId)?.color ?? BAND_COLOR : BAND_COLOR;
@@ -711,9 +722,14 @@ export class Renderer3D {
       const reach = townSpread(sim, vil);
       const p = CONFIG.town.blockLots + 1;
       const t = performance.now() / 1000;
-      for (const [tx, ty] of townStreets(sim, vil, reach)) {
+      const streets = townStreets(sim, vil, reach);
+      const onStreet = new Set(streets.map(([sx, sy]) => sy * 100000 + sx));
+      for (const [tx, ty] of streets) {
         const g = this.groundAt(tx + 0.5, ty + 0.5);
-        b.box(tx + 0.5, g + 0.01, ty + 0.5, 0.97, 0.02, 0.97, ROAD);
+        // Lanes of paving stones to the next street tile east and south; the square round the flag is paved wider.
+        const square = tx === vil.x && ty === vil.y;
+        if (square) b.box(tx + 0.5, g + 0.01, ty + 0.5, 0.7, 0.02, 0.7, ROAD);
+        for (const [dx, dy] of [[1, 0], [0, 1]]) if (onStreet.has((ty + dy) * 100000 + tx + dx)) this.addPath(tx + 0.5, ty + 0.5, tx + dx + 0.5, ty + dy + 0.5, 3);
         // A torch post where streets cross; lit at dusk.
         const gx = tx - vil.x;
         const gy = ty - vil.y;
@@ -898,7 +914,7 @@ export class Renderer3D {
     return [x + k * (ct * cx + st * cz), g + k * cy, z + k * (-st * cx + ct * cz)];
   }
 
-  /** A town's palisade or stone walls, gates and towers. */
+  /** A town's palisade or stone walls, gates and towers. Wall walks are at WALL_TOP. */
   private addFort(fort: Fort): void {
     const b = this.cubes;
     const stone = fort.level === 2;
@@ -921,17 +937,18 @@ export class Renderer3D {
       const hurt = t.hp < t.maxHp * 0.5;
       if (corner) {
         if (fort.towers && stone) {
-          b.box(x, g + 0.8, z, 0.78, 1.6, 0.78, STONE);
-          for (const [mx, mz] of [[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]]) b.box(x + mx, g + 1.7, z + mz, 0.18, 0.2, 0.18, STONE);
+          b.box(x, g + 1.05, z, 0.9, 2.1, 0.9, STONE);
+          b.box(x, g + 2.12, z, 0.98, 0.06, 0.98, STONE_DARK);
+          for (const [mx, mz] of [[-0.38, -0.38], [0.38, -0.38], [-0.38, 0.38], [0.38, 0.38], [0, -0.38], [0, 0.38], [-0.38, 0], [0.38, 0]]) b.box(x + mx, g + 2.25, z + mz, 0.16, 0.2, 0.16, STONE);
         } else if (fort.towers) {
           // Wooden watch tower: four legs, a platform, a little roof.
-          for (const [mx, mz] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) b.box(x + mx, g + 0.75, z + mz, 0.08, 1.5, 0.08, LOG);
-          b.box(x, g + 1.32, z, 0.7, 0.08, 0.7, LOG_DARK);
-          b.box(x, g + 1.48, z, 0.66, 0.24, 0.66, LOG);
-          b.box(x, g + 1.75, z, 0.5, 0.1, 0.5, THATCH);
-          b.box(x, g + 1.85, z, 0.3, 0.1, 0.3, THATCH_DARK);
+          for (const [mx, mz] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) b.box(x + mx, g + 0.9, z + mz, 0.09, 1.8, 0.09, LOG);
+          b.box(x, g + 1.62, z, 0.72, 0.08, 0.72, LOG_DARK);
+          b.box(x, g + 1.78, z, 0.68, 0.24, 0.68, LOG);
+          b.box(x, g + 2.05, z, 0.52, 0.1, 0.52, THATCH);
+          b.box(x, g + 2.15, z, 0.32, 0.1, 0.32, THATCH_DARK);
         } else {
-          b.box(x, g + 0.4, z, stone ? 0.42 : 0.22, 0.8, stone ? 0.42 : 0.22, stone ? STONE : LOG);
+          b.box(x, g + (stone ? 0.68 : 0.52), z, stone ? 0.66 : 0.24, stone ? 1.36 : 1.04, stone ? 0.66 : 0.24, stone ? STONE : LOG);
         }
         continue;
       }
@@ -941,18 +958,18 @@ export class Renderer3D {
           // Gatehouse: two towers and an arch, with a portcullis while it holds.
           for (const u of [-0.36, 0.36]) {
             const [px, pz] = at(u);
-            b.box(px, g + 0.6, pz, 0.3, 1.2, 0.55, STONE, yaw);
-            b.box(px, g + 1.28, pz, 0.32, 0.16, 0.57, STONE_DARK, yaw);
+            b.box(px, g + 0.8, pz, 0.32, 1.6, 0.72, STONE, yaw);
+            b.box(px, g + 1.68, pz, 0.36, 0.16, 0.76, STONE_DARK, yaw);
           }
-          b.box(x, g + 0.95, z, 0.5, 0.3, 0.5, STONE, yaw);
+          b.box(x, g + 1.15, z, 0.5, 0.5, 0.66, STONE, yaw);
           // The portcullis winds up into the arch as the gate opens.
           b.box(x, g + 0.4 + open * 0.42, z, 0.44, 0.8 - open * 0.5, 0.06, hurt ? IRON_HURT : IRON, yaw);
         } else {
           for (const u of [-0.4, 0.4]) {
             const [px, pz] = at(u);
-            b.box(px, g + 0.45, pz, 0.14, 0.9, 0.14, LOG_DARK, yaw);
+            b.box(px, g + 0.6, pz, 0.16, 1.2, 0.16, LOG_DARK, yaw);
           }
-          b.box(x, g + 0.85, z, 0.95, 0.1, 0.12, LOG_DARK, yaw);
+          b.box(x, g + 1.1, z, 0.95, 0.1, 0.14, LOG_DARK, yaw);
           // Two doors on hinges, swinging in toward the town.
           const ux = alongZ ? 0 : 1;
           const uz = alongZ ? 1 : 0;
@@ -969,19 +986,34 @@ export class Renderer3D {
         }
         continue;
       }
+      // Outward from town, across the wall.
+      const ox = alongZ ? -t.inX : 0;
+      const oz = alongZ ? 0 : -t.inY;
       if (stone) {
-        b.box(x, g + 0.4, z, 1.0, 0.8, 0.36, hurt ? STONE_DARK : STONE, yaw);
-        for (const u of [-0.33, 0, 0.33]) {
+        // A thick curtain wall with a walk along the top and battlements on the outer edge.
+        const top = WALL_TOP[2];
+        b.box(x, g + top / 2, z, 1.0, top, 0.62, hurt ? STONE_DARK : STONE, yaw);
+        b.box(x, g + top + 0.005, z, 1.0, 0.01, 0.4, STONE_DARK, yaw);
+        b.box(x + ox * 0.27, g + top + 0.07, z + oz * 0.27, 1.0, 0.14, 0.08, STONE, yaw);
+        for (const u of [-0.375, -0.125, 0.125, 0.375]) {
           const [mx, mz] = at(u);
-          b.box(mx, g + 0.88, mz, 0.18, 0.16, 0.36, STONE, yaw);
+          b.box(mx + ox * 0.27, g + top + 0.2, mz + oz * 0.27, 0.14, 0.14, 0.08, hurt ? STONE_DARK : STONE, yaw);
         }
+        // A string course of darker stone partway up.
+        b.box(x + ox * 0.315, g + top * 0.55, z + oz * 0.315, 1.0, 0.04, 0.01, STONE_DARK, yaw);
       } else {
-        // Sharpened logs side by side.
+        // Sharpened logs side by side, with a fighting platform on the town side.
+        const top = WALL_TOP[1];
         for (let j = 0; j < 4; j++) {
           const [lx, lz] = at(-0.375 + j * 0.25);
-          const h = 0.62 + ((j * 7 + t.x + t.y) % 3) * 0.04;
-          b.box(lx, g + h / 2, lz, 0.17, h, 0.17, j % 2 === 0 ? LOG : LOG_DARK, yaw);
-          b.box(lx, g + h + 0.04, lz, 0.08, 0.08, 0.08, LOG, yaw);
+          const h = 0.95 + ((j * 7 + t.x + t.y) % 3) * 0.05;
+          b.box(lx + ox * 0.15, g + h / 2, lz + oz * 0.15, 0.2, h, 0.2, j % 2 === 0 ? LOG : LOG_DARK, yaw);
+          b.box(lx + ox * 0.15, g + h + 0.04, lz + oz * 0.15, 0.09, 0.08, 0.09, LOG, yaw);
+        }
+        b.box(x - ox * 0.12, g + top, z - oz * 0.12, 1.0, 0.04, 0.32, LOG_DARK, yaw);
+        for (const u of [-0.4, 0.4]) {
+          const [px, pz] = at(u);
+          b.box(px - ox * 0.22, g + top / 2, pz - oz * 0.22, 0.06, top, 0.06, LOG_DARK, yaw);
         }
         if (hurt) b.box(x, g + 0.1, z, 0.5, 0.06, 0.3, LOG_DARK, yaw + 0.5);
       }
@@ -1016,25 +1048,46 @@ export class Renderer3D {
       this.roadTiles = [];
       for (const [i] of tr.wear) if (tr.isRoad(i)) this.roadTiles.push(i);
     }
-    const b = this.cubes;
     const dirs: [number, number][] = [[1, 0], [0, 1], [1, 1], [1, -1]];
     for (const i of this.roadTiles) {
-      const x = (i % W) + 0.5;
-      const z = Math.floor(i / W) + 0.5;
+      const [x, z] = this.roadNode(i, W);
       if (!this.onScreen(x, z, 30)) continue;
-      const g = this.groundAt(x, z) + 0.011;
-      b.box(x, g, z, 0.36, 0.02, 0.36, TRACK);
-      // Join to road neighbours (each pair drawn once, from this side).
+      // Join to road neighbours (each pair drawn once, from this side); skip a diagonal where a straight step already joins.
       for (const [dx, dy] of dirs) {
         const j = i + dy * W + dx;
         if (!tr.isRoad(j)) continue;
-        const len = Math.hypot(dx, dy);
-        b.box(x + dx / 2, g, z + dy / 2, 0.3, 0.02, len, TRACK, Math.atan2(dx, dy));
+        if (dx !== 0 && dy !== 0 && (tr.isRoad(i + dx) || tr.isRoad(i + dy * W))) continue;
+        const [x2, z2] = this.roadNode(j, W);
+        this.addPath(x, z, x2, z2, 1);
       }
-      // A few pebbles at the edge.
-      if (hash(i, 3) > 0.6) b.box(x + (hash(i, 5) - 0.5) * 0.4, g + 0.02, z + (hash(i, 7) - 0.5) * 0.4, 0.05, 0.04, 0.05, STONE);
     }
   }
+
+  /** Where a road passes through a tile: near the middle, wandering a little so roads wind. */
+  private roadNode(i: number, W: number): [number, number] {
+    return [(i % W) + 0.5 + (hash(i, 11) - 0.5) * 0.36, Math.floor(i / W) + 0.5 + (hash(i, 13) - 0.5) * 0.36];
+  }
+
+  /** A narrow paved path between two points: a chequer of small dark and light stones, rows side by side. */
+  private addPath(x1: number, z1: number, x2: number, z2: number, rows: number): void {
+    const b = this.cubes;
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const n = Math.max(1, Math.round(len / 0.09));
+    const yaw = Math.atan2(x2 - x1, z2 - z1);
+    const px = Math.cos(yaw);
+    const pz = -Math.sin(yaw);
+    for (let k = 0; k < n; k++) {
+      const f = (k + 0.5) / n;
+      const x = x1 + (x2 - x1) * f;
+      const z = z1 + (z2 - z1) * f;
+      const g = this.groundAt(x, z) + 0.012;
+      for (let r = 0; r < rows; r++) {
+        const o = (r - (rows - 1) / 2) * 0.075;
+        b.box(x + px * o, g, z + pz * o, 0.07, 0.022, 0.08, (k + r) % 2 ? PAVE_DARK : PAVE_LIGHT, yaw);
+      }
+    }
+  }
+
 
   /** Wild herds: a few animals each (one per few when zoomed out), milling about and grazing. */
   private addAnimals(sim: Sim): void {
@@ -1739,6 +1792,12 @@ export class Renderer3D {
       }
       let lift = 0;
       let flash = 0;
+      // Up on the wall walk.
+      if (so.onWall !== undefined) {
+        const W = sim.world.width;
+        const wt = sim.forts.at(so.onWall % W, Math.floor(so.onWall / W));
+        if (wt) lift += WALL_TOP[wt.fort.level] ?? 0;
+      }
       if (reel) {
         const p = (now - reel.t0) / 0.4;
         if (p >= 1) this.reels.delete(so.id);

@@ -1,6 +1,11 @@
 // Toolbar: buttons and the on-screen labels.
 
-export type Speed = 'pause' | 'normal' | 'fast';
+export type Speed = 'pause' | 'x1' | 'x2' | 'x3' | 'x4' | 'x5';
+const SPEEDS: Speed[] = ['pause', 'x1', 'x2', 'x3', 'x4', 'x5'];
+/** How many times normal speed each button runs at. */
+export function speedFactor(s: Speed): number {
+  return s === 'pause' ? 0 : Number(s.slice(1));
+}
 export type Tool = 'none' | 'drop' | 'food' | 'drought' | 'lightning';
 
 const TOOL_HINTS: Record<Tool, string> = {
@@ -15,6 +20,7 @@ export interface ToolbarHandlers {
   onRegenerate: () => void;
   onTool: (tool: Tool) => void;
   onSpeed: (speed: Speed) => void;
+  onMapType: (type: string) => void;
   onChronicleToggle: (visible: boolean) => void;
   onTurn: (dir: number) => void;
 }
@@ -27,12 +33,17 @@ export class Toolbar {
   private toolBtns: Partial<Record<Tool, HTMLButtonElement>>;
   private hintTimer = 0;
   tool: Tool = 'none';
-  speed: Speed = 'normal';
+  speed: Speed = 'x1';
 
   constructor(root: HTMLElement, private handlers: ToolbarHandlers) {
     root.innerHTML = `
       <span class="title">God Sim</span>
       <button id="btn-regenerate" title="Make a brand new random world">Regenerate</button>
+      <select id="map-type" title="The shape of the next world">
+        <option value="continent">One continent</option>
+        <option value="continents">Several continents</option>
+        <option value="islands">Islands</option>
+      </select>
       <span class="sep"></span>
       <button id="btn-drop" title="Then click on land to drop a band of 20 people">Drop People</button>
       <span class="group">
@@ -43,8 +54,11 @@ export class Toolbar {
       <span class="sep"></span>
       <span class="group">
         <button id="btn-pause" title="Pause (Space)">❚❚ Pause</button>
-        <button id="btn-normal" title="Normal speed">▶ Normal</button>
-        <button id="btn-fast" title="Fast speed">▶▶ Fast</button>
+        <button id="btn-x1" title="Normal speed: a year in 30 seconds">1x</button>
+        <button id="btn-x2" title="Twice as fast">2x</button>
+        <button id="btn-x3" title="Three times as fast">3x</button>
+        <button id="btn-x4" title="Four times as fast">4x</button>
+        <button id="btn-x5" title="Five times as fast">5x</button>
       </span>
       <span class="sep"></span>
       <span class="group">
@@ -62,11 +76,9 @@ export class Toolbar {
     this.hint = document.createElement('div');
     this.hint.className = 'hint empty';
     document.getElementById('main')!.appendChild(this.hint);
-    this.speedBtns = {
-      pause: root.querySelector('#btn-pause')!,
-      normal: root.querySelector('#btn-normal')!,
-      fast: root.querySelector('#btn-fast')!,
-    };
+    this.speedBtns = Object.fromEntries(SPEEDS.map((s) => [s, root.querySelector(`#btn-${s}`)!])) as Record<Speed, HTMLButtonElement>;
+    const mapType = root.querySelector('#map-type') as HTMLSelectElement;
+    mapType.addEventListener('change', () => handlers.onMapType(mapType.value));
     this.toolBtns = {
       drop: root.querySelector('#btn-drop')!,
       food: root.querySelector('#btn-food')!,
@@ -79,7 +91,7 @@ export class Toolbar {
     for (const t of Object.keys(this.toolBtns) as Tool[]) {
       this.toolBtns[t]!.addEventListener('click', () => this.setTool(this.tool === t ? 'none' : t));
     }
-    for (const s of ['pause', 'normal', 'fast'] as Speed[]) {
+    for (const s of SPEEDS) {
       this.speedBtns[s].addEventListener('click', () => this.setSpeed(s));
     }
     const chronBtn = root.querySelector('#btn-chronicle') as HTMLButtonElement;
@@ -88,7 +100,7 @@ export class Toolbar {
       chronBtn.classList.toggle('active', on);
       handlers.onChronicleToggle(on);
     });
-    this.setSpeed('normal');
+    this.setSpeed('x1');
   }
 
   setSpeed(speed: Speed): void {

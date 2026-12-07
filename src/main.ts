@@ -10,7 +10,8 @@ import { BUILDINGS, buildingType } from './sim/buildings';
 import { civicSpots, fieldTiles, pastureSpot } from './sim/sites';
 import { Camera3D } from './render3d/camera3d';
 import { Renderer3D } from './render3d/renderer3d';
-import { Toolbar, type Speed, type Tool } from './ui/toolbar';
+import { Toolbar, speedFactor, type Speed, type Tool } from './ui/toolbar';
+import { worldOptions, type MapType } from './sim/world';
 import { InfoPanel, type InfoRow } from './ui/infoPanel';
 import { ChroniclePanel } from './ui/chroniclePanel';
 import { BattleAlerts } from './ui/battleAlerts';
@@ -59,8 +60,13 @@ const toolbar = new Toolbar(document.getElementById('toolbar')!, {
   },
   onTurn: (dir: number) => camera.turn(dir),
   onSpeed: (speed: Speed) => {
-    ticksPerSecond = speed === 'pause' ? 0 : speed === 'fast' ? CONFIG.time.fastTicksPerSecond : CONFIG.time.normalTicksPerSecond;
-    renderer.walkSpeed = speed === 'pause' ? 0 : speed === 'fast' ? 2.5 : 1;
+    const k = speedFactor(speed);
+    ticksPerSecond = CONFIG.time.normalTicksPerSecond * k;
+    renderer.walkSpeed = k === 0 ? 0 : Math.sqrt(k);
+  },
+  onMapType: (type: string) => {
+    worldOptions.type = type as MapType;
+    newWorld(randomSeed());
   },
 });
 info.onClose = () => (selection = null);
@@ -517,7 +523,7 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && toolbar.tool !== 'none') toolbar.setTool('none');
   if (e.key === ' ') {
     e.preventDefault();
-    toolbar.setSpeed(toolbar.speed === 'pause' ? 'normal' : 'pause');
+    toolbar.setSpeed(toolbar.speed === 'pause' ? 'x1' : 'pause');
   }
 });
 
@@ -567,4 +573,4 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // Handy for testing from the browser console.
-(window as unknown as { game: unknown }).game = { get sim() { return sim; }, camera, renderer, sites: { fieldTiles, pastureSpot, civicSpots } };
+(window as unknown as { game: unknown }).game = { get sim() { return sim; }, camera, renderer, sites: { fieldTiles, pastureSpot, civicSpots }, CONFIG };

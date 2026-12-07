@@ -147,19 +147,27 @@ export class ActorLayer {
     return list.length;
   }
 
-  private stepCarrier(c: Carrier, dt: number, dawn: boolean, home: [number, number], sites: WorkSite[]): void {
+  /** Are this village's people hiding from a battle nearby? */
+  private hiding(v: Village): boolean {
+    return v.alarm >= CONFIG.war.alarm.walledShare * 0.8;
+  }
+
+  private stepCarrier(c: Carrier, dt: number, dawn: boolean, home: [number, number], sites: WorkSite[], hiding = false): void {
     if (dt <= 0) {
       c.moving = false;
       return;
     }
     const [hx, hy] = home;
     const site = sites.find((s) => s.depositId === c.site);
-    if (this.isNight && c.state !== 'home' && c.state !== 'back') {
+    // At night, or when soldiers come near, everyone heads back to town (dropping tools and running if it's soldiers).
+    const night = this.isNight || hiding;
+    if (night && c.state !== 'home' && c.state !== 'back') {
       c.state = 'back';
       c.tx = hx + (Math.random() - 0.5) * 0.5;
       c.ty = hy + (Math.random() - 0.5) * 0.5;
+      if (hiding) c.timer = 0;
     }
-    if (dawn && c.state === 'home') {
+    if ((dawn || (!night && !this.isNight)) && c.state === 'home') {
       c.state = 'out';
       c.timer = Math.random() * 3;
     }
@@ -184,7 +192,7 @@ export class ActorLayer {
     const dy = c.ty - c.y;
     const d = Math.hypot(dx, dy);
     // A full load slows you down.
-    const stepLen = c.speed * dt * (c.carrying ? 0.8 : 1);
+    const stepLen = c.speed * dt * (hiding ? 2.2 : c.carrying ? 0.8 : 1);
     if (d > stepLen) {
       c.x += (dx / d) * stepLen;
       c.y += (dy / d) * stepLen;
@@ -209,7 +217,7 @@ export class ActorLayer {
         break;
       case 'back':
         c.carrying = null;
-        if (this.isNight) c.state = 'home';
+        if (night) c.state = 'home';
         else {
           c.state = 'out';
           c.timer = 0.4 + Math.random() * 0.8;
@@ -293,7 +301,7 @@ export class ActorLayer {
       if (cs.length > 0) {
         const home = storeSpot(sim, v);
         const sites = workSites(sim, v);
-        for (const c of cs) this.stepCarrier(c, dt, dawn, home, sites);
+        for (const c of cs) this.stepCarrier(c, dt, dawn, home, sites, this.hiding(v));
       }
     }
     for (const id of this.byVillage.keys()) if (!alive.has(id)) this.byVillage.delete(id);
@@ -386,13 +394,16 @@ export class ActorLayer {
       return;
     }
     const p = CONFIG.people;
+    const hiding = this.hiding(v);
+    const night = this.isNight || hiding;
 
-    // Night: everyone heads home and goes inside.
-    if (this.isNight && a.state !== 'atHome' && a.state !== 'toHome') {
+    // Night: everyone heads home and goes inside. Soldiers near: everyone runs for home.
+    if (night && a.state !== 'atHome' && a.state !== 'toHome') {
       a.state = 'toHome';
+      if (hiding) a.timer = 0;
       this.pickTarget(sim, v, a);
     }
-    if (dawn && a.state === 'atHome') {
+    if ((dawn || !night) && a.state === 'atHome' && !this.isNight) {
       a.state = a.job === 'idle' ? 'wander' : 'toWork';
       a.timer = Math.random() * 3; // people leave home at different times
       a.carrying = null;
@@ -409,7 +420,7 @@ export class ActorLayer {
     const dx = a.tx - a.x;
     const dy = a.ty - a.y;
     const d = Math.hypot(dx, dy);
-    const stepLen = a.speed * dt * (a.child ? 0.8 : 1);
+    const stepLen = a.speed * dt * (a.child ? 0.8 : 1) * (hiding ? 2.2 : 1);
     if (d > stepLen) {
       a.x += (dx / d) * stepLen;
       a.y += (dy / d) * stepLen;
@@ -435,7 +446,7 @@ export class ActorLayer {
         this.pickTarget(sim, v, a);
         break;
       case 'toHome':
-        if (this.isNight) {
+        if (night) {
           a.state = 'atHome';
           a.carrying = null;
         } else {

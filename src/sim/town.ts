@@ -35,6 +35,16 @@ function rebuild(sim: Sim): void {
   const R = CONFIG.town.maxRadius;
   const vs = sim.villages;
   for (const v of vs) {
+    // Each town grows its own way: faster along some directions than others
+    // (an uneven outline, not a square), with the odd garden left between houses.
+    const h = (v.id * 2654435761) >>> 0;
+    const a1 = ((h & 255) / 255) * Math.PI * 2;
+    const a2 = (((h >> 8) & 255) / 255) * Math.PI * 2;
+    const a3 = (((h >> 16) & 255) / 255) * Math.PI * 2;
+    const lump = (gx: number, gy: number) => {
+      const t = Math.atan2(gy, gx);
+      return 1 + 0.32 * Math.sin(2 * t + a1) + 0.2 * Math.sin(3 * t + a2) + 0.12 * Math.sin(5 * t + a3);
+    };
     const list: [number, number, number][] = [];
     const roads: [number, number, number][] = [];
     for (let gy = -R; gy <= R; gy++) {
@@ -56,7 +66,12 @@ function rebuild(sim: Sim): void {
           }
         }
         if (mine && street) roads.push([tx, ty, d]);
-        else if (mine) list.push([tx + 0.5, ty + 0.5, d + ((gx * 7 + gy * 13) & 7) * 0.001]);
+        else if (mine) {
+          // About one lot in eight stays a garden or yard.
+          if (d > 1.5 && ((((gx * 73856093) ^ (gy * 19349663) ^ h) >>> 0) % 8) === 0) continue;
+          const j = (((gx * 31 + gy * 17) ^ h) >>> 0) % 25;
+          list.push([tx + 0.5 + ((j % 5) - 2) * 0.05, ty + 0.5 + (Math.floor(j / 5) - 2) * 0.05, d / lump(gx, gy) + ((gx * 7 + gy * 13) & 7) * 0.001]);
+        }
       }
     }
     list.sort((a, b) => a[2] - b[2]);

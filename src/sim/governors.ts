@@ -63,7 +63,7 @@ export class GovernorSystem {
         continue;
       }
       p.age++;
-      if (sim.rng.chance(sim.deathChance(p.age))) {
+      if (sim.rng.chance(sim.deathChance(p.age, p))) {
         p.alive = false;
         this.byVillage.delete(vid);
       }

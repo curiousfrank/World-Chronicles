@@ -111,7 +111,7 @@ export class BuildingSystem {
   monthly(v: Village): void {
     const w = this.of(v);
     if (!w.project) return;
-    w.project.progress += v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks;
+    w.project.progress += v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks * (1 - v.alarm);
     const t = buildingType(w.project.id);
     if (w.project.progress < this.workAt(t.id, w.project.level)) return;
     if (t.perDeposit) w.pits.add(w.project.depositId);

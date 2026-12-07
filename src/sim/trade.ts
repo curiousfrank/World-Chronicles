@@ -97,7 +97,9 @@ export class TradeSystem {
     for (const v of this.sim.villages) {
       // Crafts and small trades in town.
       const coined = 1 + CONFIG.tech.currencyBonus * this.sim.buildings.gain(v, 'market');
-      v.coins += (v.population * t.coinsPerPersonPerYear * coined) / months;
+      // Crafts slow when people are hiding from a battle (less so behind walls, where work goes on).
+      const rural = this.sim.civ(v.civId)?.capitalId === v.id ? 1 : t.villageCraftShare;
+      v.coins += (v.population * t.coinsPerPersonPerYear * rural * coined * (1 - v.alarm * 0.5)) / months;
       // Gold and silver go to the mint a little at a time.
       for (const m of ['gold', 'silver'] as const) {
         const n = v.store[m] * (t.mintSharePerYear / months);
@@ -279,6 +281,8 @@ export class TradeSystem {
     if (to) {
       to.coins += c.coins;
       if (c.horse) to.store.horses += 1;
+      // Turned back by a blockade: the load comes home unsold.
+      if (c.ware && c.amount > 0) this.give(to, c.ware, c.amount);
     }
     return true;
   }
@@ -310,6 +314,47 @@ export class TradeSystem {
       }
     }
     if (robbed.length) this.caravans = this.caravans.filter((c) => !robbed.includes(c));
+    this.blockade();
+  }
+
+  /**
+   * Besiegers ring a town and stop supplies getting in: any trader making for it
+   * (even one from a people not at war) who comes near their soldiers is turned
+   * back with the load still on the cart.
+   */
+  private blockade(): void {
+    const sim = this.sim;
+    const reach = CONFIG.trade.blockadeReachTiles;
+    for (const c of this.caravans) {
+      if (c.kind !== 'trade' || c.leg !== 'out') continue;
+      const to = sim.village(c.toId);
+      if (!to || !sim.war.besieged(to)) continue;
+      const war = sim.war.warOf(to.civId);
+      if (!war) continue;
+      const guard = sim.war.soldiers.find((s) => s.civId === war.attackerId && s.hp > 0 && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
+      if (!guard) continue;
+      // Turn round where they stand and go home.
+      const along = Math.max(0, c.along);
+      let walked = 0;
+      let cut = c.path.length - 1;
+      for (let i = 1; i < c.path.length; i++) {
+        walked += Math.hypot(c.path[i].x - c.path[i - 1].x, c.path[i].y - c.path[i - 1].y);
+        if (walked >= along) {
+          cut = i;
+          break;
+        }
+      }
+      c.path = c.path.slice(0, cut + 1).reverse();
+      c.along = 0;
+      c.leg = 'home';
+      [c.fromId, c.toId] = [c.toId, c.fromId];
+      const key = `blockade-${to.id}`;
+      const last = this.lastRobTold.get(key) ?? -Infinity;
+      if (sim.tick - last >= 24) {
+        this.lastRobTold.set(key, sim.tick);
+        sim.emit({ kind: 'traderTurnedBack', tick: sim.tick, villageName: to.name, besieger: sim.civ(war.attackerId)?.name ?? '?' });
+      }
+    }
   }
 
   // ---------------------------------------------------------------- roads

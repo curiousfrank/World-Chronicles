@@ -42,6 +42,8 @@ export interface Character {
   kills?: number;
   /** Set for heroes: the people they are a hero of. */
   heroOf?: number;
+  /** The age at which old age will take them (60 to 90), unless something else does first. */
+  lifespan?: number;
   /** Heirs: standing won with the villages and in war (0 to 100). */
   renown?: number;
 }
@@ -123,6 +125,8 @@ export interface Village {
   store: Store;
   /** Share of its people with wool for clothes this month (0 to 1). */
   clothed: number;
+  /** Share of its outside workers hiding from a battle nearby (0 to 1). */
+  alarm: number;
   /** Coins in the village purse. */
   coins: number;
 }
@@ -176,6 +180,9 @@ export type SimEvent =
   | { kind: 'techLearned'; tick: number; civName: string; tech: TechId; chiefName: string; newAge: string | null }
   | { kind: 'governorFell'; tick: number; villageName: string; governor: CharSnap; how: string }
   | { kind: 'armyUnpaid'; tick: number; civName: string }
+  | { kind: 'villagersFled'; tick: number; villageName: string; walled: boolean }
+  | { kind: 'traderTurnedBack'; tick: number; villageName: string; besieger: string }
+  | { kind: 'townStarved'; tick: number; villageName: string; attacker: string }
   | { kind: 'villageRevolted'; tick: number; villageName: string; oldCiv: string; newCiv: string; leader: CharSnap; wasGovernor: boolean }
   | { kind: 'civilWar'; tick: number; oldCiv: string; newCiv: string; king: CharSnap; claimant: CharSnap; seat: string; villages: number }
   | { kind: 'buildingBuilt'; tick: number; villageName: string; building: string }
@@ -355,6 +362,11 @@ export class Sim {
       alive: true,
       parentId,
     };
+    // Old age comes for most in their seventies, for a few at 60 and a lucky few at 90.
+    const c = CONFIG.chiefs;
+    const u = Math.max(1e-9, this.rng.next());
+    const gauss = Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * this.rng.next());
+    ch.lifespan = Math.round(Math.max(c.lifespanRange[0], Math.min(c.lifespanRange[1], c.lifespanMean + gauss * c.lifespanSpread)));
     this.characters.set(ch.id, ch);
     return ch;
   }
@@ -444,7 +456,9 @@ export class Sim {
   /** Food a village makes per year right now. */
   foodProduced(v: Village): number {
     const e = CONFIG.economy;
-    const workers = v.population * e.workingShare;
+    // People hiding from a battle nearby don't work the fields.
+    const out = 1 - v.alarm;
+    const workers = v.population * e.workingShare * out;
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food;
     const t = CONFIG.tech;
@@ -453,7 +467,7 @@ export class Sim {
     const farming = 1 + t.farmingBonus * this.buildings.gain(v, 'fields') + b.windmillBonus * this.buildings.gain(v, 'windmill');
     // Fields and gathering, plus what the hunters and fishers bring in.
     const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, 2) ? v.population * t.fishersShare * t.fishPerFisher : 0;
-    return Math.min(v.landFood * factor * farming, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food + this.animals.tameFood(v) + fish;
+    return Math.min(v.landFood * factor * farming * out, workers * e.foodPerWorker * factor * farming) + (this.animals.hunt(v).food + fish) * out + this.animals.tameFood(v);
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */
@@ -487,7 +501,11 @@ export class Sim {
       // Better fed, more children: births follow the food to spare per person.
       const spare = v.surplus / Math.max(1, eaten);
       const fed = Math.max(e.birthsMinFactor, Math.min(e.birthsMaxFactor, spare / e.birthsFullAtSurplus));
-      v.birthProgress += (v.population * e.growthPerYear * fed) / months;
+      // Out in the villages, far from the capital's healers, markets and stores, many children
+      // die young: fewer where people are warmly clothed and the granaries are full.
+      const capital = this.civ(v.civId)?.capitalId === v.id;
+      const lost = capital ? 0 : Math.max(e.childDeathMin, e.childDeathShare - e.childDeathClothed * v.clothed - e.childDeathPerGranary * this.buildings.level(v, 'granary'));
+      v.birthProgress += (v.population * e.growthPerYear * fed * (1 - lost)) / months;
       const births = Math.min(Math.floor(v.birthProgress), this.housing(v) - v.population);
       if (births > 0) {
         v.population += births;
@@ -619,7 +637,7 @@ export class Sim {
       // Heirs can die too (rarely while young).
       for (const id of [...civ.heirIds]) {
         const heir = this.char(id);
-        if (this.rng.chance(this.deathChance(heir.age))) {
+        if (this.rng.chance(this.deathChance(heir.age, heir))) {
           heir.alive = false;
           civ.heirIds = civ.heirIds.filter((x) => x !== id);
           this.emit({ kind: 'heirDied', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), heir: snap(heir) });
@@ -627,7 +645,7 @@ export class Sim {
       }
 
       // The chief may die of old age.
-      if (this.rng.chance(this.deathChance(chief.age))) {
+      if (this.rng.chance(this.deathChance(chief.age, chief))) {
         this.killChief(civ, 'old age');
         continue;
       }
@@ -641,8 +659,10 @@ export class Sim {
     }
   }
 
-  deathChance(age: number): number {
+  deathChance(age: number, who?: Character): number {
     const c = CONFIG.chiefs;
+    // Someone with a set lifespan dies of old age when they reach it; until then only illness or mishap.
+    if (who?.lifespan !== undefined) return age >= who.lifespan ? 1 : c.baseDeathChance;
     if (age < c.oldAgeFrom) return c.baseDeathChance;
     return Math.min(1, c.deathChanceAtOldAge + (age - c.oldAgeFrom) * c.deathChanceGrowthPerYear);
   }
@@ -865,6 +885,7 @@ export class Sim {
       claimRadius: CONFIG.expansion.claimRadiusStart,
       store: emptyStore(),
       clothed: 0,
+      alarm: 0,
       coins: 0,
     };
   }
@@ -1001,6 +1022,9 @@ export class Sim {
     const queue: Point[] = [start];
     let best: Point | null = null;
     let bestScore = -Infinity;
+    // Word of metal in the hills draws settlers: unclaimed iron, silver and gold.
+    const reach = CONFIG.expansion.claimRadiusMax;
+    const metals = this.resources.deposits.filter((m) => m.kind !== 'stone' && m.spentTick < 0 && this.owner[m.y * width + m.x] === 0);
     for (let qi = 0; qi < queue.length; qi++) {
       const p = queue[qi];
       const pk = p.y * width + p.x;
@@ -1017,7 +1041,10 @@ export class Sim {
         if (straight < e.minDistance || this.owner[key] !== 0) continue;
         const near = this.nearestVillage(n.x, n.y);
         if (near && dist(near, n) < e.minDistance) continue;
-        const score = this.freeFood(n.x, n.y, e.claimRadiusStart) - straight * 0.5;
+        let ore = 0;
+        for (const m of metals) if (Math.abs(m.x - n.x) <= reach && Math.abs(m.y - n.y) <= reach) ore++;
+        const food = this.freeFood(n.x, n.y, e.claimRadiusStart);
+        const score = food * (1 + e.metalPull * Math.min(ore, 4)) - straight * 0.5;
         if (score > bestScore) {
           bestScore = score;
           best = n;

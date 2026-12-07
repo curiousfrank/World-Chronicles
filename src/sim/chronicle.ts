@@ -162,6 +162,17 @@ export class Chronicle {
         case 'herdTamed':
           this.add(year, e.kind, `The people of ${e.villageName} fenced a pasture and tamed a herd of ${HERD_WORD[e.animal]}.`);
           break;
+        case 'traderTurnedBack':
+          this.add(year, e.kind, `The soldiers of ${e.besieger} ringed ${e.villageName} and turned back the carts bringing food and goods to its gates.`);
+          break;
+        case 'townStarved':
+          this.add(year, e.kind, `Starving and cut off, ${e.villageName} opened its gates to ${e.attacker}.`);
+          break;
+        case 'villagersFled':
+          this.add(year, e.kind, e.walled
+            ? `With soldiers near, the people of ${e.villageName} left their fields and sheltered behind the walls.`
+            : `With soldiers near, the people of ${e.villageName} dropped their tools and fled to the woods. Fields and mines stood empty.`);
+          break;
         case 'armyUnpaid':
           this.add(year, e.kind, `The treasury of ${e.civName} ran dry. Unpaid, its soldiers began to leave the army and go home.`);
           break;

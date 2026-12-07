@@ -62,6 +62,10 @@ export interface Soldier {
   anchor?: boolean;
   /** The column is strung out: the one in front waits for it to close up. */
   wait?: boolean;
+  /** Standing on the walk atop this wall tile (tile index), shooting down. */
+  onWall?: number;
+  /** The wall tile an archer is heading for, to climb up. */
+  wallGoal?: number;
   /** The wall tile being battered, while assaulting (for drawing). */
   wallX?: number;
   wallY?: number;
@@ -73,6 +77,10 @@ export interface War {
   defenderId: number;
   /** The enemy village the attackers are trying to take. */
   targetId: number;
+  /** Months the besieged town has been out of food. */
+  starving?: number;
+  /** When the attackers last had nobody in the field (while they try to raise more). */
+  emptySince?: number;
   startTick: number;
   deadAttackers: number;
   deadDefenders: number;
@@ -508,7 +516,7 @@ export class WarSystem {
         }
         h.age++;
         if (this.soldiers.some((s) => s.charId === id)) continue; // not while at war
-        if (sim.rng.chance(sim.deathChance(h.age))) {
+        if (sim.rng.chance(sim.deathChance(h.age, h))) {
           h.alive = false;
           civ.heroIds = civ.heroIds.filter((x) => x !== id);
           sim.emit({ kind: 'heroDied', tick: sim.tick, civName: civ.name, hero: snap(h), kills: h.kills ?? 0 });
@@ -654,7 +662,43 @@ export class WarSystem {
     for (let i = 0; i < CONFIG.war.substepsPerTick; i++) this.substepAll();
     this.sieges();
     this.checkWarsOver();
+    this.raiseAlarms();
     this.fallen = this.fallen.filter((f) => this.sim.tick - f.tick < 36);
+  }
+
+  /**
+   * People working outside flee from a battle nearby: from enemy soldiers on
+   * their land, or any fighting close by. Behind walls they shelter in town and
+   * only the far work stops; without walls most of them run and hide. They
+   * creep back to work over the months after the danger has passed.
+   */
+  private raiseAlarms(): void {
+    const a = CONFIG.war.alarm;
+    const r2 = a.tiles * a.tiles;
+    for (const v of this.sim.villages) {
+      const foe = this.enemyOf(v.civId);
+      let threat = false;
+      for (const s of this.soldiers) {
+        if (s.hp <= 0 || s.civId === v.civId) continue;
+        if (s.civId !== foe && s.state !== 'fight') continue;
+        const dx = s.x - v.x;
+        const dy = s.y - v.y;
+        if (dx * dx + dy * dy <= r2) {
+          threat = true;
+          break;
+        }
+      }
+      if (threat) {
+        const walled = (this.sim.forts.fortOf(v)?.level ?? 0) > 0;
+        // Under siege nobody gets out to the fields at all, walls or not.
+        const share = this.besieged(v) && this.enemyOf(v.civId) !== null ? a.besiegedShare : walled ? a.walledShare : a.openShare;
+        if (v.alarm < 0.1 && v.population >= 20) this.sim.emit({ kind: 'villagersFled', tick: this.sim.tick, villageName: v.name, walled });
+        v.alarm = Math.max(v.alarm, share);
+      } else {
+        v.alarm *= 1 - a.returnPerMonth;
+        if (v.alarm < 0.02) v.alarm = 0;
+      }
+    }
   }
 
   /** Can this people make bows? For now: once its capital is a sizeable town. Later: the Archery technology. */
@@ -744,8 +788,17 @@ export class WarSystem {
       s.foeId = null;
     }
 
+    // Archers on the walls stay up there while the town is threatened.
+    if (s.onWall !== undefined && this.onWallTurn(s, war, grid)) return;
+
     // Reeling from a blow: no moving or striking this turn.
     if (s.stunUntil >= this.substep && s.state !== 'return') return;
+
+    // Defending archers near a walled town go up onto the walls rather than fight in the street.
+    if (war && !war.over && !s.routed && s.state !== 'return' && s.civId === war.defenderId && troop(s.kind).ranged) {
+      const home = sim.village(s.goalId);
+      if (home && sim.forts.fortOf(home) && Math.hypot(home.x - s.x, home.y - s.y) < CONFIG.town.maxRadius + 4 && this.climbWall(s, war, home)) return;
+    }
 
     if (s.state !== 'return') {
       // Fight anyone close enough.
@@ -754,6 +807,8 @@ export class WarSystem {
       let foe = s.foeId !== null ? this.soldiers.find((o) => o.id === s.foeId && o.hp > 0) ?? null : null;
       if (foe && Math.hypot(foe.x - s.x, foe.y - s.y) > sight) foe = null;
       if (!foe) foe = this.nearestEnemy(s, grid, sight);
+      // Nobody on the ground can reach a defender up on the walls with a blade.
+      if (foe && foe.onWall !== undefined && !range) foe = null;
       // Arrows fly over a wooden palisade, but not through stone walls.
       if (foe && range && Math.hypot(foe.x - s.x, foe.y - s.y) >= w.archerMinRange && !this.clearShot(s.x, s.y, foe.x, foe.y)) foe = null;
       s.foeId = foe ? foe.id : null;
@@ -835,7 +890,9 @@ export class WarSystem {
     }
 
     const dGoal = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
-    if (war && s.civId === war.attackerId) {
+    if (war && s.civId === war.attackerId && this.holdRing(s, goal)) {
+      // Holding a post in the ring round the town, cutting it off.
+    } else if (war && s.civId === war.attackerId) {
       if (dGoal < 2.0) {
         s.state = 'siege';
         // Mill around the village edge.
@@ -853,6 +910,8 @@ export class WarSystem {
       const p = this.intercepts.get(war.id)!;
       s.state = 'march';
       if (!this.moveToward(s, p.x, p.y)) this.march(s, goal);
+    } else if (war && troop(s.kind).ranged && this.climbWall(s, war, goal)) {
+      // Archers make for the walls of the threatened town.
     } else {
       // Defenders gather at the threatened village and wait.
       if (dGoal < 1.8) {
@@ -866,11 +925,147 @@ export class WarSystem {
     }
   }
 
+  /**
+   * Part of a besieging army (one soldier in three) spreads out in a ring round
+   * a walled town, just out of bowshot of the walls, to box it in: no food or
+   * traders get through. The rest assault the walls. False for the others.
+   */
+  private holdRing(s: Soldier, goal: Village): boolean {
+    if (s.leader || s.id % 3 !== 0) return false;
+    const fort = this.sim.forts.fortOf(goal);
+    if (!fort || fort.civId === s.civId) return false;
+    const cx = goal.x + 0.5;
+    const cy = goal.y + 0.5;
+    // Only once the army has arrived: not while still on the road.
+    if (Math.hypot(cx - s.x, cy - s.y) > CONFIG.town.maxRadius + 12) return false;
+    let r = 0;
+    for (const t of fort.tiles) r = Math.max(r, Math.hypot(t.x + 0.5 - cx, t.y + 0.5 - cy));
+    r += CONFIG.war.ringTiles;
+    const a = (s.id * 2.39996) % (Math.PI * 2);
+    let px = cx + Math.cos(a) * r;
+    let py = cy + Math.sin(a) * r;
+    // A post on water or rock moves round to the nearest dry ground.
+    for (let k = 1; k < 12 && !walkable(this.sim.world, Math.floor(px), Math.floor(py)); k++) {
+      const b = a + k * 0.3 * (k % 2 ? 1 : -1);
+      px = cx + Math.cos(b) * r;
+      py = cy + Math.sin(b) * r;
+    }
+    if (Math.hypot(px - s.x, py - s.y) < 0.8) {
+      s.state = 'siege';
+      return true;
+    }
+    s.state = 'march';
+    if (!this.moveToward(s, px, py)) {
+      this.wallHit = null;
+      if (!this.march(s, goal)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * An archer defending a walled town picks a free stretch of wall facing the
+   * enemy, walks to the foot of it on the town side and climbs up. False when
+   * there is no wall to man (the archer then waits with the others).
+   */
+  private climbWall(s: Soldier, war: War, goal: Village): boolean {
+    const sim = this.sim;
+    if (s.civId !== war.defenderId) return false;
+    const fort = sim.forts.fortOf(goal);
+    if (!fort) return false;
+    const W = sim.world.width;
+    const foes = this.soldiers.filter((o) => o.civId === war.attackerId && o.hp > 0 && Math.hypot(o.x - goal.x, o.y - goal.y) < CONFIG.town.maxRadius + 10);
+    if (foes.length === 0) return false;
+    const fx = foes.reduce((a, o) => a + o.x, 0) / foes.length;
+    const fy = foes.reduce((a, o) => a + o.y, 0) / foes.length;
+    let t = s.wallGoal !== undefined ? sim.forts.at(s.wallGoal % W, Math.floor(s.wallGoal / W))?.tile : undefined;
+    if (!t || t.hp <= 0) {
+      const taken = new Set<number>();
+      for (const o of this.soldiers) {
+        if (o === s) continue;
+        if (o.onWall !== undefined) taken.add(o.onWall);
+        if (o.wallGoal !== undefined) taken.add(o.wallGoal);
+      }
+      let best: WallTile | undefined;
+      let bd = Infinity;
+      for (const c of fort.tiles) {
+        if (c.hp <= 0 || c.gate || taken.has(c.y * W + c.x)) continue;
+        if (!walkable(sim.world, c.x + c.inX, c.y + c.inY) || sim.forts.solid(c.x + c.inX, c.y + c.inY)) continue;
+        const d = Math.hypot(c.x + 0.5 - fx, c.y + 0.5 - fy) + Math.hypot(c.x - s.x, c.y - s.y) * 0.3;
+        if (d < bd) {
+          bd = d;
+          best = c;
+        }
+      }
+      if (!best) return false;
+      t = best;
+      s.wallGoal = t.y * W + t.x;
+    }
+    // The foot of the wall, on the town side.
+    const bx = t.x + t.inX + 0.5;
+    const by = t.y + t.inY + 0.5;
+    if (Math.hypot(bx - s.x, by - s.y) < 0.75) {
+      s.x = t.x + 0.5;
+      s.y = t.y + 0.5;
+      s.onWall = s.wallGoal;
+      s.wallGoal = undefined;
+      s.state = 'guard';
+      return true;
+    }
+    s.state = 'march';
+    if (!this.moveToward(s, bx, by)) this.march(s, goal);
+    return true;
+  }
+
+  /**
+   * A turn up on the walls: shoot down at the nearest enemy, from higher up and
+   * so a little further. True while the archer stays up; false once they have
+   * climbed down (the wall fell, or the danger is over) and act as usual.
+   */
+  private onWallTurn(s: Soldier, war: War | undefined, grid: Map<number, Soldier[]>): boolean {
+    const sim = this.sim;
+    const W = sim.world.width;
+    const at = sim.forts.at(s.onWall! % W, Math.floor(s.onWall! / W));
+    const down = (hurt: number) => {
+      if (at) {
+        s.x = at.tile.x + at.tile.inX + 0.5;
+        s.y = at.tile.y + at.tile.inY + 0.5;
+      }
+      s.onWall = undefined;
+      s.hp -= hurt;
+      return false;
+    };
+    // The wall under them gave way: they fall.
+    if (!at || at.tile.hp <= 0) return down(CONFIG.forts.fallHurt);
+    if (!war || war.over || s.routed || s.state === 'return') return down(0);
+    if (s.stunUntil >= this.substep) return true;
+    const w = CONFIG.war;
+    const range = (troop(s.kind).ranged ?? 0) + CONFIG.forts.wallRangeBonus;
+    const foe = this.nearestEnemy(s, grid, range);
+    s.state = 'guard';
+    if (!foe || foe.onWall !== undefined) {
+      // Nothing in range for a while, and no enemy near at all: climb down.
+      if (!this.nearestEnemy(s, grid, CONFIG.town.maxRadius + 10)) return down(0);
+      return true;
+    }
+    const d = Math.hypot(foe.x - s.x, foe.y - s.y);
+    s.foeId = foe.id;
+    s.state = 'fight';
+    s.lastStrike = this.substep;
+    const h = at.fort.level === 2 ? 1.75 : 1.2;
+    this.shoot(s.x, s.y, h, foe, w.archerHit - (d / range) * w.archerFalloff + CONFIG.forts.wallHitBonus + sim.heroEffects(s.civId).soldierHit, s);
+    return true;
+  }
+
   /** Loose an arrow at a soldier. The shooter is a soldier, or null for a tower. */
   private shoot(x: number, y: number, h: number, foe: Soldier, chance: number, shooter: Soldier | null): void {
     const sim = this.sim;
     const w = CONFIG.war;
-    const hit = sim.rng.chance(Math.max(0.05, Math.min(0.9, chance)));
+    // Up on the walls the battlements hide most of a defender: many arrows glance off stone.
+    if (foe.onWall !== undefined) {
+      const wt = sim.forts.at(foe.onWall % sim.world.width, Math.floor(foe.onWall / sim.world.width));
+      chance *= 1 - (wt?.fort.level === 2 ? CONFIG.forts.stoneCover : CONFIG.forts.palisadeCover);
+    }
+    const hit = sim.rng.chance(Math.max(0.03, Math.min(0.9, chance)));
     // A miss lands somewhere near the target.
     const mx = hit ? 0 : (sim.rng.next() - 0.5) * 1.4;
     const my = hit ? 0 : (sim.rng.next() - 0.5) * 1.4;
@@ -885,7 +1080,7 @@ export class WarSystem {
     const dx = foe.x - x;
     const dy = foe.y - y;
     const d = Math.hypot(dx, dy) || 1;
-    this.tryMove(foe, foe.x + (dx / d) * w.knockbackTiles, foe.y + (dy / d) * w.knockbackTiles);
+    if (foe.onWall === undefined) this.tryMove(foe, foe.x + (dx / d) * w.knockbackTiles, foe.y + (dy / d) * w.knockbackTiles);
     foe.stunUntil = this.substep + w.stunSubsteps;
     if (foe.hp <= 0 && shooter) this.felled(shooter, foe);
   }
@@ -1044,6 +1239,10 @@ export class WarSystem {
   /** A blow pushes the soldier back a little and leaves them reeling. */
   private knockBack(s: Soldier, from: Soldier): void {
     const w = CONFIG.war;
+    if (s.onWall !== undefined) {
+      s.stunUntil = this.substep + w.stunSubsteps;
+      return;
+    }
     const dx = s.x - from.x;
     const dy = s.y - from.y;
     const d = Math.hypot(dx, dy) || 1;
@@ -1363,6 +1562,15 @@ export class WarSystem {
       if (war.over) continue;
       const target = sim.village(war.targetId);
       if (!target) continue;
+      // Cut off with empty granaries, a town holds out a few months, then gives in.
+      const ringed = this.soldiers.some((s) => s.civId === war.attackerId && s.hp > 0 && Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < CONFIG.town.maxRadius + 6);
+      if (ringed && target.food <= 0.5) war.starving = (war.starving ?? 0) + 1;
+      else war.starving = Math.max(0, (war.starving ?? 0) - 1);
+      if ((war.starving ?? 0) >= w.starveSurrenderMonths) {
+        sim.emit({ kind: 'townStarved', tick: sim.tick, villageName: target.name, attacker: sim.civ(war.attackerId)?.name ?? '?' });
+        this.capture(war, target);
+        continue;
+      }
       const near = (s: Soldier) => Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < 2.5;
       const attackers = this.soldiers.filter((s) => s.civId === war.attackerId && (s.state === 'siege' || s.state === 'fight') && near(s)).length;
       const defenders = this.soldiers.filter((s) => s.civId === war.defenderId && near(s)).length;
@@ -1467,9 +1675,16 @@ export class WarSystem {
         this.endWar(war, 'truce');
         continue;
       }
-      // The attackers' army is gone and no more can be raised this year.
+      // The attackers' army is gone. They don't give up at once: they try to raise
+      // another, and only call the war off if none has taken the field after a while.
       const atk = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId).length;
-      if (atk === 0 && sim.tick - war.startTick > 2) this.endWar(war, 'repelled');
+      if (atk > 0) war.emptySince = undefined;
+      else if (sim.tick - war.startTick > 2) {
+        war.emptySince ??= sim.tick;
+        const waited = sim.tick - war.emptySince;
+        if (waited === CONFIG.war.regroupMonths >> 1) this.raise(war, war.attackerId);
+        if (waited >= CONFIG.war.regroupMonths) this.endWar(war, 'repelled');
+      }
     }
   }
 

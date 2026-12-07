@@ -79,11 +79,19 @@ export class ResourceSystem {
       else if (t === Tile.Grassland || t === Tile.Desert) open.push(i);
     }
     const land = foot.length + open.length;
+    // Metals lie in a few rich regions: some peoples will have plenty, others none, and must trade or fight for it.
+    for (const kind of ORES) {
+      const centres: number[] = [];
+      const nRegions = Math.max(1, Math.round((land / 1000) * r.regionsPerThousandLand[kind]));
+      for (let k = 0; k < nRegions && foot.length > 0; k++) centres.push(foot[this.rng.int(0, foot.length - 1)]);
+      this.regions.set(kind, centres);
+    }
     for (const kind of ORES) {
       const n = Math.round((land / 1000) * r.perThousandLand[kind]);
+      const rich = foot.filter((i) => this.inRegion(kind, i % W, Math.floor(i / W)));
       for (let k = 0; k < n; k++) {
-        // Stone also turns up on open rocky ground; metals only by the mountains.
-        const pool = kind === 'stone' && this.rng.chance(r.stoneOnOpenGround) ? open : foot;
+        // Stone also turns up on open rocky ground; metals only by the mountains, and only in their regions.
+        const pool = kind === 'stone' && this.rng.chance(r.stoneOnOpenGround) ? open : kind === 'stone' ? foot : rich;
         const i = this.freeSpot(pool);
         if (i < 0) continue;
         this.add(kind, i % W, Math.floor(i / W), this.rng.chance(r.knownAtStart));
@@ -152,7 +160,8 @@ export class ResourceSystem {
   monthly(v: Village): void {
     const r = CONFIG.resources;
     const months = CONFIG.time.ticksPerYear;
-    const people = Math.floor(v.population * r.gatherShare);
+    // Woodcutters and miners hide while a battle is near.
+    const people = Math.floor(v.population * r.gatherShare * (1 - v.alarm));
     const crew: Crew = { wood: 0, sites: new Map() };
     this.crews.set(v.id, crew);
     if (people <= 0) return;
@@ -219,7 +228,8 @@ export class ResourceSystem {
       const foot = tiles.filter((i) => this.nearMountains(i % W, Math.floor(i / W)));
       const i = this.freeSpot(foot.length > 0 ? foot : tiles);
       if (i < 0) continue;
-      const kind = this.pickOre();
+      let kind = this.pickOre();
+      if (!this.inRegion(kind, i % W, Math.floor(i / W))) kind = 'stone';
       this.add(kind, i % W, Math.floor(i / W), true);
       this.sim.emit({ kind: 'depositFound', tick: this.sim.tick, villageName: v.name, ore: kind, fresh: true });
     }
@@ -231,6 +241,17 @@ export class ResourceSystem {
       return !gone;
     });
     if (this.deposits.length !== before) this.version++;
+  }
+
+  /** Centres of the rich regions of each ore. */
+  private regions = new Map<Ore, number[]>();
+
+  /** Is this tile inside one of the rich regions of an ore? (Stone is found everywhere.) */
+  inRegion(kind: Ore, x: number, y: number): boolean {
+    if (kind === 'stone') return true;
+    const W = this.sim.world.width;
+    const R = CONFIG.resources.regionTiles;
+    return (this.regions.get(kind) ?? []).some((c) => Math.hypot((c % W) - x, Math.floor(c / W) - y) <= R);
   }
 
   private pickOre(): Ore {

@@ -32,7 +32,9 @@ export const CONFIG = {
   // Deposits, gathering and village stores.
   resources: {
     // Deposits per 1000 land tiles when the world is made.
-    perThousandLand: { stone: 7, iron: 3, silver: 1.5, gold: 1 },
+    perThousandLand: { stone: 6, iron: 2, silver: 1, gold: 0.6 },
+    regionsPerThousandLand: { stone: 0, iron: 0.3, silver: 0.15, gold: 0.1 } as Record<string, number>, // rich regions where each metal lies
+    regionTiles: 18, // how far a rich region reaches from its centre
     stoneOnOpenGround: 0.35, // share of stone deposits out on open ground instead of by the mountains
     knownAtStart: 0.6, // share of deposits people know of from the start; prospectors find the rest
     depositSize: { stone: [300, 500], iron: [180, 300], silver: [100, 160], gold: [60, 110] } as Record<string, [number, number]>,
@@ -195,6 +197,7 @@ export const CONFIG = {
   // Money and trade.
   trade: {
     coinsPerPersonPerYear: 0.4, // crafts and small trades in town
+    villageCraftShare: 0.5, // villages have fewer workshops than the capital: this share of its crafts
     mintSharePerYear: 0.3, // share of its gold and silver a village turns into coins each year
     mintValue: { gold: 6, silver: 2.5 } as Record<string, number>, // coins per unit minted
     taxRate: 0.12, // share of each village's purse sent to the capital each year
@@ -221,6 +224,7 @@ export const CONFIG = {
     roadWear: 12, // a tile walked over this often becomes a road
     roadFadePerYear: 0.15, // ...and grows back over if left unused
     robReachTiles: 1.2, // enemy soldiers this close rob a trader
+    blockadeReachTiles: 3, // besiegers this close turn back any trader bound for the town they besiege
     horseSpeed: 1.3, // traders with a horse walk this much faster...
     footSpeed: 0.7, // ...and on foot, this much slower
     footLoadShare: 0.5, // a trader with no horse to ride and pack carries only this share of a full load
@@ -247,6 +251,10 @@ export const CONFIG = {
     birthsFullAtSurplus: 0.3, // births reach that rate when spare food is this share of what is eaten...
     birthsMinFactor: 0.4, // ...are this share of it with just a little to spare...
     birthsMaxFactor: 1.2, // ...and up to this much more when food is plentiful
+    childDeathShare: 0.78, // share of children born in a village (not the capital) who die before growing up...
+    childDeathClothed: 0.1, // ...less this much when everyone has wool clothes...
+    childDeathPerGranary: 0.04, // ...and this much per size of granary (food through the winter)
+    childDeathMin: 0.65,
     growthNeedsSurplusShare: 0.05, // grow only when food made beats food eaten by this share
     famineDeathShare: 0.5, // share of the unfed who die each month of famine
   },
@@ -277,7 +285,10 @@ export const CONFIG = {
     chiefStartAge: [25, 40], // age range of a dropped band's chief
     heirStartAge: [6, 16], // age range of the heir a band starts with
     adultAge: 16, // heirs younger than this can't become chief
-    baseDeathChance: 0.004, // yearly chance to die before age 50
+    baseDeathChance: 0.004, // yearly chance to die of illness or mishap before old age
+    lifespanMean: 75, // old age takes people at about this age...
+    lifespanSpread: 7.5, // ...give or take this much (one standard deviation)...
+    lifespanRange: [60, 90] as [number, number], // ...never before or after these
     oldAgeFrom: 50, // after this age the chance of dying grows
     deathChanceAtOldAge: 0.02, // yearly chance at that age
     deathChanceGrowthPerYear: 0.012, // added per year past it
@@ -316,6 +327,7 @@ export const CONFIG = {
     costCoins: 120, // what sending settlers costs the treasury (or the capital's purse)...
     costWood: 40, // ...and the capital's store
     costFood: 40,
+    metalPull: 0.35, // a site is worth this much more per unclaimed metal deposit nearby (up to 4)
     cooldownYears: 6, // a village waits this long between sending settlers
     minDistance: 30, // settlers look for land at least this far from any village, so towns have room to grow ...
     maxDistance: 50,
@@ -335,8 +347,9 @@ export const CONFIG = {
     wisePenalty: 0.015,
     hungryBonus: 0.04, // when its villages are short of food or land
     maxStrengthRatio: 3, // won't fight anyone 3x stronger (or weaker) than itself
+    regroupMonths: 14, // an attacker with no army left tries to raise another for this long before giving up
     peaceYears: 12, // after a war, the same two peoples keep the peace this long
-    maxWarYears: 12, // wars that drag on this long end in a truce
+    maxWarYears: 25, // wars that drag on this long end in a truce
 
     soldierShare: 0.15, // share of a village's people who go to war
     minVillageToRaise: 25, // smaller villages send no soldiers
@@ -349,7 +362,15 @@ export const CONFIG = {
     substepsPerTick: 2, // soldiers act this many times per month
     moveTilesPerSubstep: 0.28,
     payPerSoldierMonth: 0.15, // coins a month from the treasury for each soldier in the field
-    desertSharePerMonth: 0.08, // unpaid, this share of the army goes home each month
+    /** Battles nearby send outside workers running. */
+    alarm: {
+      tiles: 14, // enemy soldiers or fighting this close to a town
+      openShare: 0.85, // share of outside work lost with no wall to hide behind
+      walledShare: 0.3, // with walls the people shelter in town and keep working there
+      besiegedShare: 0.95, // ringed by a besieging army, nobody gets out to the fields
+      returnPerMonth: 0.4, // how fast they creep back once it's quiet
+    },
+    desertSharePerMonth: 0.04, // unpaid, this share of the army goes home each month
     musterMaxMonths: 8, // longest an army waits at the capital for the villages' men to come in
     marchPace: 2.5, // armies on the march between towns cover this many times the fighting pace (the world is big)
     sightTiles: 3, // soldiers charge enemies this close
@@ -377,6 +398,8 @@ export const CONFIG = {
     towerRange: 5, // towers on a besieged town's walls shoot this far
     towerHit: 0.35,
 
+    ringTiles: 3, // besiegers who box a town in stand this far outside its walls
+    starveSurrenderMonths: 8, // a besieged town out of food this many months gives in
     siegeOutnumber: 2, // attackers must outnumber defenders near a village this many times over to besiege it
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
     captureShareOfPopulation: 0.5, // months x attackers needed = this x village population
@@ -397,7 +420,7 @@ export const CONFIG = {
     chiefAuraHit: 0.15, // ...this much more likely to land a blow
     moraleMonths: 18, // after the chief falls, the army fights worse this long
     moraleHitPenalty: 0.15,
-    routChance: 0.3, // and each soldier may flee for home
+    routChance: 0.15, // and each soldier may flee for home
 
     heroKills: 5, // a soldier who fells this many enemies becomes a hero
     heroesPerWar: 1, // at most this many new heroes per side in one war
@@ -445,8 +468,7 @@ export const CONFIG = {
 
   time: {
     ticksPerYear: 12, // 1 tick = 1 in-game month
-    normalTicksPerSecond: 2,
-    fastTicksPerSecond: 12,
+    normalTicksPerSecond: 0.4, // a year in 30 seconds: 60 years take half an hour
   },
 
   // How everyday people are acted out on screen (drawing only).
@@ -494,12 +516,17 @@ export const CONFIG = {
     gateCallTiles: 1.6, // a gate opens when its own soldiers come this close
     gateEnemyTiles: 2.5, // ...but stays shut (or slams shut) with enemies this close
     gateOpenPerSubstep: 0.34, // gates take a few turns to swing open, and to close
-    soldierWallDamage: 1, // a soldier's blow against a wall, times their usual damage
+    soldierWallDamage: 0.35, // a soldier's blow against a wall, times their usual damage
     ramAfterMonths: 2, // besiegers stuck at a wall this long build a battering ram
     siegeTowerAfterMonths: 4, // ...and, against stone walls, a siege tower
-    ramDamage: 9, // each blow of a ram on a gate
-    siegeTowerDockSubsteps: 3, // a siege tower must stand at the wall this long to open it
+    ramDamage: 3, // each blow of a ram on a gate: a stone gate takes about a year of pounding
+    siegeTowerDockSubsteps: 12, // a siege tower must stand at the wall this long (6 months) before its men are over
     engineTilesPerSubstep: 0.1, // engines are slow
+    stoneCover: 0.5, // arrows shot at a defender on stone battlements miss this much more often
+    palisadeCover: 0.3, // ...or behind the stakes of a palisade
+    wallRangeBonus: 1.5, // archers on a wall shoot this much further
+    wallHitBonus: 0.1, // ...and a little truer, from above
+    fallHurt: 3, // a defender on a stretch of wall that is broken through falls and is hurt
     engineLingerSubsteps: 12, // a finished or stuck engine is left standing this long
   },
 
