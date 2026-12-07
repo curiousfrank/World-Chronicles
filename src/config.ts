@@ -1040,6 +1040,10 @@ export const CONFIG = {
     guardXp: 40, // they fight like seasoned veterans
     guardsPerRoyal: 4, // the most that go to war at each royal's side
     guardTiles: 2.5, // they fight only what comes this close to their charge, and keep within it
+    guardNear: 0.4, // (drawing) guards take up posts this far from their royal...
+    guardRoam: 0.3, // ...out to this much further
+    guardWalk: 0.35, // tiles a second a guard strolls between posts (they jog when left behind)
+    playPeriodSeconds: 50, // (drawing) a royal child's day out and in: out of doors a quarter of it
     rulerTourChance: 0.35, // chance a year the ruler sets out to visit a town (in peacetime)
     familyTourChance: 0.15, // ...and the consort, and each grown heir
     tourTiles: 60, // towns further than this from the capital aren't visited

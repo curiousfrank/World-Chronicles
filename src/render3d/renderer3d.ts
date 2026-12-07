@@ -25,6 +25,20 @@ import type { Good } from '../sim/resources';
 import { dropSpot, type Carrier, type HaulCart } from '../render/actors';
 
 const BAND_COLOR = '#f4efe2';
+/** How far each of the royal family strays from their spot at home: the ruler, the consort, the children. */
+const ROYAL_SPREAD = { c: 0.16, q: 0.2, h: 0.3 };
+
+/** Where the royal family spends its days at home: just out in front of the keep's door, or on the square before there is a keep. */
+function royalHome(cap: Village): [number, number] {
+  return cap.keepLevel >= 1 ? [cap.x + 0.5, cap.y + 1.1] : [cap.x + 0.5, cap.y + 0.5];
+}
+
+/** Royal children are out of doors about a quarter of the time, each on their own rhythm. */
+function outToPlay(id: number, now: number): boolean {
+  const period = CONFIG.royals.playPeriodSeconds;
+  return ((now / period + ((id * 0.6180339) % 1)) % 1) < CONFIG.people.childrenOutShare;
+}
+
 const BAND_SPREAD = 0.9;
 
 // Block colours for each kind of land.
@@ -658,8 +672,9 @@ export class Renderer3D {
     this.people.prune(alive);
     const spreads = new Map<string, number>();
     for (const c of sim.livingCivs()) {
-      const cap = sim.village(c.capitalId);
-      if (cap) spreads.set('c' + c.id, 0.45);
+      spreads.set('c' + c.id, ROYAL_SPREAD.c);
+      if (c.consortId !== undefined) spreads.set('q' + c.consortId, ROYAL_SPREAD.q);
+      for (const id of c.heirIds) spreads.set('h' + id, ROYAL_SPREAD.h);
     }
     this.people.update(dtSeconds * this.walkSpeed, (key) => spreads.get(key) ?? (key.startsWith('bc') ? 0.3 : BAND_SPREAD));
 
@@ -2561,7 +2576,9 @@ export class Renderer3D {
 
   private addChiefs(sim: Sim): void {
     const add = (key: string, cx: number, cy: number, color: string, spread: number, chiefId: number, tag: string, crown?: 'gold' | 'silver') => {
-      const [w] = this.people.walkers(key, 1, spread);
+      const royal = !key.startsWith('bc');
+      const [w] = this.people.walkers(key, 1, spread, royal);
+      const walking = this.walkSpeed > 0 && !(w.wait !== undefined && w.wait > 0) && Math.hypot(w.tx - w.ox, w.ty - w.oy) > 0.01;
       const x = cx + w.ox;
       const y = cy + w.oy;
       this.chiefSpots.set(chiefId, { x, y });
@@ -2573,7 +2590,7 @@ export class Renderer3D {
       this.leaderTags.push({ x, y, h: g + s * (heir ? 1.2 : key.startsWith('q') ? 1.55 : 2.0), text: tag, crown });
       const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
       const cap = sim.villages.find((v) => v.x + 0.5 === cx && v.y + 0.5 === cy);
-      addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50), ...this.charLook(sim, chiefId) });
+      addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: royal ? walking : this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50), ...this.charLook(sim, chiefId) });
       if (heir) return;
       // A gold square at the chief's feet, to find them in a crowd.
       const r = s * 0.45;
@@ -2586,26 +2603,30 @@ export class Renderer3D {
     const inField = new Set(sim.war.soldiers.filter((s) => s.leader !== null).map((s) => s.charId));
     // Royals away on their travels are drawn on the road, not at home.
     const away = (id: number) => inField.has(id) || !!sim.royals.tourOf(id);
+    const now = performance.now() / 1000;
     for (const civ of sim.livingCivs()) {
       const cap = sim.village(civ.capitalId);
       if (!cap) continue;
+      // At home the royal family keeps to the keep: out in front of its door, or (with no keep yet) the square.
+      const [hx, hy] = royalHome(cap);
       if (!away(civ.chiefId)) {
-        add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.45, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold');
-        // Two of the royal guard keep close to the ruler at home.
+        add('c' + civ.id, hx, hy, civ.color, ROYAL_SPREAD.c, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold');
+        // Two of the royal guard keep watch near the ruler at home.
         const at = this.chiefSpots.get(civ.chiefId);
         const n = Math.min(2, sim.royals.guards(civ));
-        if (at) this.addGuards(sim, civ.id, at.x, at.y, n, false, performance.now() / 1000);
+        if (at) this.addGuards(sim, civ.id, 'home' + civ.id, at.x, at.y, n, false);
       }
-      // The king's queen, or the queen's king, walks beside them.
+      // The king's queen, or the queen's king, stays beside them.
       if (civ.consortId !== undefined) {
         const q = sim.char(civ.consortId);
-        if (q?.alive && !away(q.id)) add('q' + q.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.5, q.id, `${q.sex === 'f' ? 'Queen' : 'King'} ${q.name}`, 'gold');
+        if (q?.alive && !away(q.id)) add('q' + q.id, hx, hy, civ.color, ROYAL_SPREAD.q, q.id, `${q.sex === 'f' ? 'Queen' : 'King'} ${q.name}`, 'gold');
       }
-      // The royal children walk about the capital too.
+      // The royal children are mostly indoors; now and then they come out to play by the door.
       for (const id of civ.heirIds) {
         const h = sim.char(id);
         if (!h.alive || away(id)) continue;
-        add('h' + id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.6, id, `${h.sex === 'f' ? 'Princess' : 'Prince'} ${h.name}`, 'silver');
+        if (h.age < CONFIG.chiefs.adultAge && !outToPlay(id, now)) continue;
+        add('h' + id, hx, hy, civ.color, ROYAL_SPREAD.h, id, `${h.sex === 'f' ? 'Princess' : 'Prince'} ${h.name}`, 'silver');
       }
     }
     // Royals on their travels, with their escort round them.
@@ -2625,23 +2646,75 @@ export class Renderer3D {
       const title = t.charId === civ.chiefId ? ruler(ch) : civ.consortId === ch.id ? `${ch.sex === 'f' ? 'Queen' : 'King'} ${ch.name}` : `${ch.sex === 'f' ? 'Princess' : 'Prince'} ${ch.name}`;
       this.leaderTags.push({ x, y, h: g + s * 2.0, text: title, crown: heir ? 'silver' : 'gold' });
       addFigure(this.cubes, x, g, y, yaw, s, civ.color, { role: 'chief', moving, phase: performance.now() / 160, ...this.charLook(sim, t.charId) });
-      this.addGuards(sim, civ.id, x, y, t.guards, moving, performance.now() / 1000, yaw);
+      this.addGuards(sim, civ.id, 'tour' + t.id, x, y, t.guards, moving, yaw);
     }
     for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId, `Chief ${sim.char(b.chiefId).name}`);
   }
 
   /** Royal guards round a royal: in the best armour the nation has, close about them. */
-  private addGuards(sim: Sim, civId: number, x: number, y: number, n: number, moving: boolean, t: number, yaw = 0): void {
+  /** Each royal guard's own footing: where they stand, the post they are walking to, and how long they hold it. */
+  private guardFeet = new Map<string, { x: number; y: number; ox: number; oy: number; wait: number; yaw: number; last: number; seen: number; phase: number }>();
+
+  /**
+   * Royal guards round a royal, each walking on their own feet: they take up a post a little way off,
+   * stand watch facing outward a while, then stroll to another post. When the royal moves they follow
+   * at a walk, hurrying when left behind, in the best armour the nation has.
+   */
+  private addGuards(sim: Sim, civId: number, group: string, x: number, y: number, n: number, moving: boolean, yaw = 0): void {
     const civ = sim.civ(civId);
     if (!civ || n <= 0) return;
     const metal = sim.war.metalAge(civId);
     const role = sim.tech.knows(civId, 'chivalry') ? 'knight' : 'swordsman';
-    for (let k = 0; k < Math.min(6, n); k++) {
-      const a = yaw + (k / Math.min(6, n)) * Math.PI * 2 + 0.6;
-      const gx = x + Math.sin(a) * 0.55;
-      const gz = y + Math.cos(a) * 0.55;
-      addFigure(this.cubes, gx, this.groundAt(gx, gz), gz, moving ? yaw : a, this.figSize('soldier'), civ.color, { role, moving, phase: t * 6 + k, metal });
+    const now = performance.now() / 1000;
+    const m = Math.min(6, n);
+    const P = CONFIG.royals;
+    for (let k = 0; k < m; k++) {
+      const key = `${group}:${k}`;
+      const base = (k / m) * Math.PI * 2 + 0.6;
+      const post = (): [number, number] => {
+        // Walking with the royal: posts round them, a little ahead to either side and behind.
+        const a = (moving ? yaw : 0) + base + (Math.random() - 0.5) * 0.9;
+        const r = P.guardNear + Math.random() * P.guardRoam;
+        return [Math.sin(a) * r, Math.cos(a) * r];
+      };
+      let f = this.guardFeet.get(key);
+      if (!f || now - f.seen > 2) {
+        const [ox, oy] = post();
+        f = { x: x + ox, y: y + oy, ox, oy, wait: Math.random() * 3, yaw: Math.atan2(ox, oy), last: now, seen: now, phase: Math.random() * 6 };
+        this.guardFeet.set(key, f);
+      }
+      const dt = Math.min(0.1, now - f.last) * this.walkSpeed;
+      f.last = now;
+      f.seen = now;
+      const tx = x + f.ox;
+      const ty = y + f.oy;
+      const dx = tx - f.x;
+      const dy = ty - f.y;
+      const d = Math.hypot(dx, dy);
+      // A steady walk; a jog when the royal has drawn ahead.
+      const speed = P.guardWalk * (d > 0.6 ? 2.2 : 1);
+      let walking = false;
+      if (d > 0.02) {
+        const step = Math.min(d, speed * dt);
+        f.x += (dx / d) * step;
+        f.y += (dy / d) * step;
+        f.yaw = Math.atan2(dx, dy);
+        f.phase += step * 9;
+        walking = step > 0;
+      } else if (!moving) {
+        // At the post: stand watch facing outward, then move on to another.
+        f.yaw = Math.atan2(f.ox, f.oy);
+        f.wait -= dt;
+        if (f.wait <= 0) {
+          [f.ox, f.oy] = post();
+          f.wait = 3 + Math.random() * 6;
+        }
+      }
+      if (moving && f.wait > 0) f.wait = 0;
+      if (!this.onScreen(f.x, f.y)) continue;
+      addFigure(this.cubes, f.x, this.groundAt(f.x, f.y), f.y, f.yaw, this.figSize('soldier'), civ.color, { role, moving: walking, phase: f.phase, metal });
     }
+    for (const [key, f] of this.guardFeet) if (now - f.seen > 10) this.guardFeet.delete(key);
   }
 
   /** Soldiers reeling from a blow: when it started (seconds) and which way they fly. */

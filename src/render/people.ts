@@ -8,13 +8,15 @@ interface Walker {
   tx: number;
   ty: number;
   speed: number;
+  /** Seconds left standing still before picking the next spot (royals at home stop and talk). */
+  wait?: number;
 }
 
 export class PeopleLayer {
   private groups = new Map<string, Walker[]>();
 
   /** Get (and grow or shrink) the walkers for one band or village. */
-  walkers(key: string, count: number, spread: number): Walker[] {
+  walkers(key: string, count: number, spread: number, lingers = false): Walker[] {
     let list = this.groups.get(key);
     if (!list) {
       list = [];
@@ -23,7 +25,7 @@ export class PeopleLayer {
     while (list.length < count) {
       const [ox, oy] = randomInCircle(spread);
       const [tx, ty] = randomInCircle(spread);
-      list.push({ ox, oy, tx, ty, speed: 0.15 + Math.random() * 0.25 });
+      list.push(lingers ? { ox, oy, tx, ty, speed: 0.12 + Math.random() * 0.08, wait: Math.random() * 4 } : { ox, oy, tx, ty, speed: 0.15 + Math.random() * 0.25 });
     }
     if (list.length > count) list.length = count;
     return list;
@@ -37,11 +39,17 @@ export class PeopleLayer {
         const dx = w.tx - w.ox;
         const dy = w.ty - w.oy;
         const d = Math.hypot(dx, dy);
+        if (w.wait !== undefined && w.wait > 0) {
+          w.wait -= dtSeconds;
+          continue;
+        }
         const step = w.speed * dtSeconds;
         if (d <= step) {
           w.ox = w.tx;
           w.oy = w.ty;
           [w.tx, w.ty] = randomInCircle(spread);
+          // Royals at home linger: a few steps, then a long stand.
+          if (w.wait !== undefined) w.wait = 3 + Math.random() * 7;
         } else {
           w.ox += (dx / d) * step;
           w.oy += (dy / d) * step;
