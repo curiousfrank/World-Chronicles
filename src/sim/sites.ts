@@ -10,7 +10,7 @@ import type { Sim, Village } from './sim';
 import type { Ore } from './resources';
 import { Tile } from './tiles';
 import { walkable } from './world';
-import { townSpread } from './town';
+import { houseTiles, townSpread } from './town';
 
 export interface WorkSite {
   kind: 'wood' | Ore | 'hunt';
@@ -118,69 +118,98 @@ function nearGrass(sim: Sim, v: Village, beyond: number, skip: Set<number>, orDe
   return best;
 }
 
-const fieldCache = new Map<number, { key: string; tiles: number[] }>();
+const fieldCache = new Map<number, { key: string; tile: number }>();
+
+/** The village's farm field tiles: fixed once made (the sim adds and removes them, see makeFields). */
+export function fieldTiles(_sim: Sim, v: Village): number[] {
+  return v.fieldAt;
+}
+
+/** Is this field tile still fit to farm: fertile, still the village's or nobody's, and clear of the houses? */
+export function fieldStillGood(sim: Sim, v: Village, i: number): boolean {
+  if (i === v.penAt || sim.world.tiles[i] !== Tile.Grassland) return false;
+  const own = sim.owner[i];
+  if (own !== 0 && own !== v.id) return false;
+  // Only houses actually built over it force it out.
+  return !houseTiles(sim, v).has(i);
+}
+
+/** How far out new fields and pens start: past the furthest the houses have reached, with room to grow. */
+function farmEdge(sim: Sim, v: Village): number {
+  return Math.max(v.reach ?? 0, townSpread(sim, v)) + CONFIG.farms.growRoom;
+}
 
 /**
- * Farm field tiles: one for each field the village has made, on fertile grassland
- * just past its houses (never sand, forest or rock). Fewer when it runs out of good land.
+ * Where the next field would go: fertile grassland just past the houses (never sand, forest or rock),
+ * on the village's own land or open land nobody holds, nearer this village than any other. -1 if none.
  */
-export function fieldTiles(sim: Sim, v: Village, want: number = v.farms): number[] {
+export function newFieldTile(sim: Sim, v: Village): number {
   own(sim);
-  const spread = townSpread(sim, v);
-  const n = Math.min(CONFIG.farms.maxFields, Math.max(0, Math.floor(want)));
-  const key = `${sim.claimVersion}|${Math.round(spread)}|${n}`;
+  const spread = farmEdge(sim, v) - 0.8;
+  const key = `${sim.claimVersion}|${Math.round(spread * 4)}|${v.fieldAt.length}|${v.penAt}|${sim.villages.length}`;
   const c = fieldCache.get(v.id);
-  if (c && c.key === key) return c.tiles;
-  // Grassland past the houses, on the village's own land or open land nobody holds,
-  // and nearer this village than any other: the nearest first.
+  if (c && c.key === key) return c.tile;
   const W = sim.world.width;
   const H = sim.world.height;
-  const p = pastureTile(sim, v);
+  const taken = new Set(v.fieldAt);
+  const p = v.penAt >= 0 ? v.penAt : pastureTile(sim, v);
   const R = Math.ceil(spread) + CONFIG.farms.reachTiles;
-  const found: [number, number][] = [];
+  let best = -1;
+  let bestD = Infinity;
   for (let y = Math.max(0, v.y - R); y <= Math.min(H - 1, v.y + R); y++) {
     for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
       const i = y * W + x;
-      if (i === p || sim.world.tiles[i] !== Tile.Grassland) continue;
+      if (i === p || taken.has(i) || sim.world.tiles[i] !== Tile.Grassland) continue;
       const own = sim.owner[i];
       if (own !== 0 && own !== v.id) continue;
       const d = Math.hypot(x - v.x, y - v.y);
       if (d < spread + 0.8 || d > R) continue;
-      let mine = true;
-      for (const o of sim.villages) {
-        if (o !== v && Math.hypot(o.x - x, o.y - y) < d) {
-          mine = false;
-          break;
-        }
-      }
-      if (mine) found.push([i, d + (own === v.id ? 0 : 0.5)]);
+      const score = d + (own === v.id ? 0 : 0.5);
+      if (score >= bestD) continue;
+      if (sim.villages.some((o) => o !== v && Math.hypot(o.x - x, o.y - y) < d)) continue;
+      best = i;
+      bestD = score;
     }
   }
-  found.sort((a, b) => a[1] - b[1]);
-  const tiles = found.slice(0, n).map(([i]) => i);
-  fieldCache.set(v.id, { key, tiles });
-  return tiles;
+  fieldCache.set(v.id, { key, tile: best });
+  return best;
 }
 
 const pastureCache = new Map<number, { key: string; tile: number }>();
 
+/** The pen's tile: where it was fenced, or (before it has one) where it would go. */
 function pastureTile(sim: Sim, v: Village): number {
+  if (v.penAt >= 0) return v.penAt;
+  return newPenTile(sim, v);
+}
+
+/** Is the pen's tile still open ground of the village's, clear of the houses and the fields? */
+export function penStillGood(sim: Sim, v: Village, i: number): boolean {
+  const t = sim.world.tiles[i];
+  if (!(t === Tile.Grassland || t === Tile.Desert) || v.fieldAt.includes(i)) return false;
+  const own = sim.owner[i];
+  if (own !== 0 && own !== v.id) return false;
+  return !houseTiles(sim, v).has(i);
+}
+
+/** Where a new pen would be fenced, away from the fields. */
+export function newPenTile(sim: Sim, v: Village): number {
   own(sim);
-  const spread = townSpread(sim, v);
-  const key = `${sim.claimVersion}|${spread.toFixed(1)}|${sim.villages.length}`;
+  const spread = farmEdge(sim, v) - 1.2;
+  const key = `${sim.claimVersion}|${spread.toFixed(1)}|${sim.villages.length}|${v.fieldAt.length}`;
   const c = pastureCache.get(v.id);
   if (c && c.key === key) return c.tile;
-  const tile = findPasture(sim, v, spread);
+  const tile = findPasture(sim, v, spread, new Set(v.fieldAt));
   pastureCache.set(v.id, { key, tile });
   return tile;
 }
 
-function findPasture(sim: Sim, v: Village, spread: number): number {
+function findPasture(sim: Sim, v: Village, spread: number, skip: Set<number>): number {
   // A little way past the houses; closer in, or on dry ground, if the land runs out.
   for (const beyond of [Math.max(spread + 2.5, 4), spread + 1.2]) {
-    const g = nearGrass(sim, v, beyond, new Set());
+    const g = nearGrass(sim, v, beyond, skip);
     if (g >= 0) return g;
-    const d = nearGrass(sim, v, beyond, new Set(), true);
+    const d = nearGrass(sim, v, beyond, skip, true);
     if (d >= 0) return d;
   }
   // The village's own land is all houses: open grass just past it, nearer this village than any other.
@@ -192,7 +221,7 @@ function findPasture(sim: Sim, v: Village, spread: number): number {
   for (let y = Math.max(0, v.y - R); y <= Math.min(H - 1, v.y + R); y++) {
     for (let x = Math.max(0, v.x - R); x <= Math.min(W - 1, v.x + R); x++) {
       const i = y * W + x;
-      if (sim.world.tiles[i] !== Tile.Grassland || (sim.owner[i] !== 0 && sim.owner[i] !== v.id)) continue;
+      if (skip.has(i) || sim.world.tiles[i] !== Tile.Grassland || (sim.owner[i] !== 0 && sim.owner[i] !== v.id)) continue;
       const d = Math.hypot(x - v.x, y - v.y);
       if (d < spread + 1.2 || d >= bestD) continue;
       if (sim.villages.some((o) => o !== v && Math.hypot(o.x - x, o.y - y) < d)) continue;

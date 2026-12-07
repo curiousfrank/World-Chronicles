@@ -2270,7 +2270,8 @@ export class WarSystem {
       }
       // Fields round the town are trampled, grazed bare by the horses, or fired: the crop feeds the besiegers.
       if (target.farms > 0 && sim.rng.chance(CONFIG.farms.trampleChance)) {
-        target.farms--;
+        target.fieldAt.pop();
+        target.farms = target.fieldAt.length;
         if (war.camp) war.campFood = (war.campFood ?? 0) + CONFIG.farms.fieldYield * 0.5;
       }
       const work = (this.siege.get(target.id) ?? 0) + attackers;

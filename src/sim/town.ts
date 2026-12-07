@@ -157,6 +157,21 @@ export function housesDrawn(sim: Sim, v: Village): number {
   return Math.min(housesShown(v.huts), townLots(sim, v).length);
 }
 
+const houseTileCache = new WeakMap<Village, { lots: [number, number][]; n: number; tiles: Set<number> }>();
+
+/** The tiles the village's houses stand on now. */
+export function houseTiles(sim: Sim, v: Village): Set<number> {
+  const lots = townLots(sim, v);
+  const n = housesDrawn(sim, v);
+  const c = houseTileCache.get(v);
+  if (c && c.lots === lots && c.n === n) return c.tiles;
+  const W = sim.world.width;
+  const tiles = new Set<number>();
+  for (let i = 0; i < n; i++) tiles.add(Math.floor(lots[i][1]) * W + Math.floor(lots[i][0]));
+  houseTileCache.set(v, { lots, n, tiles });
+  return tiles;
+}
+
 /** How far the town reaches from its square, in tiles. */
 export function townSpread(sim: Sim, v: Village): number {
   const n = housesDrawn(sim, v);

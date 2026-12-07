@@ -2,8 +2,8 @@
 // Pure logic: no drawing, no browser code. One tick = one in-game month.
 
 import { CONFIG } from '../config';
-import { townLots } from './town';
-import { fieldTiles } from './sites';
+import { townLots, townSpread } from './town';
+import { fieldStillGood, fieldTiles, newFieldTile, newPenTile, penStillGood } from './sites';
 import { OutpostSystem } from './outposts';
 import { Rng } from './rng';
 import { generateWorld, tileAt, walkable, type World } from './world';
@@ -146,6 +146,14 @@ export interface Village {
   /** Fields it has made (each one tile of fertile land), and work done on the next. */
   farms: number;
   farmWork: number;
+  /** The tiles its fields lie on: fixed once made (see makeFields). */
+  fieldAt: number[];
+  /** The tile of its livestock pen, once it has one; -1 before. */
+  penAt: number;
+  /** Its founders have cleared their first fields. */
+  firstFields?: boolean;
+  /** The furthest its houses have ever reached from the square (tiles). */
+  reach?: number;
   /** Its haul carts have a horse team: loads reach town faster. */
   horseCart?: boolean;
 }
@@ -785,19 +793,53 @@ export class Sim {
     const F = CONFIG.farms;
     const e = CONFIG.economy;
     const need = (v.population * e.foodEatenPerPerson + this.animals.fodder(v)) * F.wantFoodShare - v.landFood * F.forageShare;
-    const have = fieldTiles(this, v).length;
-    if (have * F.fieldYield >= need || v.farms >= F.maxFields) {
-      v.farmWork = 0;
+    // Fields stay where they were made. Only one the houses have spread over (or land lost to a
+    // neighbour) is pulled up, and that costs wood and work: moving fields is never cheap.
+    v.reach = Math.max(v.reach ?? 0, townSpread(this, v));
+    const kept = v.fieldAt.filter((t) => fieldStillGood(this, v, t));
+    const lost = v.fieldAt.length - kept.length;
+    if (lost > 0) {
+      v.fieldAt = kept;
+      v.store.wood = Math.max(0, v.store.wood - lost * F.razeWood);
+      v.farmWork -= lost * F.razeWork;
+    }
+    // Settlers clear their first fields as they found the village.
+    if (!v.firstFields) {
+      v.firstFields = true;
+      for (let k = 0; k < F.startFarms; k++) {
+        const t = newFieldTile(this, v);
+        if (t < 0) break;
+        v.fieldAt.push(t);
+      }
+    }
+    v.farms = v.fieldAt.length;
+    this.keepPen(v);
+    const have = v.fieldAt.length;
+    if (have * F.fieldYield >= need || have >= F.maxFields) {
+      v.farmWork = Math.min(0, v.farmWork);
       return;
     }
     // Is there fertile land left for another field?
-    if (have < v.farms || fieldTiles(this, v, v.farms + 1).length <= v.farms) return;
+    const next = newFieldTile(this, v);
+    if (next < 0) return;
     const wood = v.store.wood >= F.woodPerField;
     v.farmWork += Math.max(1, v.population * F.clearShare) * (1 - v.alarm) * (wood ? 1 : F.noWoodSpeed);
     if (v.farmWork < F.workPerField) return;
     v.farmWork -= F.workPerField;
     if (wood) v.store.wood -= F.woodPerField;
-    v.farms++;
+    v.fieldAt.push(next);
+    v.farms = v.fieldAt.length;
+  }
+
+  /** The livestock pen stays put once fenced; if the town grows over it, it is torn down and rebuilt further out, at a price. */
+  private keepPen(v: Village): void {
+    if (v.penAt >= 0 && penStillGood(this, v, v.penAt)) return;
+    const had = v.penAt >= 0;
+    if (!had && !this.buildings.has(v, 'pasture')) return;
+    const t = newPenTile(this, v);
+    if (t < 0) return;
+    if (had) v.store.wood = Math.max(0, v.store.wood - CONFIG.farms.penMoveWood);
+    v.penAt = t;
   }
 
   /** The capital raises a keep for the royal family: in timber first, and in stone once it can. */
@@ -1285,8 +1327,10 @@ export class Sim {
       landFood: 0,
       keepLevel: 0,
       keepWork: 0,
-      farms: CONFIG.farms.startFarms,
+      farms: 0,
       farmWork: 0,
+      fieldAt: [],
+      penAt: -1,
       peakPopulation: population,
       surplusYears: 0,
       lastSettlersTick: -Infinity,

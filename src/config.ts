@@ -286,6 +286,13 @@ export const CONFIG = {
     maxFields: 90,
     reachTiles: 7, // fields lie at most this far past the houses
     trampleChance: 0.35, // each month of siege, besiegers trample or burn a field outside the walls
+    // A field stays on its tile once made. If houses spread over it, it must be pulled up (this wood
+    // and work, paid as the fences come down) and a new one made further out at full cost.
+    razeWood: 2,
+    growRoom: 2, // new fields and pens leave this many tiles past the furthest the houses have reached, for the town to grow into
+    razeWork: 4,
+    // Moving the livestock pen: its fences are torn down and put up again further out.
+    penMoveWood: 15,
   },
 
   // What the newer buildings do (see buildings.ts for what they cost and need).
