@@ -63,7 +63,7 @@ export const TECHS: Tech[] = [
   { id: 'steel', name: 'Steelmaking', age: 3, lane: 'metal', needs: ['iron'], needsLand: 'coal, or charcoal burners', gives: 'steel forges: iron and coal made into steel for the best blades and armour' },
   { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
   { id: 'crossbows', name: 'Crossbows', age: 3, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
-  { id: 'chivalry', name: 'Chivalry', age: 3, lane: 'war', needs: ['horseback', 'iron'], gives: 'knights' },
+  { id: 'chivalry', name: 'Chivalry', age: 2, lane: 'war', needs: ['horseback'], gives: 'knights' },
   { id: 'navigation', name: 'Navigation', age: 3, lane: 'sea', needs: ['shipbuilding'], gives: 'trade ships' },
 ];
 
@@ -227,7 +227,8 @@ export class TechSystem {
       case 'castles':
         return deposits(['stone']) && deposits(['iron']);
       case 'horseback':
-        return vs.some((v) => sim.animals.herdsNear(v).some((h) => h.kind === 'horse'));
+        // Wild horses on their land, or horses of their own (bred, bought or taken).
+        return vs.some((v) => v.store.horses >= 1 || sim.animals.herdsNear(v).some((h) => h.kind === 'horse'));
       case 'fishing':
         return vs.some((v) => this.coastal(v.x, v.y, v.claimRadius));
       default:
@@ -317,7 +318,9 @@ export class TechSystem {
     let bestScore = -Infinity;
     for (const id of options) {
       const t = tech(id);
-      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) - this.cost(id) / 10 + this.rng.next() * 8;
+      // A people that keeps horses wants to ride them to war: husbandry, riding and knighthood draw it.
+      const horses = (id === 'husbandry' || id === 'horseback' || id === 'chivalry') && this.sim.villagesOf(civ.id).some((v) => v.store.horses >= 1) ? CONFIG.tech.horseInterest : 0;
+      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) + horses - this.cost(id) / 10 + this.rng.next() * 8;
       if (score > bestScore) {
         bestScore = score;
         best = id;

@@ -606,6 +606,19 @@ export class WarSystem {
     }
   }
 
+  /** The share of its levy a nation wants of a class: a big, rich kingdom wants more knights. */
+  private wantShare(k: TroopClass, civId: number): number {
+    const t = CONFIG.troops;
+    const base = t.want[k] ?? 0;
+    if (k !== 'knight') return base;
+    const civ = this.sim.civ(civId);
+    if (!civ) return base;
+    const R = t.knightsRich;
+    const people = this.sim.villagesOf(civId).reduce((n, v) => n + v.population, 0);
+    const rich = Math.min(1, (Math.min(1, people / R.people) + Math.min(1, civ.treasury / R.treasury)) / 2);
+    return base + R.extra * rich;
+  }
+
   /** Give a new soldier the best kit the village has put away, or can make, while its levy wants more of that class. */
   private arm(s: Soldier, v: Village, civId: number, levy: Map<TroopClass, number>, levied: number): void {
     const t = CONFIG.troops;
@@ -614,7 +627,7 @@ export class WarSystem {
     for (const k of ARM_ORDER) {
       const tc = troop(k);
       if (tc.tech && !this.sim.tech.knows(civId, tc.tech as never)) continue;
-      if ((levy.get(k) ?? 0) >= Math.ceil((levied + 1) * t.want[k])) continue;
+      if ((levy.get(k) ?? 0) >= Math.ceil((levied + 1) * this.wantShare(k, civId))) continue;
       // Swordsmen, crossbowmen and knights need a metal blade (knights metal armour too): from the stores, or bought.
       if (t.needsWeapon.includes(k) && !this.metalFor(v, civId, 'weapon', k, true, false)) continue;
       if (t.needsArmour.includes(k) && !this.metalFor(v, civId, 'armour', k, true, false)) continue;

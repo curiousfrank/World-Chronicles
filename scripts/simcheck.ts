@@ -85,6 +85,7 @@ function runWorld(seed: number): Sim {
   if (sim.dropBand(0, 0) === null) fail('A band was allowed on water.');
 
   const overcrowdedYears = new Map<number, number>();
+  let godDrought: { i: number; until: number } | null = null;
   const at200 = { maxPop: 0, chiefDeaths: 0, entries: 0, secondVillage: false };
   for (let t = 0; t < YEARS * CONFIG.time.ticksPerYear; t++) {
     sim.step();
@@ -101,6 +102,7 @@ function runWorld(seed: number): Sim {
       const land = v.landFood;
       sim.drought(v.x + 0.5, v.y + 0.5);
       if (!(v.landFood < land)) fail('Drought did not lower the land food of the village under it.');
+      godDrought = { i: v.y * sim.world.width + v.x, until: (sim as unknown as { droughtUntil: Int32Array }).droughtUntil[v.y * sim.world.width + v.x] };
       const huts = v.huts;
       const chiefsBefore = sim.civ(v.civId)!.chiefCount;
       sim.lightning(v.x + 0.5, v.y + 0.5);
@@ -113,10 +115,8 @@ function runWorld(seed: number): Sim {
       sim.lightning(5, 5); // on water: must not crash
       sim.spawnFood(1, 1);
     }
-    if (t === 64 * 12 && sim.villages.length > 0) {
-      const v = sim.villages[0];
-      if (sim.inDrought(v.x, v.y)) fail('A drought lasted longer than 3 years.');
-    }
+    // (A natural drought may have come since: only the god's one is checked.)
+    if (t === 64 * 12 && godDrought && godDrought.until > 63 * 12 + 1) fail('A drought lasted longer than 3 years.');
     for (const b of sim.bands) {
       checkNumber(`Band ${b.id} x`, b.x);
       checkNumber(`Band ${b.id} y`, b.y);

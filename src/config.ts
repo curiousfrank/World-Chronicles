@@ -134,13 +134,14 @@ export const CONFIG = {
     // the rest go with wood and leather if metal is short.
     weaponMetal: { spear: 0.5, archer: 0, sword: 1, pike: 0.5, horse: 0.5, crossbow: 1, knight: 1, militia: 0 } as Record<string, number>,
     armourMetal: { spear: 0.5, archer: 0, sword: 1, pike: 1, horse: 1, crossbow: 0.5, knight: 2, militia: 0 } as Record<string, number>,
-    needsWeapon: ['sword', 'crossbow', 'knight'] as string[],
-    needsArmour: ['knight'] as string[],
+    needsWeapon: ['sword', 'crossbow'] as string[], // (knights ride out in the best they can get, leather if no metal)
+    needsArmour: [] as string[],
     spareMetal: 8, // a town arms its spearmen and pikemen in metal only with this many soldiers' worth to spare
     // How much of each class a village wants in its levy (it settles for spearmen when it can't do better).
-    want: { knight: 0.12, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.18, pike: 0.18 } as Record<string, number>,
+    want: { knight: 0.06, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.18, pike: 0.18 } as Record<string, number>,
     // Goods a town with a market can buy from traders when its own stores run short, in coins each.
     buyPrice: { iron: 5, copper: 4, steel: 11, horses: 14, leather: 3, wood: 1 } as Record<string, number>,
+    knightsRich: { people: 1500, treasury: 4000, extra: 0.1 }, // a big, rich kingdom wants up to this much more of its army in knights
     militiaShare: 0.25, // share of a town's people who take up arms when it is attacked and its defenders are too few
     militiaWhenOutnumbered: 0.6, // ...when the defenders near the town are fewer than this to every attacker
     militiaBreakChance: 0.25, // an armed villager who is struck may lose heart and run
@@ -260,6 +261,7 @@ export const CONFIG = {
   // Technology.
   tech: {
     coastSeaInterest: 60, // how much a coastal people leans toward sea technologies (100 = what its chief leans to)
+    horseInterest: 70, // how much a people that keeps horses leans toward husbandry, riding and chivalry
     smallLandTiles: 4000, // a nation on less land than this (coast to coast) turns to the sea
     pointsPerPerson: 0.03, // research points a person earns a year
     costByAge: [50, 220, 600, 1400], // points to learn a technology of each age
@@ -565,7 +567,11 @@ export const CONFIG = {
     newHeirChancePerYear: 0.15, // when the chief has fewer than 2 heirs
     parentAgeRange: [18, 48], // chiefs this age can gain a child heir
     crowdChiefAge: [22, 45], // age of a chief picked from the crowd
-    interregnumMonths: 12, // with no heir or hero left, the throne stands empty this long
+    // With no heir or hero left, the throne stands empty while a new ruler is chosen: a month for a
+    // small nation, longer the more people there are to agree on one.
+    interregnumSmallPeople: 100, // a nation smaller than this picks a ruler in a month...
+    interregnumPeoplePerMonth: 250, // ...a bigger one takes a month for every this many people...
+    interregnumMonths: [3, 18] as [number, number], // ...within these bounds
   },
 
   traits: {

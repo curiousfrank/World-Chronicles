@@ -1262,9 +1262,12 @@ export class Sim {
         if (heroes.length > 1) contenders = heroes.slice(1);
       } else {
         // Nobody left with any claim: the throne stands empty for a year before someone is raised to it.
-        civ.interregnumUntil = this.tick + CONFIG.chiefs.interregnumMonths;
+        const people = this.villagesOf(civ.id).reduce((n, v) => n + v.population, 0);
+        const [lo, hi] = c.interregnumMonths;
+        const months = people < c.interregnumSmallPeople ? 1 : Math.max(lo, Math.min(hi, Math.ceil(people / c.interregnumPeoplePerMonth)));
+        civ.interregnumUntil = this.tick + months;
         civ.consortId = undefined;
-        this.emit({ kind: 'roadNews', tick: this.tick, text: `${old.name} ${old.family} of ${civ.name} died ${cause}, and no heir or hero was left alive to take the throne. The nation would be without a ruler for a year.` });
+        this.emit({ kind: 'roadNews', tick: this.tick, text: `${old.name} ${old.family} of ${civ.name} died ${cause}, and no heir or hero was left alive to take the throne. ${months <= 1 ? 'Its few people would soon choose another.' : `Choosing a new ruler among so many would take ${months} months.`}` });
         return;
       }
       newDynasty = true;
@@ -1304,7 +1307,7 @@ export class Sim {
     civ.chiefId = successor.id;
     civ.chiefCount++;
     this.marry(civ);
-    this.emit({ kind: 'roadNews', tick: this.tick, text: `After a year with nobody on the throne, the people of ${civ.name} raised up ${successor.name} ${successor.family} to rule them, the first of a new line.` });
+    this.emit({ kind: 'roadNews', tick: this.tick, text: `After a time with nobody on the throne, the people of ${civ.name} raised up ${successor.name} ${successor.family} to rule them, the first of a new line.` });
   }
 
   /** A village leaves its people and becomes the capital of a new one, under a leader of its own. */
