@@ -140,6 +140,8 @@ export const CONFIG = {
     moveTilesPerSubstep: 0.28,
     sightTiles: 3, // soldiers charge enemies this close
     reachTiles: 0.6, // and strike when this close
+    knockbackTiles: 0.25, // a soldier who is hit is pushed back this far
+    stunSubsteps: 1, // and can't act for this many turns
 
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
     captureShareOfPopulation: 0.5, // months x attackers needed = this x village population

@@ -39,6 +39,8 @@ export interface Soldier {
   charId: number | null;
   /** Fled the field after their chief fell. */
   routed: boolean;
+  /** Knocked back by a blow: can't act until this substep has passed. */
+  stunUntil: number;
 }
 
 export interface War {
@@ -267,6 +269,7 @@ export class WarSystem {
       leader,
       charId,
       routed: false,
+      stunUntil: -99,
     };
     this.soldiers.push(s);
     return s;
@@ -444,6 +447,9 @@ export class WarSystem {
       s.foeId = null;
     }
 
+    // Reeling from a blow: no moving or striking this turn.
+    if (s.stunUntil >= this.substep && s.state !== 'return') return;
+
     if (s.state !== 'return') {
       // Fight anyone close enough.
       let foe = s.foeId !== null ? this.soldiers.find((o) => o.id === s.foeId && o.hp > 0) ?? null : null;
@@ -459,6 +465,7 @@ export class WarSystem {
             const extra = s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0;
             foe.hp -= sim.rng.int(w.damage[0], w.damage[1]) + extra;
             foe.lastHit = this.substep;
+            this.knockBack(foe, s);
             if (foe.hp <= 0) this.felled(s, foe);
             if (war && !war.clashed) {
               war.clashed = true;
@@ -520,6 +527,21 @@ export class WarSystem {
         this.marchTo(s, goal);
       }
     }
+  }
+
+  /** A blow pushes the soldier back a little and leaves them reeling. */
+  private knockBack(s: Soldier, from: Soldier): void {
+    const w = CONFIG.war;
+    const dx = s.x - from.x;
+    const dy = s.y - from.y;
+    const d = Math.hypot(dx, dy) || 1;
+    const nx = s.x + (dx / d) * w.knockbackTiles;
+    const ny = s.y + (dy / d) * w.knockbackTiles;
+    if (walkable(this.sim.world, Math.floor(nx), Math.floor(ny))) {
+      s.x = nx;
+      s.y = ny;
+    }
+    s.stunUntil = this.substep + w.stunSubsteps;
   }
 
   /** Step toward a point, if the land there can be walked on. */

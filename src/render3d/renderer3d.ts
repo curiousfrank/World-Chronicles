@@ -53,6 +53,7 @@ const THATCH_DARK = rgb('#b8802f');
 const POLE = rgb('#7a5230');
 const GOLD = rgb('#f2c230');
 const DROUGHT = rgb('#b07028');
+const HIT_RED = rgb('#ff2a1a');
 
 export class Renderer3D {
   private overlay: CanvasRenderingContext2D;
@@ -560,7 +561,8 @@ export class Renderer3D {
     for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
   }
 
-  private hits: { x: number; y: number; h: number }[] = [];
+  /** Soldiers reeling from a blow: when it started (seconds) and which way they fly. */
+  private reels = new Map<number, { t0: number; dx: number; dy: number; hit: number }>();
 
   private addWar(sim: Sim): void {
     const ws = sim.war;
@@ -568,14 +570,38 @@ export class Renderer3D {
       if (sim.tick - f.tick > 36 || !this.onScreen(f.x, f.y)) continue;
       addFigure(this.cubes, f.x, this.groundAt(f.x, f.y), f.y, (f.x * 7 + f.y * 3) % 6, this.figSize('soldier'), sim.civ(f.civId)?.color ?? '#888888', { role: 'soldier', moving: false, phase: 0, fallen: true });
     }
-    this.hits.length = 0;
     this.heroSpots.clear();
     this.leaderTags.length = 0;
     const fr = this.tickFraction;
     const byId = new Map(ws.soldiers.map((s) => [s.id, s]));
+    for (const id of this.reels.keys()) if (!byId.has(id)) this.reels.delete(id);
     for (const so of ws.soldiers) {
-      const x = so.prevX + (so.x - so.prevX) * fr;
-      const y = so.prevY + (so.y - so.prevY) * fr;
+      let x = so.prevX + (so.x - so.prevX) * fr;
+      let y = so.prevY + (so.y - so.prevY) * fr;
+      // A fresh blow: start a short bounce away from the attacker, with a red flash.
+      const now = performance.now() / 1000;
+      let reel = this.reels.get(so.id);
+      if (ws.substep - so.lastHit <= 1 && (!reel || reel.hit !== so.lastHit)) {
+        const foeNow = so.foeId !== null ? byId.get(so.foeId) : undefined;
+        const ax = foeNow ? so.x - foeNow.x : -(so.x - so.prevX);
+        const ay = foeNow ? so.y - foeNow.y : -(so.y - so.prevY);
+        const d = Math.hypot(ax, ay) || 1;
+        reel = { t0: now, dx: ax / d, dy: ay / d, hit: so.lastHit };
+        this.reels.set(so.id, reel);
+      }
+      let lift = 0;
+      let flash = 0;
+      if (reel) {
+        const p = (now - reel.t0) / 0.4;
+        if (p >= 1) this.reels.delete(so.id);
+        else {
+          const bump = Math.sin(Math.PI * p);
+          x += reel.dx * 0.3 * bump;
+          y += reel.dy * 0.3 * bump;
+          lift = 0.12 * bump;
+          flash = 1 - p;
+        }
+      }
       if (so.leader && so.charId !== null) {
         if (so.leader === 'chief') this.chiefSpots.set(so.charId, { x, y });
         else this.heroSpots.set(so.charId, { x, y });
@@ -599,13 +625,17 @@ export class Renderer3D {
         const ch = sim.char(so.charId);
         this.leaderTags.push({ x, y, h: g + s * 1.5, text: so.leader === 'chief' ? `Chief ${ch.name}` : `${ch.name} the hero` });
       }
-      addFigure(this.cubes, x, g, y, yaw, s, sim.civ(so.civId)?.color ?? '#888888', {
+      if (flash > 0) {
+        this.cubes.tint = HIT_RED;
+        this.cubes.tintAmount = 0.75 * flash;
+      }
+      addFigure(this.cubes, x, g + lift, y, yaw, s, sim.civ(so.civId)?.color ?? '#888888', {
         role,
         moving: moving && this.walkSpeed > 0,
         phase: performance.now() / 110 + so.id,
         working: striking && this.walkSpeed > 0,
       });
-      if (ws.substep - so.lastHit <= 1) this.hits.push({ x, y, h: g + s * 0.7 });
+      this.cubes.tint = null;
     }
   }
 
@@ -621,14 +651,6 @@ export class Renderer3D {
     const W = canvas.clientWidth;
     const H = canvas.clientHeight;
 
-    // Red flashes on soldiers being hit.
-    ctx.fillStyle = 'rgba(255, 60, 40, 0.85)';
-    for (const h of this.hits) {
-      const p = camera.worldToScreen(h.x, h.y, h.h);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, Math.max(3, camera.tilePx * 0.12), 0, Math.PI * 2);
-      ctx.fill();
-    }
 
     // Villages under siege: a red ring that fills as the village is about to fall.
     for (const war of sim.war.wars) {

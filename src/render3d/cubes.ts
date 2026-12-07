@@ -19,6 +19,9 @@ export class CubeBatch {
   private m: Float32Array;
   private c: Float32Array;
   count = 0;
+  /** When set, every block added is blended toward this colour (hit flashes). */
+  tint: [number, number, number] | null = null;
+  tintAmount = 0;
 
   constructor(readonly capacity: number, material: THREE.Material) {
     const geo = new THREE.BoxGeometry(1, 1, 1);
@@ -69,9 +72,17 @@ export class CubeBatch {
     m[i + 14] = pz + s * (-st * lcx + ct * lcz);
     m[i + 15] = 1;
     const j = this.count * 3;
-    this.c[j] = color[0];
-    this.c[j + 1] = color[1];
-    this.c[j + 2] = color[2];
+    const t = this.tint;
+    if (t) {
+      const a = this.tintAmount;
+      this.c[j] = color[0] + (t[0] - color[0]) * a;
+      this.c[j + 1] = color[1] + (t[1] - color[1]) * a;
+      this.c[j + 2] = color[2] + (t[2] - color[2]) * a;
+    } else {
+      this.c[j] = color[0];
+      this.c[j + 1] = color[1];
+      this.c[j + 2] = color[2];
+    }
     this.count++;
   }
 
