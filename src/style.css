@@ -49,3 +49,22 @@ html, body { margin: 0; height: 100%; background: #111a2b; color: #e8ecf3;
 .chronicle-list .entry-godPower { color: #3a3a8a; font-style: italic; }
 .chronicle-empty { color: #7a6a52; font-style: italic; }
 @media (max-width: 800px) { .chronicle { width: 260px; } }
+
+.battle-alerts { position: absolute; left: 12px; top: 12px; z-index: 3; display: flex; flex-direction: column; gap: 6px; width: 360px; max-width: calc(100% - 24px); }
+.battle-alert { display: flex; align-items: center; gap: 10px; text-align: left; width: 100%; cursor: pointer;
+  background: rgba(40, 18, 16, 0.94); color: #f6e6d8; border: 1px solid #b0402c; border-radius: 10px; padding: 7px 10px;
+  font: inherit; font-size: 13px; box-shadow: 0 4px 14px rgba(0,0,0,0.45); }
+.battle-alert:hover { background: rgba(62, 24, 18, 0.97); border-color: #ff7a55; }
+.battle-alert.new { animation: battle-pop 0.9s ease-out 2; }
+.battle-alert.quiet { opacity: 0.7; border-color: #6a4a40; }
+.battle-icon { flex: none; width: 30px; height: 30px; border-radius: 50%; background: #9c2a1c; border: 2px solid #f5d27a;
+  display: grid; place-items: center; color: #fff; }
+.battle-alert:not(.quiet) .battle-icon { animation: battle-throb 1.3s ease-out infinite; }
+.battle-text { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.battle-text b { color: #ffd9a0; font-size: 14px; }
+.battle-text span { display: flex; align-items: center; gap: 4px; color: #e2c9b8; }
+.battle-text i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid rgba(255,255,255,0.6); }
+.battle-watch { flex: none; background: #e0b341; color: #1b1b1b; font-weight: 700; border-radius: 6px; padding: 5px 9px; }
+@keyframes battle-pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 92, 60, 0.8); } 40% { transform: scale(1.04); }
+  100% { transform: scale(1); box-shadow: 0 0 0 14px rgba(255, 92, 60, 0); } }
+@keyframes battle-throb { 0% { box-shadow: 0 0 0 0 rgba(255, 92, 60, 0.85); } 100% { box-shadow: 0 0 0 10px rgba(255, 92, 60, 0); } }

@@ -8,6 +8,8 @@ import { Renderer, villageSpread } from './render/renderer';
 import { Toolbar, type Speed, type Tool } from './ui/toolbar';
 import { InfoPanel, type InfoRow } from './ui/infoPanel';
 import { ChroniclePanel } from './ui/chroniclePanel';
+import { BattleAlerts } from './ui/battleAlerts';
+import type { Battle } from './render/battles';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const mainEl = document.getElementById('main')!;
@@ -15,6 +17,8 @@ const camera = new Camera();
 const renderer = new Renderer(canvas, camera);
 const info = new InfoPanel(mainEl);
 const chroniclePanel = new ChroniclePanel(mainEl);
+const battleAlerts = new BattleAlerts(mainEl);
+battleAlerts.onWatch = (b) => watchBattle(b);
 chroniclePanel.getText = () => sim.chronicle.asText(`The Chronicle of world ${sim.world.seed}, to year ${sim.year}`);
 
 /** A seed from the address bar (#seed-123 or ?seed=123) or a fresh random one. */
@@ -59,6 +63,7 @@ function newWorld(seed: number): void {
   sim = new Sim(seed);
   selection = null;
   info.hide();
+  battleAlerts.clear();
   toolbar.setSeed(seed);
   toolbar.setYear(0);
   try {
@@ -77,6 +82,31 @@ function resize(): void {
   canvas.height = Math.max(1, Math.floor(rect.height));
 }
 
+// --- Battles: fly the camera there, then keep following the fight ---
+function watchBattle(b: Battle): void {
+  const follow = () => {
+    const live = renderer.battles.battles.find((x) => x.id === b.id);
+    return live ? { x: live.x, y: live.y } : null;
+  };
+  camera.flyTo(follow, CONFIG.battles.watchTilePx, CONFIG.battles.flySeconds, canvas.width, canvas.height);
+}
+
+function updateBattleAlerts(): void {
+  battleAlerts.update(
+    renderer.battles.shown().map((b) => {
+      const a = sim.civ(b.civA);
+      const d = sim.civ(b.civB);
+      return {
+        battle: b,
+        title: `Battle near ${b.place}`,
+        detail: b.fighters > 0 ? `${a?.name ?? '?'} vs ${d?.name ?? '?'}, ${b.fighters} fighting` : `${a?.name ?? '?'} vs ${d?.name ?? '?'}, fighting has stopped`,
+        colorA: a?.color ?? '#888',
+        colorB: d?.color ?? '#888',
+      };
+    }),
+  );
+}
+
 // --- Clicking on things ---
 function villageAt(wx: number, wy: number): Village | null {
   let best: Village | null = null;
@@ -92,6 +122,12 @@ function villageAt(wx: number, wy: number): Village | null {
 }
 
 function handleClick(sx: number, sy: number): void {
+  // A battle badge wins over everything: fly there.
+  const battle = renderer.battleAt(sx, sy);
+  if (battle) {
+    watchBattle(battle);
+    return;
+  }
   const p = camera.screenToWorld(sx, sy);
   const r = CONFIG.powers.brushRadius;
   switch (toolbar.tool) {
@@ -284,6 +320,7 @@ function frame(now: number): void {
     tickAccumulator -= 1;
   }
   toolbar.setYear(sim.year);
+  camera.update(dt, canvas.width, canvas.height);
   renderer.tickFraction = ticksPerSecond > 0 ? Math.min(1, tickAccumulator) : 1;
   renderer.draw(sim, dt);
   chroniclePanel.update(sim.chronicle.entries);
@@ -291,6 +328,7 @@ function frame(now: number): void {
   if (infoTimer > 0.25) {
     infoTimer = 0;
     updateInfo();
+    updateBattleAlerts();
   }
   requestAnimationFrame(frame);
 }

@@ -9,6 +9,7 @@ import { PeopleLayer } from './people';
 import { Effects } from './effects';
 import { ActorLayer, hutOffset, type Actor } from './actors';
 import { paintFigure, roleScale, type FigureOpts } from './figures';
+import { BattleTracker, paintSwordsBadge, type Battle } from './battles';
 
 // Placeholder colours: simple flat squares, no art yet.
 const TILE_COLORS: Record<Tile, [number, number, number]> = {
@@ -41,6 +42,10 @@ export class Renderer {
   readonly people = new PeopleLayer();
   readonly actors = new ActorLayer();
   readonly effects = new Effects();
+  readonly battles = new BattleTracker();
+  /** Where each battle badge was drawn this frame, for clicks (screen px). */
+  readonly battleSpots: { battle: Battle; x: number; y: number; r: number }[] = [];
+  private pulseClock = 0;
   /** Circle showing where a god power will land, if one is selected. */
   brush: { x: number; y: number; r: number; color: string } | null = null;
 
@@ -82,6 +87,7 @@ export class Renderer {
       this.people.clear();
       this.actors.clear();
       this.effects.clear();
+      this.battles.clear();
       this.borderVersion = -1; // a new world: rebuild its borders
     }
     const { ctx, canvas, camera } = this;
@@ -157,6 +163,9 @@ export class Renderer {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
     for (const vil of sim.villages) this.drawLabel(vil, sim.civ(vil.civId)?.capitalId === vil.id);
+
+    this.battles.update(sim, dtSeconds);
+    this.drawBattleBadges(dtSeconds);
 
     this.effects.draw(ctx, camera, dtSeconds);
     if (this.brush) {
@@ -500,6 +509,61 @@ export class Renderer {
   }
 
   private sprites = new Map<string, HTMLCanvasElement>();
+
+  /** Crossed swords over each battle; ones off screen sit at the edge, pointing the way. */
+  private drawBattleBadges(dt: number): void {
+    const { ctx, canvas, camera } = this;
+    this.pulseClock = (this.pulseClock + dt / 1.3) % 1;
+    this.battleSpots.length = 0;
+    const r = CONFIG.battles.badgePx;
+    const pad = r + 10;
+    for (const b of this.battles.shown()) {
+      const quiet = b.fighters === 0;
+      const c = camera.worldToScreen(b.x, b.y);
+      // Zoomed in, float the badge above the fighting so it does not hide it.
+      c.y -= Math.min(70, camera.tilePx * 2.2);
+      const inside = c.x >= pad && c.y >= pad && c.x <= canvas.width - pad && c.y <= canvas.height - pad;
+      let x = c.x;
+      let y = c.y;
+      if (!inside) {
+        x = Math.max(pad, Math.min(canvas.width - pad, c.x));
+        y = Math.max(pad, Math.min(canvas.height - pad, c.y));
+        // Arrow from the badge toward the battle.
+        const a = Math.atan2(c.y - y, c.x - x);
+        ctx.save();
+        ctx.translate(x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4));
+        ctx.rotate(a);
+        ctx.beginPath();
+        ctx.moveTo(9, 0);
+        ctx.lineTo(-2, -7);
+        ctx.lineTo(-2, 7);
+        ctx.closePath();
+        ctx.fillStyle = '#f5d27a';
+        ctx.fill();
+        ctx.restore();
+      }
+      const scale = inside ? 1 : 0.8;
+      paintSwordsBadge(ctx, x, y, r * scale, this.pulseClock, quiet);
+      // "New!" flash for the first few seconds.
+      if (b.age < 4 && !quiet) {
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.strokeText('BATTLE', x, y + r * scale + 5);
+        ctx.fillStyle = '#ffd34d';
+        ctx.fillText('BATTLE', x, y + r * scale + 5);
+      }
+      this.battleSpots.push({ battle: b, x, y, r: r * scale + 6 });
+    }
+  }
+
+  /** The battle badge under a screen point, if any. */
+  battleAt(sx: number, sy: number): Battle | null {
+    for (const s of this.battleSpots) if (Math.hypot(s.x - sx, s.y - sy) <= s.r) return s.battle;
+    return null;
+  }
 
   private drawLabel(vil: Village, isCapital: boolean): void {
     const { ctx, camera } = this;

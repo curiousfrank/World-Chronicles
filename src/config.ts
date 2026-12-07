@@ -188,4 +188,12 @@ export const CONFIG = {
     maxTilePx: 48,
     zoomStep: 1.15,
   },
+
+  battles: {
+    groupTiles: 8, // fighters closer than this to each other count as one battle
+    lingerMonths: 4, // a battle's icon stays this long after the last blow
+    badgePx: 17, // radius of the crossed-swords badge on screen
+    watchTilePx: 30, // how close "Watch" zooms in
+    flySeconds: 1.1, // how long the camera takes to fly there
+  },
 };

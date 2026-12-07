@@ -39,6 +39,9 @@ Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
 - Click a village (or its land) for its panel; click the gold-ringed chief, or
   the chief's name in the panel, for the chief's panel.
 - **Chronicle** shows or hides the history; **Copy history** copies it.
+- When a battle starts, a pulsing crossed-swords badge appears over it (at the
+  screen edge, with an arrow, if it is off screen) and an alert appears top
+  left. Click either one to fly there and zoom in on the fighting.
 
 ## Layout
 
