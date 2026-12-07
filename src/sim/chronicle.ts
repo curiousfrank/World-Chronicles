@@ -162,6 +162,9 @@ export class Chronicle {
         case 'herdTamed':
           this.add(year, e.kind, `The people of ${e.villageName} fenced a pasture and tamed a herd of ${HERD_WORD[e.animal]}.`);
           break;
+        case 'armyUnpaid':
+          this.add(year, e.kind, `The treasury of ${e.civName} ran dry. Unpaid, its soldiers began to leave the army and go home.`);
+          break;
         case 'villageRevolted':
           this.add(year, e.kind, e.wasGovernor
             ? `${e.villageName} would bear ${e.oldCiv} no longer. Its governor ${full(e.leader)} threw off the crown and ruled it as a people of its own.`

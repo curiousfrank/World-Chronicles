@@ -52,11 +52,11 @@ export const CONFIG = {
 
   // Wild animals and hunting.
   animals: {
-    herdsPerThousandLand: { deer: 5, boar: 3, cattle: 2.5, horse: 1.5, sheep: 2.5 } as Record<string, number>,
+    herdsPerThousandLand: { deer: 2.2, boar: 1.3, cattle: 1.1, horse: 0.7, sheep: 1.1 } as Record<string, number>,
     herdSize: { deer: [8, 16], boar: [5, 10], cattle: [8, 18], horse: [6, 14], sheep: [10, 20] } as Record<string, [number, number]>,
     growthPerYear: { deer: 0.2, boar: 0.25, cattle: 0.12, horse: 0.1, sheep: 0.18 } as Record<string, number>,
     maxOverStart: 1.25, // a herd grows to at most this times its biggest starting size, then splits
-    maxHerds: 700,
+    maxHerds: 260,
     foodPerAnimal: { deer: 5, boar: 4, cattle: 9, horse: 7, sheep: 3 } as Record<string, number>,
     huntShare: 0.04, // share of a village's people who hunt, when there is game nearby
     killsPerHunterPerYear: 0.8,
@@ -75,7 +75,7 @@ export const CONFIG = {
     horsesPerHorse: 0.08, // foals broken in to ride or carry packs
     woolWornPerPerson: 0.02, // wool a year that one person turns into clothes
     clothedMood: 4, // mood when everyone has wool for clothes (less when some go without)
-    drawnPerHerd: 8, // most animals drawn for one herd (drawing only)
+    drawnPerHerd: 5, // most animals drawn for one herd (drawing only)
   },
 
   // Governors of villages (the chief rules the capital in person).
@@ -119,7 +119,7 @@ export const CONFIG = {
     levyFadePerYear: 0.25,
     governorByTrait: { kind: 6, cruel: -10, wise: 4, foolish: -4, brave: 1 } as Record<string, number>,
     chiefByTrait: { kind: 5, cruel: -6, wise: 4, foolish: -3, brave: 1 } as Record<string, number>,
-    farFromTiles: 25, // villages further than this from the capital feel it less...
+    farFromTiles: 45, // villages further than this from the capital feel it less...
     perFarTile: 0.3, // ...losing this much loyalty per tile beyond
     farMax: 12,
     afterCapture: 10, // a conquered village starts out this loyal to its new masters
@@ -155,8 +155,8 @@ export const CONFIG = {
   // People moving between villages of one nation.
   migration: {
     moodGap: 5, // people leave a village whose mood is this much below a better one nearby
-    sharePerYear: 0.03, // at most this share of its people move in a year
-    maxTiles: 40, // to a village of their own people at most this far away
+    sharePerYear: 0.05, // at most this share of its people move in a year
+    maxTiles: 70, // to a village of their own people at most this far away
   },
 
   // Everyday buildings.
@@ -169,7 +169,7 @@ export const CONFIG = {
     pastureCapacity: 30, // a pasture holds at most this many tamed animals of each kind (times its level)
     maxLevel: 3, // buildings can be enlarged twice
     peopleForLevel: [0, 0, 250, 600], // a village needs this many people to enlarge a building to level 2, 3
-    extraPerLevel: 0.5, // each level above the first gives half as much again of the building's bonus
+    extraPerLevel: 0.25, // each level above the first gives half as much again of the building's bonus
     storehouseExtraPerLevel: 0.5, // a storehouse holds this much more of every good per level
     tameFoodPerAnimal: 0.6, // food a year from each tamed animal (milk, wool, the odd one eaten)
     tameGrowthPerYear: 0.1,
@@ -221,6 +221,8 @@ export const CONFIG = {
     roadWear: 12, // a tile walked over this often becomes a road
     roadFadePerYear: 0.15, // ...and grows back over if left unused
     robReachTiles: 1.2, // enemy soldiers this close rob a trader
+    horseSpeed: 1.3, // traders with a horse walk this much faster...
+    footSpeed: 0.7, // ...and on foot, this much slower
     footLoadShare: 0.5, // a trader with no horse to ride and pack carries only this share of a full load
   },
 
@@ -236,15 +238,15 @@ export const CONFIG = {
 
   economy: {
     workingShare: 0.6, // share of people who gather or farm
-    foodPerWorker: 2.5, // food one worker makes per year, if the land allows
+    foodPerWorker: 2.0, // food one worker makes per year, if the land allows
     foodEatenPerPerson: 1, // food one person eats per year
     // A village farms the land it has claimed (see expansion).
     startingFoodPerPerson: 0.5, // food a new village starts with, per settler
     maxStoredYears: 2, // villages can store at most this many years of food
-    growthPerYear: 0.03, // population growth with food and room to spare
+    growthPerYear: 0.022, // population growth with food and room to spare
     birthsFullAtSurplus: 0.3, // births reach that rate when spare food is this share of what is eaten...
     birthsMinFactor: 0.4, // ...are this share of it with just a little to spare...
-    birthsMaxFactor: 1.5, // ...and up to this much more when food is plentiful
+    birthsMaxFactor: 1.2, // ...and up to this much more when food is plentiful
     growthNeedsSurplusShare: 0.05, // grow only when food made beats food eaten by this share
     famineDeathShare: 0.5, // share of the unfed who die each month of famine
   },
@@ -311,10 +313,14 @@ export const CONFIG = {
     surplusYearsNeeded: 3, // years in a row with spare food before sending settlers
     housingFullShare: 0.8, // and at least this full
     minPopulationToSend: 100, // never send settlers from a village smaller than this
-    cooldownYears: 8, // a village waits this long between sending settlers
-    minDistance: 16, // settlers look for land at least this far from any village, so towns have room to grow ...
-    maxDistance: 28, // ... up to this far, on foot
-    maxWalkTicks: 64, // settlers give up and go home after this many months
+    costCoins: 120, // what sending settlers costs the treasury (or the capital's purse)...
+    costWood: 40, // ...and the capital's store
+    costFood: 40,
+    cooldownYears: 6, // a village waits this long between sending settlers
+    minDistance: 30, // settlers look for land at least this far from any village, so towns have room to grow ...
+    maxDistance: 50,
+    meetTiles: 55, // two peoples know each other once any of their towns are this close // ... up to this far, on foot
+    maxWalkTicks: 120, // settlers give up and go home after this many months
     maxVillagesPerCiv: 20,
     maxVillagesInWorld: 120,
   },
@@ -342,6 +348,8 @@ export const CONFIG = {
     damage: [1, 3],
     substepsPerTick: 2, // soldiers act this many times per month
     moveTilesPerSubstep: 0.28,
+    payPerSoldierMonth: 0.15, // coins a month from the treasury for each soldier in the field
+    desertSharePerMonth: 0.08, // unpaid, this share of the army goes home each month
     musterMaxMonths: 8, // longest an army waits at the capital for the villages' men to come in
     marchPace: 2.5, // armies on the march between towns cover this many times the fighting pace (the world is big)
     sightTiles: 3, // soldiers charge enemies this close

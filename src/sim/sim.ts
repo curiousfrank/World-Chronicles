@@ -175,6 +175,7 @@ export type SimEvent =
   | { kind: 'herdHuntedOut'; tick: number; villageName: string; animal: string }
   | { kind: 'techLearned'; tick: number; civName: string; tech: TechId; chiefName: string; newAge: string | null }
   | { kind: 'governorFell'; tick: number; villageName: string; governor: CharSnap; how: string }
+  | { kind: 'armyUnpaid'; tick: number; civName: string }
   | { kind: 'villageRevolted'; tick: number; villageName: string; oldCiv: string; newCiv: string; leader: CharSnap; wasGovernor: boolean }
   | { kind: 'civilWar'; tick: number; oldCiv: string; newCiv: string; king: CharSnap; claimant: CharSnap; seat: string; villages: number }
   | { kind: 'buildingBuilt'; tick: number; villageName: string; building: string }
@@ -582,6 +583,8 @@ export class Sim {
       civ.alive = false;
       chief.alive = false;
       for (const id of civ.heirIds) this.char(id).alive = false;
+      // Its soldiers in the field have nothing left to fight for.
+      this.war.disband(civ.id);
       const multiVillage = true;
       this.emit({ kind: 'civEnded', tick: this.tick, civId: civ.id, civName: civ.name, chief: snap(chief), cause, multiVillage });
     } else if (civ.capitalId === v.id) {
@@ -949,6 +952,8 @@ export class Sim {
     for (const v of [...this.villages]) {
       const civ = this.civ(v.civId);
       if (!civ || !civ.alive) continue;
+      // Only the capital sends out settlers: new villages are the crown's doing.
+      if (civ.capitalId !== v.id) continue;
       if (v.surplusYears < e.surplusYearsNeeded) continue;
       if (v.population < e.minPopulationToSend) continue;
       if (v.population < this.housing(v) * e.housingFullShare) continue;
@@ -958,9 +963,18 @@ export class Sim {
       if (civVillages + inFlightCiv >= e.maxVillagesPerCiv) continue;
       if (this.villages.length + this.bands.length >= e.maxVillagesInWorld) continue;
 
+      // A new village costs the crown: coin for tools and seed, wood and food for the road.
+      const purse = v.coins + civ.treasury;
+      if (purse < e.costCoins || v.store.wood < e.costWood || v.food < e.costFood) continue;
+
       const path = this.planSettlerRoute(v);
       if (!path) continue; // no room: the village stops growing when its land runs out
 
+      const fromTreasury = Math.min(civ.treasury, e.costCoins);
+      civ.treasury -= fromTreasury;
+      v.coins -= e.costCoins - fromTreasury;
+      v.store.wood -= e.costWood;
+      v.food -= e.costFood;
       v.population -= e.settlers;
       v.lastSettlersTick = this.tick;
       v.surplusYears = 0;
@@ -1068,6 +1082,20 @@ export class Sim {
 
   /** Write a Chronicle entry the first time two civilizations' lands touch. */
   private checkBordersMet(): void {
+    // With villages far apart, lands may never touch: peoples also come to know each other
+    // when their towns are within a few days' walk (hunters, herders and travellers meet).
+    for (const a of this.villages) {
+      for (const b of this.villages) {
+        if (a.civId >= b.civId) continue;
+        if (Math.hypot(a.x - b.x, a.y - b.y) > CONFIG.expansion.meetTiles) continue;
+        const key = pairKey(a.civId, b.civId);
+        if (this.metPairs.has(key)) continue;
+        this.metPairs.add(key);
+        const civA = this.civ(a.civId);
+        const civB = this.civ(b.civId);
+        if (civA && civB) this.emit({ kind: 'bordersMet', tick: this.tick, civA: civA.name, civB: civB.name, placeName: b.name });
+      }
+    }
     const { width, height } = this.world;
     const civOf = new Map<number, number>();
     for (const v of this.villages) civOf.set(v.id, v.civId);

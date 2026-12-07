@@ -605,7 +605,10 @@ export class Renderer3D {
       alive.add('b' + b.id);
       alive.add('bc' + b.id);
     }
-    for (const c of sim.civs) if (c.alive) alive.add('c' + c.id);
+    for (const c of sim.civs) if (c.alive) {
+      alive.add('c' + c.id);
+      for (const id of c.heirIds) alive.add('h' + id);
+    }
     this.people.prune(alive);
     const spreads = new Map<string, number>();
     for (const c of sim.livingCivs()) {

@@ -222,7 +222,8 @@ export class TradeSystem {
     for (const c of this.caravans) {
       c.prevX = c.x;
       c.prevY = c.y;
-      c.along += speed;
+      // A trader with a horse goes faster; one on foot, slower.
+      c.along += speed * (c.kind === 'trade' ? (c.horse || c.ware === 'horses' ? CONFIG.trade.horseSpeed : CONFIG.trade.footSpeed) : 1);
       const [x, y, end] = pointAlong(c.path, c.along);
       c.x = x;
       c.y = y;

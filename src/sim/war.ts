@@ -591,8 +591,46 @@ export class WarSystem {
     }
   }
 
+  /** Soldiers in the field are paid from the treasury; when it is empty, they start to go home. */
+  private payArmies(): void {
+    const sim = this.sim;
+    const w = CONFIG.war;
+    const byCiv = new Map<number, Soldier[]>();
+    for (const s of this.soldiers) {
+      if (s.leader || s.hp <= 0 || s.state === 'return') continue;
+      let l = byCiv.get(s.civId);
+      if (!l) byCiv.set(s.civId, (l = []));
+      l.push(s);
+    }
+    for (const [civId, list] of byCiv) {
+      const civ = sim.civ(civId);
+      if (!civ) continue;
+      const due = list.length * w.payPerSoldierMonth;
+      const capital = sim.village(civ.capitalId);
+      const fromTreasury = Math.min(civ.treasury, due);
+      civ.treasury -= fromTreasury;
+      const fromPurse = capital ? Math.min(capital.coins, due - fromTreasury) : 0;
+      if (capital) capital.coins -= fromPurse;
+      const short = due - fromTreasury - fromPurse;
+      if (short <= 0.001) continue;
+      // Unpaid: some lay down their arms and walk home.
+      const leave = Math.ceil(list.length * w.desertSharePerMonth * (short / due));
+      for (let i = 0; i < leave; i++) {
+        const s = list[sim.rng.int(0, list.length - 1)];
+        s.routed = true;
+      }
+      if (!this.unpaidTold.has(civId) || sim.tick - this.unpaidTold.get(civId)! > 36) {
+        this.unpaidTold.set(civId, sim.tick);
+        sim.emit({ kind: 'armyUnpaid', tick: sim.tick, civName: civ.name });
+      }
+    }
+  }
+
+  private unpaidTold = new Map<number, number>();
+
   monthly(): void {
     this.planIntercepts();
+    this.payArmies();
     for (const s of this.soldiers) {
       s.prevX = s.x;
       s.prevY = s.y;
@@ -1403,7 +1441,7 @@ export class WarSystem {
       chief.alive = false;
       for (const id of loser.heirIds) sim.char(id).alive = false;
       sim.emit({ kind: 'civEnded', tick: sim.tick, civId: loser.id, civName: loser.name, chief: snap(chief), cause: 'conquered', multiVillage: true });
-      for (const s of this.soldiers) if (s.civId === loser.id) s.hp = 0;
+      this.soldiers = this.soldiers.filter((s) => s.civId !== loser.id);
     } else if (wasCapital) {
       // The chief falls with the capital. The heir flees to the largest village.
       remaining.sort((a, b) => b.population - a.population || a.id - b.id);
@@ -1457,6 +1495,11 @@ export class WarSystem {
   }
 
   /** A village has gone: forget its march map and siege. */
+  /** A people is gone: its soldiers leave the field at once. */
+  disband(civId: number): void {
+    this.soldiers = this.soldiers.filter((s) => s.civId !== civId);
+  }
+
   forgetVillage(id: number): void {
     this.fields.delete(id);
     this.siege.delete(id);
