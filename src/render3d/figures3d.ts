@@ -4,7 +4,7 @@
 import type { CubeBatch } from './cubes';
 import { rgb } from './cubes';
 
-export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'hunter' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'wanderer' | 'warchief' | 'hero';
+export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'hunter' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'swordsman' | 'crossbowman' | 'horseman' | 'knight' | 'wanderer' | 'warchief' | 'hero';
 
 export interface Figure3DOpts {
   role: Role3D;
@@ -279,7 +279,7 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.28, 0.28, 0.28, SKIN);
   if (o.face) addFace(b, x, y, z, yaw, s, o.face);
   // Arms swing opposite to the legs.
-  const archer = o.role === 'archer';
+  const archer = o.role === 'archer' || o.role === 'crossbowman';
   const armSwing = c ? (archer ? -1.45 : -1.25 - c.thrust * 0.5) : o.working ? Math.sin(o.phase * 2) * 1.1 - 0.6 : -swing * 0.8;
   const shieldArm = c ? (archer ? -1.5 : -0.9 - c.guard * 0.6) : -swing * 0.8;
   b.part(x, y, z, yaw, s, -0.26, 0.56, 0, shieldArm, 0.7, 0, 0, 0.1, 0.3, 0.12, tunic);
@@ -337,8 +337,24 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
       b.part(x, y, z, yaw, s, 0.12, 1.1, -0.06, 0, 0, 0, 0, 0.03, 0.14, 0.08, rgb('#f4efe2'));
       break;
     case 'soldier':
+    case 'swordsman':
       b.part(x, y, z, yaw, s, 0, 1.03, 0, 0, 0, 0, 0, 0.32, 0.12, 0.32, HELM);
       b.part(x, y, z, yaw, s, 0, 1.13, -0.02, 0, 0, 0, 0, 0.07, 0.09, 0.28, tunic);
+      if (o.role === 'swordsman') b.part(x, y, z, yaw, s, 0, 0.62, 0.005, 0, 0, 0, 0, 0.44, 0.2, 0.27, HELM); // a mail shirt
+      break;
+    case 'crossbowman':
+      b.part(x, y, z, yaw, s, 0, 1.02, 0, 0, 0, 0, 0, 0.32, 0.1, 0.32, HELM);
+      b.part(x, y, z, yaw, s, 0, 1.0, 0, 0, 0, 0, 0, 0.42, 0.03, 0.42, HELM);
+      break;
+    case 'horseman':
+      b.part(x, y, z, yaw, s, 0, 1.02, -0.02, 0, 0, 0, 0, 0.32, 0.1, 0.32, rgb('#5b4632'));
+      break;
+    case 'knight':
+      // A great helm with a slit, a plume in the people's colour, and plate on the body.
+      b.part(x, y, z, yaw, s, 0, 0.88, 0, 0, 0, 0, 0, 0.32, 0.34, 0.32, METAL);
+      b.part(x, y, z, yaw, s, 0, 0.9, 0.161, 0, 0, 0, 0, 0.22, 0.03, 0.01, rgb('#1e1e22'));
+      b.part(x, y, z, yaw, s, 0, 1.1, -0.04, 0, 0, 0, 0, 0.07, 0.12, 0.24, tunic);
+      b.part(x, y, z, yaw, s, 0, 0.6, 0.005, 0, 0, 0, 0, 0.44, 0.26, 0.27, METAL);
       break;
     case 'wanderer':
     case 'idle':
@@ -393,7 +409,28 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
       hand(0.5, 0.05, 0.6, 0.05, WOOD);
       hand(0.78, 0.04, 0.06, 0.42, METAL, 0.1);
       break;
+    case 'swordsman': {
+      // A sword in the right hand, swung when striking; a round shield on the left.
+      hand(0.52, 0.07, 0.06, 0.07, rgb('#5b3a20'), 0.12);
+      hand(0.52, 0.16, 0.03, 0.05, METAL, 0.12);
+      hand(0.52, 0.04, 0.05, 0.5, METAL, 0.42);
+      const g = c ? c.guard : 0;
+      b.part(x, y, z, yaw, s, -0.3 + g * 0.1, 0.58 + g * 0.14, 0.18 + g * 0.08, 0, 0, 0, 0, 0.4, 0.4, 0.06, tunic);
+      b.part(x, y, z, yaw, s, -0.3 + g * 0.1, 0.58 + g * 0.14, 0.22 + g * 0.08, 0, 0, 0, 0, 0.12, 0.12, 0.04, METAL);
+      break;
+    }
+    case 'crossbowman': {
+      // A crossbow held level in front, a bolt case at the hip.
+      b.part(x, y, z, yaw, s, 0.18, 0.44, -0.05, 0, 0, 0, 0, 0.08, 0.24, 0.08, CAP);
+      const up = c ? 0.12 : 0;
+      b.part(x, y, z, yaw, s, 0.05, 0.62 + up, 0.3, 0, 0, 0, 0, 0.06, 0.06, 0.5, WOOD);
+      b.part(x, y, z, yaw, s, 0.05, 0.64 + up, 0.52, 0, 0, 0, 0, 0.48, 0.04, 0.05, METAL);
+      b.part(x, y, z, yaw, s, 0.05, 0.645 + up, 0.46, 0, 0, 0, 0, 0.46, 0.012, 0.012, rgb('#e8e2d0'));
+      break;
+    }
     case 'soldier':
+    case 'horseman':
+    case 'knight':
     case 'warchief':
     case 'hero': {
       if (c) {

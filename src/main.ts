@@ -4,6 +4,7 @@ import './style.css';
 import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
 import { AGE_NAMES, TECHS, tech } from './sim/tech';
+import { TROOP_CLASSES, troop } from './sim/war';
 import { townSpread } from './sim/town';
 import { BUILDINGS, buildingType } from './sim/buildings';
 import { civicSpots, fieldTiles, pastureSpot } from './sim/sites';
@@ -325,10 +326,18 @@ function storeRows(v: Village): { label: string; value: string }[] {
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
     { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },
     loyaltyRow(v),
+    armouryRow(v),
     buildingsRow(v),
     pastureRow(v),
     huntRow(v),
   ];
+}
+
+/** Trained men's kit, put away in peace: who the village can send to war without paying again. */
+function armouryRow(v: Village): { label: string; value: string } {
+  const kit = sim.war.kit(v);
+  const parts = TROOP_CLASSES.filter((k) => kit[k] >= 1).map((k) => `${kit[k]} ${troop(k).name}`);
+  return { label: 'Trained men', value: parts.length ? parts.join(', ') : 'none yet' };
 }
 
 /** How loyal the village is to its capital, and why. */

@@ -13,6 +13,15 @@ import type { WallTile } from './forts';
 
 export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'assault';
 
+export type TroopClass = 'spear' | 'archer' | 'sword' | 'horse' | 'crossbow' | 'knight';
+export const TROOP_CLASSES: TroopClass[] = ['spear', 'archer', 'sword', 'horse', 'crossbow', 'knight'];
+/** Best first: the order a village tries to arm its men in. */
+const ARM_ORDER: TroopClass[] = ['knight', 'crossbow', 'horse', 'sword', 'archer'];
+
+export function troop(k: TroopClass) {
+  return CONFIG.troops.classes[k];
+}
+
 export interface Soldier {
   id: number;
   civId: number;
@@ -42,8 +51,10 @@ export interface Soldier {
   routed: boolean;
   /** Knocked back by a blow: can't act until this substep has passed. */
   stunUntil: number;
-  /** Spearman or archer. */
-  kind: 'spear' | 'archer';
+  /** What the soldier was trained and armed as. */
+  kind: TroopClass;
+  /** Wears a leather jerkin (spearmen and archers whose village had leather). */
+  jerkin?: boolean;
   /** Place in the marching formation this substep, if any. */
   slotX?: number;
   slotY?: number;
@@ -335,6 +346,12 @@ export class WarSystem {
       // A disloyal village sends fewer men, or none; and every man taken costs the crown some loyalty.
       let want = Math.floor(v.population * w.soldierShare * sim.loyalty.compliance(v)) - already;
       if (want > 0) sim.loyalty.conscripted(v, want);
+      const levy = new Map<TroopClass, number>();
+      let levied = 0;
+      for (const s of this.soldiers) if (s.homeId === v.id && !s.leader) {
+        levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
+        levied++;
+      }
       while (want-- > 0) {
         if (this.soldiersOf(civId).length >= w.maxSoldiersPerCiv) return;
         if (this.soldiers.length >= w.maxSoldiersInWorld) return;
@@ -346,9 +363,89 @@ export class WarSystem {
         const sx = walkable(sim.world, Math.floor(x), Math.floor(y)) ? x : v.x + 0.5;
         const sy = walkable(sim.world, Math.floor(x), Math.floor(y)) ? y : v.y + 0.5;
         const s = this.spawn(war, civId, v, sx, sy, null, null);
-        if (this.hasBows(civId) && sim.rng.chance(w.archerShare)) s.kind = 'archer';
+        this.arm(s, v, civId, levy, levied);
+        levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
+        levied++;
       }
     }
+  }
+
+  /** Kit a village keeps for its trained soldiers, by class: weapons put away in peace. */
+  private kits = new Map<number, Record<TroopClass, number>>();
+
+  kit(v: Village): Record<TroopClass, number> {
+    let k = this.kits.get(v.id);
+    if (!k) {
+      k = { spear: 0, archer: 0, sword: 0, horse: 0, crossbow: 0, knight: 0 };
+      this.kits.set(v.id, k);
+    }
+    return k;
+  }
+
+  /** Can the village pay for this kit? (Coins come from its purse, or the treasury at the capital.) */
+  private canPay(v: Village, civId: number, cost: Record<string, number>): boolean {
+    const civ = this.sim.civ(civId);
+    for (const [g, n] of Object.entries(cost)) {
+      if (g === 'coins') {
+        const purse = v.coins + (civ && civ.capitalId === v.id ? civ.treasury : 0);
+        if (purse < n) return false;
+      } else if ((v.store as Record<string, number>)[g] < n) return false;
+    }
+    return true;
+  }
+
+  private pay(v: Village, civId: number, cost: Record<string, number>): void {
+    const civ = this.sim.civ(civId);
+    for (const [g, n] of Object.entries(cost)) {
+      if (g !== 'coins') {
+        (v.store as Record<string, number>)[g] -= n;
+        continue;
+      }
+      const fromPurse = Math.min(v.coins, n);
+      v.coins -= fromPurse;
+      if (civ && n > fromPurse) civ.treasury -= n - fromPurse;
+    }
+  }
+
+  /** Give a new soldier the best kit the village has put away, or can make, while its levy wants more of that class. */
+  private arm(s: Soldier, v: Village, civId: number, levy: Map<TroopClass, number>, levied: number): void {
+    const t = CONFIG.troops;
+    const kit = this.kit(v);
+    let kind: TroopClass = 'spear';
+    for (const k of ARM_ORDER) {
+      const tc = troop(k);
+      if (tc.tech && !this.sim.tech.knows(civId, tc.tech as never)) continue;
+      if ((levy.get(k) ?? 0) >= Math.ceil((levied + 1) * t.want[k])) continue;
+      if (kit[k] > 0) {
+        kit[k]--;
+        kind = k;
+        break;
+      }
+      if (this.canPay(v, civId, tc.kit)) {
+        this.pay(v, civId, tc.kit);
+        kind = k;
+        break;
+      }
+    }
+    if (kind === 'spear') {
+      if (kit.spear > 0) kit.spear--;
+      else if (v.store.wood >= 1) v.store.wood -= 1;
+    }
+    s.kind = kind;
+    s.hp = troop(kind).hp + this.armourBonus(civId);
+    // Light troops get a leather jerkin if there is leather to spare.
+    if ((kind === 'spear' || kind === 'archer') && v.store.leather >= 1) {
+      v.store.leather -= 1;
+      s.jerkin = true;
+      s.hp += t.leatherArmourHp;
+    }
+  }
+
+  /** A soldier home from the war puts their kit away for next time. */
+  private stowKit(s: Soldier, home: Village): void {
+    if (s.leader) return;
+    this.kit(home)[s.kind]++;
+    if (s.jerkin) home.store.leather += 1;
   }
 
   private spawn(war: War, civId: number, home: Village, x: number, y: number, leader: 'chief' | 'hero' | null, charId: number | null): Soldier {
@@ -466,7 +563,36 @@ export class WarSystem {
 
   // ---------------------------------------------------------------- every month
 
+  /** For each war: where the defenders go out to meet the invaders on the road, if they dare. */
+  private intercepts = new Map<number, { x: number; y: number }>();
+
+  private planIntercepts(): void {
+    const t = CONFIG.troops;
+    this.intercepts.clear();
+    for (const war of this.wars) {
+      if (war.over || this.sim.tick < war.marchTick) continue;
+      const target = this.sim.village(war.targetId);
+      if (!target) continue;
+      let n = 0, sx = 0, sy = 0, def = 0;
+      for (const s of this.soldiers) {
+        if (s.warId !== war.id || s.hp <= 0) continue;
+        if (s.civId === war.attackerId && s.state === 'march') {
+          n++;
+          sx += s.x;
+          sy += s.y;
+        } else if (s.civId === war.defenderId) def++;
+      }
+      if (n === 0) continue;
+      const x = sx / n;
+      const y = sy / n;
+      const d = Math.hypot(x - target.x - 0.5, y - target.y - 0.5);
+      if (d > t.interceptTiles || d < 5 || def < n * t.interceptRatio) continue;
+      this.intercepts.set(war.id, { x, y });
+    }
+  }
+
   monthly(): void {
+    this.planIntercepts();
     for (const s of this.soldiers) {
       s.prevX = s.x;
       s.prevY = s.y;
@@ -585,20 +711,21 @@ export class WarSystem {
 
     if (s.state !== 'return') {
       // Fight anyone close enough.
-      const sight = s.kind === 'archer' ? w.archerRange + 0.5 : w.sightTiles;
+      const range = troop(s.kind).ranged ?? 0;
+      const sight = range ? range + 0.5 : w.sightTiles;
       let foe = s.foeId !== null ? this.soldiers.find((o) => o.id === s.foeId && o.hp > 0) ?? null : null;
       if (foe && Math.hypot(foe.x - s.x, foe.y - s.y) > sight) foe = null;
       if (!foe) foe = this.nearestEnemy(s, grid, sight);
       // Arrows fly over a wooden palisade, but not through stone walls.
-      if (foe && s.kind === 'archer' && Math.hypot(foe.x - s.x, foe.y - s.y) >= w.archerMinRange && !this.clearShot(s.x, s.y, foe.x, foe.y)) foe = null;
+      if (foe && range && Math.hypot(foe.x - s.x, foe.y - s.y) >= w.archerMinRange && !this.clearShot(s.x, s.y, foe.x, foe.y)) foe = null;
       s.foeId = foe ? foe.id : null;
       if (foe) {
         const d = Math.hypot(foe.x - s.x, foe.y - s.y);
         // Archers stand off and shoot; only an enemy right on top of them makes them fight hand to hand.
-        if (s.kind === 'archer' && d <= w.archerRange && d >= w.archerMinRange) {
+        if (range && d <= range && d >= w.archerMinRange) {
           s.state = 'fight';
           s.lastStrike = this.substep;
-          this.shoot(s.x, s.y, 0.6, foe, w.archerHit - (d / w.archerRange) * w.archerFalloff + sim.heroEffects(s.civId).soldierHit, s);
+          this.shoot(s.x, s.y, 0.6, foe, w.archerHit - (d / range) * w.archerFalloff + sim.heroEffects(s.civId).soldierHit, s);
           return;
         }
         if (d <= w.reachTiles) {
@@ -606,7 +733,9 @@ export class WarSystem {
           s.lastStrike = this.substep;
           if (sim.rng.chance(this.hitChance(s, foe))) {
             const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId);
-            foe.hp -= Math.max(1, Math.round((sim.rng.int(w.damage[0], w.damage[1]) + extra) * (s.kind === 'archer' ? w.archerMeleeDamage : 1)));
+            const dmg = s.leader ? w.damage : troop(s.kind).damage;
+            const counter = CONFIG.troops.counters[s.kind]?.[foe.kind] ?? 1;
+            foe.hp -= Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1)));
             foe.lastHit = this.substep;
             this.knockBack(foe, s);
             if (foe.hp <= 0) this.felled(s, foe);
@@ -643,6 +772,7 @@ export class WarSystem {
       s.state = 'return';
       if (Math.hypot(home.x + 0.5 - s.x, home.y + 0.5 - s.y) < 1) {
         home.population++;
+        this.stowKit(s, home);
         s.hp = -999; // removed quietly: they are home, not dead
         return;
       }
@@ -680,6 +810,11 @@ export class WarSystem {
         if (!moved && hit) this.assault(s, war, hit.x, hit.y);
         else s.wallX = s.wallY = undefined;
       }
+    } else if (war && this.intercepts.has(war.id) && !s.leader) {
+      // The invaders are on the road and the defenders feel strong enough: march out and meet them.
+      const p = this.intercepts.get(war.id)!;
+      s.state = 'march';
+      if (!this.moveToward(s, p.x, p.y)) this.march(s, goal);
     } else {
       // Defenders gather at the threatened village and wait.
       if (dGoal < 1.8) {
@@ -703,7 +838,10 @@ export class WarSystem {
     const my = hit ? 0 : (sim.rng.next() - 0.5) * 1.4;
     this.arrows.push({ id: this.nextArrow++, fromX: x, fromY: y, fromH: h, toX: foe.x + mx, toY: foe.y + my, hit, substep: this.substep });
     if (!hit) return;
-    foe.hp -= sim.rng.int(w.arrowDamage[0], w.arrowDamage[1]);
+    if (shooter) {
+      const dmg = troop(shooter.kind).damage;
+      foe.hp -= Math.max(1, Math.round(sim.rng.int(dmg[0], dmg[1]) * (CONFIG.troops.counters[shooter.kind]?.[foe.kind] ?? 1)));
+    } else foe.hp -= sim.rng.int(w.arrowDamage[0], w.arrowDamage[1]);
     foe.lastHit = this.substep;
     // An arrow staggers its target backward, away from the shot.
     const dx = foe.x - x;
@@ -878,7 +1016,8 @@ export class WarSystem {
   /** Step toward a point, if the land there can be walked on. */
   private moveToward(s: Soldier, tx: number, ty: number): boolean {
     // On the road between towns, armies keep a marching pace; in the fight they move at fighting pace.
-    const step = CONFIG.war.moveTilesPerSubstep * (s.state === 'march' || s.state === 'return' ? CONFIG.war.marchPace : 1);
+    // Never more than most of a tile at a step, so nobody slips through a wall.
+    const step = Math.min(0.9, CONFIG.war.moveTilesPerSubstep * (s.state === 'march' || s.state === 'return' ? CONFIG.war.marchPace : 1) * (s.leader ? 1 : troop(s.kind).pace));
     const dx = tx - s.x;
     const dy = ty - s.y;
     const d = Math.hypot(dx, dy);
@@ -1008,7 +1147,7 @@ export class WarSystem {
       fy /= fl;
       // Ranks: spears first, leaders in the middle, archers behind.
       const rest = g.filter((s) => s !== lead);
-      const order = (s: Soldier) => (s.leader ? 1 : s.kind === 'archer' ? 2 : 0);
+      const order = (s: Soldier) => (s.leader ? 1 : troop(s.kind).ranged ? 2 : 0);
       rest.sort((a, b) => order(a) - order(b) || a.id - b.id);
       const width = Math.max(3, Math.min(f.formationMaxWidth, Math.ceil(Math.sqrt(g.length) * 1.4)));
       const sp = f.formationSpacing;
@@ -1321,6 +1460,7 @@ export class WarSystem {
   forgetVillage(id: number): void {
     this.fields.delete(id);
     this.siege.delete(id);
+    this.kits.delete(id);
   }
 }
 

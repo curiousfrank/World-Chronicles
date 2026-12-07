@@ -19,6 +19,7 @@ import { CubeBatch, rgb } from './cubes';
 import { addAnimal, addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
 import { civicSpots, fieldTiles, pastureSpot, resetSites, storeSpot, workSites } from '../sim/sites';
 import type { BuildingId } from '../sim/buildings';
+import type { TroopClass } from '../sim/war';
 import type { Good } from '../sim/resources';
 import type { Carrier } from '../render/actors';
 
@@ -110,6 +111,7 @@ const SHUTTER = rgb('#4f6b3a');
 const SHINGLE = rgb('#8a5236');
 const SHINGLE_DARK = rgb('#6f3f2a');
 const HIT_RED = rgb('#ff2a1a');
+const TROOP_ROLE: Record<TroopClass, Role3D> = { spear: 'soldier', archer: 'archer', sword: 'swordsman', crossbow: 'crossbowman', horse: 'horseman', knight: 'knight' };
 
 /** "King Orra" or "Queen Orra". */
 function ruler(c: { name: string; sex: string }): string {
@@ -1757,7 +1759,7 @@ export class Renderer3D {
       // Squared up to an enemy within reach: fighting stance, thrusts, and the shield raised
       // when the enemy is driving at us.
       let combat: { thrust: number; guard: number; sway: number } | undefined;
-      if (so.kind === 'archer' && foe && so.state === 'fight' && ws.substep - so.lastStrike <= 2 && Math.hypot(foe.x - so.x, foe.y - so.y) > CONFIG.war.archerMinRange) {
+      if ((so.kind === 'archer' || so.kind === 'crossbow') && foe && so.state === 'fight' && ws.substep - so.lastStrike <= 2 && Math.hypot(foe.x - so.x, foe.y - so.y) > CONFIG.war.archerMinRange) {
         // Shooting: draw, loose, nock the next.
         combat = { thrust: strikeAt(so.id), guard: 0, sway: 0 };
       } else if (atWall && !foe) {
@@ -1785,7 +1787,7 @@ export class Renderer3D {
       }
       const striking = ws.substep - so.lastStrike <= 2;
       const g = this.groundAt(x, y);
-      const role: Role3D = so.leader === 'chief' ? 'warchief' : so.leader === 'hero' ? 'hero' : so.kind === 'archer' ? 'archer' : 'soldier';
+      const role: Role3D = so.leader === 'chief' ? 'warchief' : so.leader === 'hero' ? 'hero' : TROOP_ROLE[so.kind];
       const s = this.figSize(role);
       if (so.leader && so.charId !== null) {
         // Gold square at the feet, and a name tag when close enough to read.
@@ -1802,9 +1804,19 @@ export class Renderer3D {
         this.cubes.tint = HIT_RED;
         this.cubes.tintAmount = 0.75 * flash;
       }
+      // Horsemen and knights ride: the horse below, the rider on its back.
+      const riding = !so.leader && (so.kind === 'horse' || so.kind === 'knight');
+      if (riding) {
+        const hs = s * 1.25;
+        const civColor = sim.civ(so.civId)?.color ?? '#888888';
+        addAnimal(this.cubes, x, g + lift, y, yaw, hs, 'horse', performance.now() / 110 + so.id, moving && this.walkSpeed > 0, false, so.id);
+        // A saddle cloth in the people's colour (a long caparison for a knight).
+        this.cubes.part(x, g + lift, y, yaw, hs, 0, so.kind === 'knight' ? 0.5 : 0.66, 0, 0, 0, 0, 0, 0.26, so.kind === 'knight' ? 0.3 : 0.06, so.kind === 'knight' ? 0.6 : 0.3, rgb(civColor));
+        lift += hs * 0.5;
+      }
       addFigure(this.cubes, x, g + lift, y, yaw, s, sim.civ(so.civId)?.color ?? '#888888', {
         role,
-        moving: moving && this.walkSpeed > 0,
+        moving: moving && this.walkSpeed > 0 && !riding,
         phase: performance.now() / 110 + so.id,
         working: striking && this.walkSpeed > 0,
         combat,

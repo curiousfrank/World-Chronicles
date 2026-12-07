@@ -79,6 +79,35 @@ export const CONFIG = {
   },
 
   // Governors of villages (the chief rules the capital in person).
+  // Troop classes. Each is trained once: the village pays for the kit, and the soldier keeps it,
+  // putting it away to work in peace and taking it up again in war. A village arms the best
+  // troops it knows how to make and can pay for, so rich towns field better armies.
+  troops: {
+    // tech: needed to train them; hp; damage per blow; pace: marching speed, times a spearman's;
+    // ranged: shoots (range in tiles); kit: what one soldier's gear costs, once.
+    classes: {
+      spear: { name: 'spearmen', tech: null, hp: 8, damage: [1, 3], pace: 1, kit: { wood: 1 } },
+      archer: { name: 'archers', tech: 'archery', hp: 6, damage: [1, 2], pace: 1, ranged: 4.5, kit: { wood: 2 } },
+      sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { iron: 2, leather: 1 } },
+      horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1, leather: 1 } },
+      crossbow: { name: 'crossbowmen', tech: 'crossbows', hp: 7, damage: [2, 3], pace: 1, ranged: 3.5, kit: { wood: 2, iron: 1 } },
+      knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, iron: 3, leather: 1, coins: 8 } },
+    } as Record<string, { name: string; tech: string | null; hp: number; damage: [number, number]; pace: number; ranged?: number; kit: Record<string, number> }>,
+    // How much of each class a village wants in its levy (it settles for spearmen when it can't do better).
+    want: { knight: 0.12, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.2 } as Record<string, number>,
+    // Counters: damage dealt by the first class to the second is multiplied by this.
+    counters: {
+      spear: { horse: 2, knight: 2 },
+      sword: { spear: 1.5, archer: 1.5, crossbow: 1.5 },
+      horse: { archer: 2, crossbow: 2, sword: 1.3 },
+      knight: { spear: 1.3, sword: 1.6, archer: 2, crossbow: 1.3 },
+      archer: { spear: 1.3, sword: 1.2 },
+      crossbow: { knight: 2.2, horse: 1.6, sword: 1.3 },
+    } as Record<string, Record<string, number>>,
+    leatherArmourHp: 2, // spearmen and archers given a leather jerkin (if the village has leather to spare)
+    interceptTiles: 22, // defenders march out to meet an army this close to the town it is marching on...
+    interceptRatio: 0.7, // ...if they are at least this many to every attacker
+  },
   loyalty: {
     start: 65, // a new village's loyalty to its capital
     base: 62, // what loyalty drifts toward before anything else counts
