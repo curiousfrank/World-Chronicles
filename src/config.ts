@@ -148,6 +148,10 @@ export const CONFIG = {
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
     captureShareOfPopulation: 0.5, // months x attackers needed = this x village population
     sackedShare: 0.3, // share of people lost when a village is captured
+    burnChancePerMonth: 0.25, // chance each month of siege that besiegers burn a hut
+    cruelBurnBonus: 0.2, // ...more under a cruel chief
+    burnedOnCapture: 0.2, // share of huts burned when a village is taken
+    fireMonths: 4, // how long a fire burns on the map
   },
 
   // Chiefs who ride to war, heroes, and how traits change a fight.
@@ -221,6 +225,9 @@ export const CONFIG = {
     workSecondsMax: 7,
     childShare: 0.25, // share of idle figures drawn as children
     minFigurePx: 8, // figurines never get smaller than this many pixels tall
+    facesFromFigurePx: 24, // faces are drawn once a grown-up figure is this many pixels tall
+    happyAbove: 65, // village mood (0-100) above which its people smile
+    sadBelow: 35, // ...and below which they look glum
   },
 
   view: {
@@ -241,6 +248,7 @@ export const CONFIG = {
     hutsPerHouse: 4, // one house is drawn for this many of the sim's huts
     blockLots: 2, // houses per side of a block; a street runs between blocks
     maxRadius: 7, // a town never spreads further than this many tiles from its square
+    ruinMonths: 36, // burned houses leave ruins on the map this long
   },
 
   voxel: {

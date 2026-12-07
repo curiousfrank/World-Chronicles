@@ -128,6 +128,9 @@ export class Chronicle {
         case 'heroDied':
           this.add(year, e.kind, this.pick(HERO_DIED, e));
           break;
+        case 'villageBurned':
+          this.add(year, e.kind, this.pick(VILLAGE_BURNED, e));
+          break;
         case 'villageCaptured':
           this.add(year, e.kind, this.pick(e.wasCapital ? CAPITAL_CAPTURED : VILLAGE_CAPTURED, e));
           break;
@@ -311,6 +314,12 @@ const BATTLE: Template<Ev<'battle'>>[] = [
   (e) => `The warriors of ${e.attacker} and ${e.defender} met in battle near ${e.placeName}.`,
   (e) => `Blood was spilled near ${e.placeName} as ${e.attacker} and ${e.defender} clashed.`,
   (e) => `Near ${e.placeName}, the first spears of the war between ${e.attacker} and ${e.defender} found their mark.`,
+];
+
+const VILLAGE_BURNED: Template<Ev<'villageBurned'>>[] = [
+  (e) => `The warriors of ${e.attacker} put the houses of ${e.villageName} to the torch.`,
+  (e) => `Smoke rose over ${e.villageName} as the army of ${e.attacker} set its homes alight.`,
+  (e) => `${e.villageName} burned. The soldiers of ${e.attacker} fired its roofs while ${e.defender} looked on.`,
 ];
 
 const VILLAGE_CAPTURED: Template<Ev<'villageCaptured'>>[] = [

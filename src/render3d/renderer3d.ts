@@ -11,11 +11,11 @@ import { Tile } from '../sim/tiles';
 import { PeopleLayer } from '../render/people';
 import { Effects } from '../render/effects';
 import { ActorLayer, type Actor } from '../render/actors';
-import { housesDrawn, houseSpot, townSpread, townStreets } from '../render/town';
+import { housesDrawn, houseSpot, townLots, townSpread, townStreets } from '../render/town';
 import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles';
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
-import { addFigure, figureScale, type Role3D } from './figures3d';
+import { addFigure, figureScale, type Mood3D, type Role3D } from './figures3d';
 
 const BAND_COLOR = '#f4efe2';
 const BAND_SPREAD = 0.9;
@@ -52,6 +52,11 @@ const THATCH = rgb('#d39a48');
 const THATCH_DARK = rgb('#b8802f');
 const POLE = rgb('#7a5230');
 const ROAD = rgb('#b59a6c');
+const ASH = rgb('#3a3430');
+const CHAR = rgb('#1f1a17');
+const SMOKE = rgb('#6b6a68');
+const FIRE_ORANGE = rgb('#ff7a1a');
+const FIRE_YELLOW = rgb('#ffd23a');
 const GOLD = rgb('#f2c230');
 const DROUGHT = rgb('#b07028');
 const HIT_RED = rgb('#ff2a1a');
@@ -507,6 +512,29 @@ export class Renderer3D {
       b.box(x, g + 0.59 * k, z, 0.28 * k, 0.1 * k, 0.26 * k, THATCH, yaw);
       b.box(x, g + 0.68 * k, z, 0.1 * k, 0.1 * k, 0.1 * k, peak, yaw);
     }
+    // Fire: troops have set the outer houses alight, and burned-out ruins stand beyond them.
+    const burning = vil.burnUntil >= sim.tick;
+    const showRuins = vil.burnedHuts > 0 && sim.tick - vil.burnUntil < CONFIG.town.ruinMonths;
+    if (burning || showRuins) {
+      const t = performance.now() / 1000;
+      const lots = townLots(sim, vil).length;
+      const ruins = Math.min(Math.ceil(vil.burnedHuts / CONFIG.town.hutsPerHouse), lots - houses);
+      for (let i = houses; i < houses + ruins; i++) {
+        const [x, z] = houseSpot(sim, vil, i);
+        const g = this.groundAt(x, z);
+        b.box(x, g + 0.03 * k, z, 0.56 * k, 0.06 * k, 0.5 * k, ASH);
+        b.box(x - 0.18 * k, g + 0.15 * k, z - 0.15 * k, 0.07 * k, 0.3 * k, 0.07 * k, CHAR);
+        b.box(x + 0.2 * k, g + 0.1 * k, z + 0.12 * k, 0.07 * k, 0.2 * k, 0.07 * k, CHAR);
+        b.box(x, g + 0.1 * k, z, 0.46 * k, 0.06 * k, 0.06 * k, CHAR, 0.6);
+        if (burning) this.addFire(x, g + 0.08 * k, z, k * 0.8, t, i);
+      }
+      if (burning) {
+        for (let i = Math.max(0, houses - 2); i < houses; i++) {
+          const [x, z] = houseSpot(sim, vil, i);
+          this.addFire(x, this.groundAt(x, z) + 0.5 * k, z, k, t, i);
+        }
+      }
+    }
     // The hut being built: corner posts, and a roof that grows.
     if (vil.buildProgress > 0) {
       const [sx, sz] = this.actors.siteSpot(sim, vil);
@@ -523,16 +551,45 @@ export class Renderer3D {
     b.box(cx, g + 1.64, cy, 0.12, 0.12, 0.12, GOLD);
   }
 
+  /** Flickering flames and rising smoke, standing on (x, y, z). */
+  private addFire(x: number, y: number, z: number, k: number, t: number, seed: number): void {
+    const spots = [[-0.12, -0.08], [0.1, 0.06], [0, 0.12], [0.08, -0.12]];
+    for (let j = 0; j < spots.length; j++) {
+      const f = 0.5 + 0.5 * Math.sin(t * 9 + j * 2.1 + seed * 1.7);
+      const h = (0.18 + 0.22 * f) * k;
+      const [ox, oz] = spots[j];
+      this.glow.box(x + ox * k, y + h / 2, z + oz * k, 0.13 * k, h, 0.13 * k, j % 2 === 0 ? FIRE_ORANGE : FIRE_YELLOW);
+      if (f > 0.7) this.glow.box(x + ox * k, y + h + 0.05 * k, z + oz * k, 0.06 * k, 0.08 * k, 0.06 * k, FIRE_YELLOW);
+    }
+    // Smoke puffs drift up and shrink.
+    for (let j = 0; j < 3; j++) {
+      const p = (t * 0.35 + j / 3 + seed * 0.13) % 1;
+      const s = (0.26 - p * 0.14) * k;
+      this.cubes.box(x + Math.sin(p * 3 + seed) * 0.15 * k, y + (0.45 + p * 1.6) * k, z + p * 0.2 * k, s, s, s, SMOKE);
+    }
+  }
+
   private addVillagers(vil: Village): void {
     const actors = this.actors.actors(vil.id);
     this.circlesDrawn += actors.length;
     for (const a of actors) {
       if (a.state === 'atHome') continue;
-      this.addActor(a, vil.color);
+      this.addActor(a, vil.color, this.moodFace(vil.mood));
     }
   }
 
-  private addActor(a: Actor, color: string): void {
+  /** A face for the village's mood, or none when figures are too small to show one. */
+  private moodFace(mood: number): Mood3D | undefined {
+    if (!this.facesShown) return undefined;
+    return mood >= CONFIG.people.happyAbove ? 'happy' : mood < CONFIG.people.sadBelow ? 'sad' : 'calm';
+  }
+
+  /** Faces are drawn only when figures are big enough on screen to read them. */
+  private get facesShown(): boolean {
+    return CONFIG.voxel.figureTiles * this.camera.tilePx >= CONFIG.people.facesFromFigurePx;
+  }
+
+  private addActor(a: Actor, color: string, face: Mood3D | undefined): void {
     const role: Role3D = a.child ? 'child' : a.job;
     const yaw = this.yawFor(a, a.moving ? a.tx - a.x : 0, a.moving ? a.ty - a.y : 0);
     addFigure(this.cubes, a.x, this.groundAt(a.x, a.y), a.y, yaw, this.figSize(role), color, {
@@ -541,6 +598,7 @@ export class Renderer3D {
       phase: a.phase,
       working: a.state === 'working' && a.timer > 0,
       carrying: a.carrying,
+      face,
     });
   }
 
@@ -554,7 +612,8 @@ export class Renderer3D {
       const g = this.groundAt(x, y);
       const s = this.figSize('chief');
       const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
-      addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160 });
+      const cap = sim.villages.find((v) => v.x + 0.5 === cx && v.y + 0.5 === cy);
+      addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50) });
       // A gold square at the chief's feet, to find them in a crowd.
       const r = s * 0.45;
       const t = s * 0.07;
@@ -684,6 +743,7 @@ export class Renderer3D {
         phase: performance.now() / 110 + so.id,
         working: striking && this.walkSpeed > 0,
         combat,
+        face: !this.facesShown ? undefined : flash > 0 ? 'wince' : combat || so.state === 'fight' ? 'angry' : so.routed ? 'sad' : 'calm',
       });
       this.cubes.tint = null;
     }

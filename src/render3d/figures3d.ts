@@ -16,6 +16,64 @@ export interface Figure3DOpts {
   fallen?: boolean;
   /** Squared up to an enemy: a fighting stance instead of a walk. */
   combat?: Combat3D;
+  /** The look on their face; left out when too far away to see one. */
+  face?: Mood3D;
+}
+
+export type Mood3D = 'happy' | 'calm' | 'sad' | 'angry' | 'wince';
+
+const EYE = rgb('#24170e');
+const MOUTH = rgb('#5e1f19');
+const TEETH = rgb('#f4efe2');
+const BROW = rgb('#3a2414');
+
+/** Eyes, brows and a mouth on the front of the head (head centre at y 0.86, front at z 0.14). */
+function addFace(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, mood: Mood3D): void {
+  const f = 0.147;
+  const p = (cx: number, cy: number, sx: number, sy: number, col: [number, number, number]) => b.part(x, y, z, yaw, s, cx, cy, f, 0, 0, 0, 0, sx, sy, 0.012, col);
+  // Eyes: squeezed shut when wincing.
+  if (mood === 'wince') {
+    p(-0.065, 0.895, 0.065, 0.016, EYE);
+    p(0.065, 0.895, 0.065, 0.016, EYE);
+  } else {
+    p(-0.065, 0.895, 0.045, 0.055, EYE);
+    p(0.065, 0.895, 0.045, 0.055, EYE);
+  }
+  switch (mood) {
+    case 'happy':
+      p(0, 0.79, 0.08, 0.025, MOUTH);
+      p(-0.055, 0.805, 0.03, 0.025, MOUTH);
+      p(0.055, 0.805, 0.03, 0.025, MOUTH);
+      break;
+    case 'calm':
+      p(0, 0.8, 0.09, 0.022, MOUTH);
+      break;
+    case 'sad':
+      // Brows tilted up in the middle, mouth turned down.
+      p(-0.08, 0.935, 0.035, 0.018, BROW);
+      p(-0.045, 0.947, 0.035, 0.018, BROW);
+      p(0.045, 0.947, 0.035, 0.018, BROW);
+      p(0.08, 0.935, 0.035, 0.018, BROW);
+      p(0, 0.805, 0.08, 0.025, MOUTH);
+      p(-0.055, 0.79, 0.03, 0.025, MOUTH);
+      p(0.055, 0.79, 0.03, 0.025, MOUTH);
+      break;
+    case 'angry':
+      // Brows slanting down to the nose, teeth bared.
+      p(-0.085, 0.94, 0.04, 0.022, BROW);
+      p(-0.045, 0.925, 0.04, 0.022, BROW);
+      p(0.045, 0.925, 0.04, 0.022, BROW);
+      p(0.085, 0.94, 0.04, 0.022, BROW);
+      p(0, 0.795, 0.12, 0.045, MOUTH);
+      p(0, 0.807, 0.1, 0.014, TEETH);
+      break;
+    case 'wince':
+      p(-0.08, 0.93, 0.045, 0.02, BROW);
+      p(0.08, 0.93, 0.045, 0.02, BROW);
+      p(0, 0.792, 0.13, 0.05, MOUTH);
+      p(0, 0.792, 0.11, 0.018, TEETH);
+      break;
+  }
 }
 
 export interface Combat3D {
@@ -90,6 +148,7 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   b.part(x, y, z, yaw, s, 0, 0.54, 0, 0, 0, 0, 0, 0.42, 0.36, 0.26, tunic);
   if (crowned || o.role === 'hero') b.part(x, y, z, yaw, s, 0, 0.47, 0, 0, 0, 0, 0, 0.44, 0.06, 0.28, GOLD);
   b.part(x, y, z, yaw, s, 0, 0.86, 0, 0, 0, 0, 0, 0.28, 0.28, 0.28, SKIN);
+  if (o.face) addFace(b, x, y, z, yaw, s, o.face);
   // Arms swing opposite to the legs.
   const armSwing = c ? -1.25 - c.thrust * 0.5 : o.working ? Math.sin(o.phase * 2) * 1.1 - 0.6 : -swing * 0.8;
   const shieldArm = c ? -0.9 - c.guard * 0.6 : -swing * 0.8;

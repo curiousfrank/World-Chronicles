@@ -56,6 +56,8 @@ export interface War {
   over: boolean;
   /** Heroes made in this war, by civ id. */
   heroesMade: Record<number, number>;
+  /** Villages this war has set on fire (each is written in the Chronicle once). */
+  burned: number[];
 }
 
 /** A soldier's fall, kept briefly so the map can show it. */
@@ -191,6 +193,7 @@ export class WarSystem {
       clashed: false,
       over: false,
       heroesMade: {},
+      burned: [],
     };
     this.wars.push(war);
     sim.emit({
@@ -774,12 +777,32 @@ export class WarSystem {
         target.population -= killed;
         target.deathsThisYear += killed;
       }
+      // Besiegers set roofs alight. A cruel chief burns more readily.
+      const atkCiv = sim.civ(war.attackerId);
+      const cruel = atkCiv && sim.char(atkCiv.chiefId).trait === 'cruel';
+      if (target.huts > 1 && sim.rng.chance(w.burnChancePerMonth + (cruel ? w.cruelBurnBonus : 0))) {
+        this.burn(target, 1, war);
+      }
       const work = (this.siege.get(target.id) ?? 0) + attackers;
       this.siege.set(target.id, work);
       if (work >= target.population * w.captureShareOfPopulation || target.population <= 2) {
         this.capture(war, target);
       }
     }
+  }
+
+  /** Troops burn some of a village's huts. */
+  private burn(v: Village, huts: number, war: War): void {
+    const n = Math.min(huts, v.huts - 1);
+    if (n <= 0) return;
+    const sim = this.sim;
+    v.huts -= n;
+    if (v.burnUntil < sim.tick) v.burnedHuts = 0;
+    v.burnedHuts += n;
+    v.burnUntil = sim.tick + CONFIG.war.fireMonths;
+    if (war.burned.includes(v.id)) return;
+    war.burned.push(v.id);
+    sim.emit({ kind: 'villageBurned', tick: sim.tick, villageName: v.name, attacker: sim.civ(war.attackerId)?.name ?? '?', defender: sim.civ(war.defenderId)?.name ?? '?', huts: n });
   }
 
   /** How far along a siege is (0-1), for drawing. */
@@ -794,6 +817,7 @@ export class WarSystem {
     const loser = sim.civ(war.defenderId);
     if (!winner || !loser) return;
     const sacked = Math.floor(v.population * CONFIG.war.sackedShare);
+    this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
     v.population = Math.max(1, v.population - sacked);
     v.deathsThisYear += sacked;
     this.siege.delete(v.id);

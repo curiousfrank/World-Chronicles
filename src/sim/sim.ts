@@ -84,6 +84,10 @@ export interface Village {
   huts: number;
   /** 0-100, from food and recent deaths. */
   mood: number;
+  /** Houses are on fire until this tick (troops set them alight). */
+  burnUntil: number;
+  /** Huts burned in the latest fires; their ruins stand until rebuilt or cleared. */
+  burnedHuts: number;
   foundedTick: number;
   /** Builder-months put into the hut under construction. */
   buildProgress: number;
@@ -140,6 +144,7 @@ export type SimEvent =
   | { kind: 'warEnded'; tick: number; attacker: string; defender: string; result: string; deadAttackers: number; deadDefenders: number; years: number }
   | { kind: 'chiefRidesOut'; tick: number; civName: string; chief: CharSnap }
   | { kind: 'armyBroke'; tick: number; civName: string; fled: number }
+  | { kind: 'villageBurned'; tick: number; villageName: string; attacker: string; defender: string; huts: number }
   | { kind: 'heroRises'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
   | { kind: 'heroFell'; tick: number; civName: string; hero: CharSnap; kills: number; placeName: string }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
@@ -655,6 +660,8 @@ export class Sim {
       food: population * CONFIG.economy.startingFoodPerPerson,
       huts: 0,
       mood: CONFIG.mood.start,
+      burnUntil: -1,
+      burnedHuts: 0,
       foundedTick: this.tick,
       buildProgress: 0,
       birthProgress: 0,
