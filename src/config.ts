@@ -159,6 +159,13 @@ export const CONFIG = {
     moodGap: 5, // people leave a village whose mood is this much below a better one nearby
     sharePerYear: 0.05, // at most this share of its people move in a year
     maxTiles: 70, // to a village of their own people at most this far away
+    crowdMax: 0.3, // children are still born into full huts, up to this share more people than there are beds
+    crowdMoodPerShare: 120, // mood lost per share of people without a proper roof (e.g. 20% over = -24)
+    crowdMoodMax: 35,
+    settleYears: 10, // people in a village younger than this wait for huts rather than leave
+    leaveBelowMood: 50, // in a crowded town this unhappy, people pack up and go...
+    leaveSharePerYear: 0.1, // ...up to this share a year, more the unhappier they are
+    foreignTiles: 60, // if their own people have no room, they try a town of another people this close
   },
 
   // Everyday buildings.
@@ -262,13 +269,16 @@ export const CONFIG = {
   },
 
   huts: {
-    woodPerHut: 2, // wood a new hut uses; without it, huts go up at half speed
+    woodPerHut: 6, // wood a new hut uses; without it, only poor mud huts go up, slowly
     wagePerMonth: 0.5, // coins a hired builder is paid a month
     spendSharePerMonth: 0.03, // a village spends at most this share of its purse a month on hired builders
-    maxHiredShare: 0.2, // and hires at most this share of its people again in builders
+    maxHiredShare: 1, // and with coins hires up to this many builders again for each of its own
     peoplePerHut: 5,
     builderShare: 0.25, // share of people who build
-    workMonthsPerHut: 10, // builder-months to put up one hut
+    workMonthsPerHut: 20, // builder-months to put up one hut
+    buildersBase: 5, // at most this many builders work on a house at once...
+    peoplePerExtraBuilder: 100, // ...plus one for every this many people in town
+    noWoodSpeed: 0.3, // how fast huts go up with no wood for beams
     buildWhenFullAbove: 0.9, // start a new hut when housing is this full
   },
 

@@ -2,6 +2,7 @@
 // Pure logic: no drawing, no browser code. One tick = one in-game month.
 
 import { CONFIG } from '../config';
+import { townLots } from './town';
 import { OutpostSystem } from './outposts';
 import { Rng } from './rng';
 import { generateWorld, tileAt, walkable, type World } from './world';
@@ -190,6 +191,7 @@ export type SimEvent =
   | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'outpostFounded'; tick: number; villageName: string; what: string; tiles: number }
   | { kind: 'outpostSpent'; tick: number; villageName: string }
+  | { kind: 'peopleLeft'; tick: number; villageName: string; count: number; toOwn: number; abroad: number; wilds: number }
   | { kind: 'consortDied'; tick: number; civName: string; chief: CharSnap; consort: CharSnap }
   | { kind: 'outpostBurned'; tick: number; villageName: string; raider: string; what: string }
   | { kind: 'villageRevolted'; tick: number; villageName: string; oldCiv: string; newCiv: string; leader: CharSnap; wasGovernor: boolean }
@@ -345,6 +347,7 @@ export class Sim {
       this.governors.yearly();
       this.loyalty.yearly();
       this.migrate();
+      this.leaveCrowdedTowns();
       this.buildings.yearly();
       this.yearlyExpansion();
       this.resources.yearly();
@@ -427,6 +430,49 @@ export class Sim {
    * where there is food, room and a happier crowd, which is usually the
    * capital, since the nation's treasury pays for its building.
    */
+  /**
+   * Unhappy people in a crowded town leave: for a town of their own people
+   * with room, or failing that a foreign town nearby, or off into the wilds.
+   */
+  private leftTold = new Map<number, number>();
+
+  private leaveCrowdedTowns(): void {
+    const m = CONFIG.migration;
+    for (const v of [...this.villages]) {
+      const room = this.housing(v);
+      // Past what even crammed huts can hold, the homeless go whatever their mood.
+      // (A newly founded village is still putting up its first huts: its people wait for them.)
+      const settling = this.tick - v.foundedTick < m.settleYears * CONFIG.time.ticksPerYear;
+      const homeless = settling ? 0 : Math.max(0, v.population - Math.floor(room * (1 + m.crowdMax)));
+      if (v.population <= room || v.population < 20 || (v.mood >= m.leaveBelowMood && homeless === 0)) continue;
+      const share = v.mood < m.leaveBelowMood ? m.leaveSharePerYear * Math.min(1, (m.leaveBelowMood - v.mood) / 20) : 0;
+      let n = Math.min(v.population - room, Math.max(homeless, Math.ceil(v.population * share)));
+      if (n <= 0) continue;
+      const total = n;
+      // Somewhere with beds to spare: their own people first, then anyone they have met.
+      const options = this.villages
+        .filter((o) => o !== v && this.housing(o) > o.population && o.mood >= v.mood)
+        .map((o) => ({ o, d: Math.hypot(o.x - v.x, o.y - v.y), own: o.civId === v.civId }))
+        .filter(({ o, d, own }) => (own ? d <= m.maxTiles : d <= m.foreignTiles && this.metPairs.has(pairKey(o.civId, v.civId))))
+        .sort((a, b) => Number(b.own) - Number(a.own) || a.d - b.d);
+      let abroad = 0;
+      let toOwn = 0;
+      for (const { o, own } of options) {
+        if (n <= 0) break;
+        const k = Math.min(n, this.housing(o) - o.population);
+        o.population += k;
+        n -= k;
+        if (own) toOwn += k;
+        else abroad += k;
+      }
+      v.population -= total;
+      const told = this.leftTold.get(v.id) ?? -Infinity;
+      if (total >= 5 && this.tick - told >= 10 * CONFIG.time.ticksPerYear) this.leftTold.set(v.id, this.tick);
+      else continue;
+      this.emit({ kind: 'peopleLeft', tick: this.tick, villageName: v.name, count: total, toOwn, abroad, wilds: n });
+    }
+  }
+
   private migrate(): void {
     const m = CONFIG.migration;
     for (const v of [...this.villages]) {
@@ -523,7 +569,9 @@ export class Sim {
     }
 
     // Growth: only with food to spare and room in the huts.
-    if (v.surplus > eaten * e.growthNeedsSurplusShare && v.food > 0 && v.population < this.housing(v)) {
+    // Children are born into full huts too, up to a point: crowding makes people unhappy and some leave.
+    const roomFor = Math.floor(this.housing(v) * (1 + CONFIG.migration.crowdMax));
+    if (v.surplus > eaten * e.growthNeedsSurplusShare && v.food > 0 && v.population < roomFor) {
       // Better fed, more children: births follow the food to spare per person.
       const spare = v.surplus / Math.max(1, eaten);
       const fed = Math.max(e.birthsMinFactor, Math.min(e.birthsMaxFactor, spare / e.birthsFullAtSurplus));
@@ -532,7 +580,7 @@ export class Sim {
       const capital = this.civ(v.civId)?.capitalId === v.id;
       const lost = capital ? 0 : Math.max(e.childDeathMin, e.childDeathShare - e.childDeathClothed * v.clothed - e.childDeathPerGranary * this.buildings.level(v, 'granary'));
       v.birthProgress += (v.population * e.growthPerYear * fed * (1 - lost)) / months;
-      const births = Math.min(Math.floor(v.birthProgress), this.housing(v) - v.population);
+      const births = Math.min(Math.floor(v.birthProgress), roomFor - v.population);
       if (births > 0) {
         v.population += births;
         v.birthProgress -= births;
@@ -547,13 +595,17 @@ export class Sim {
     const h = CONFIG.huts;
     const crowded = v.population > this.housing(v);
     const nearlyFull = v.population >= this.housing(v) * h.buildWhenFullAbove;
-    if (crowded || (nearlyFull && v.surplus > 0 && v.food > 0)) {
+    // A town can only build on the lots it has: hemmed in by water, rock or neighbours, it fills up.
+    const lotsLeft = townLots(this, v).length * CONFIG.town.hutsPerHouse - v.huts;
+    if (lotsLeft > 0 && (crowded || (nearlyFull && v.surplus > 0 && v.food > 0))) {
       // Without wood for beams, building goes at half speed.
       const wood = v.store.wood >= h.woodPerHut;
       // Coins hire extra builders: the village purse, and for the capital the nation's treasury too.
       const civ = this.civ(v.civId);
       const purse = civ?.capitalId === v.id ? v.coins + civ.treasury : v.coins;
-      const hired = Math.min(Math.floor(v.population * h.maxHiredShare), Math.floor((purse * h.spendSharePerMonth) / h.wagePerMonth));
+      // Only so many hands can work on one house at a time.
+      const crew = h.buildersBase + v.population / h.peoplePerExtraBuilder;
+      const hired = Math.max(0, Math.min(Math.floor(crew * h.maxHiredShare), Math.floor((purse * h.spendSharePerMonth) / h.wagePerMonth)));
       if (hired > 0) {
         let pay = hired * h.wagePerMonth;
         const fromPurse = Math.min(v.coins, pay);
@@ -561,7 +613,7 @@ export class Sim {
         pay -= fromPurse;
         if (pay > 0 && civ) civ.treasury = Math.max(0, civ.treasury - pay);
       }
-      v.buildProgress += (v.population * h.builderShare + hired) * (wood ? 1 : 0.5);
+      v.buildProgress += (Math.min(crew, v.population * h.builderShare) + hired) * (wood ? 1 : h.noWoodSpeed);
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
         if (wood) v.store.wood -= h.woodPerHut;
@@ -593,6 +645,9 @@ export class Sim {
     v.store.wool -= woolUsed;
     v.clothed = woolNeed > 0 ? woolUsed / woolNeed : 0;
     target += CONFIG.animals.clothedMood * v.clothed;
+    // Too many people for the huts: families crammed together, some sleeping out.
+    const over = v.population / Math.max(1, this.housing(v)) - 1;
+    if (over > 0) target -= Math.min(CONFIG.migration.crowdMoodMax, over * CONFIG.migration.crowdMoodPerShare);
     // Heavy taxes sour people; light ones please them a little.
     const civ = this.civ(v.civId);
     if (civ) target -= (this.trade.taxRate(civ) - CONFIG.trade.taxRate) * CONFIG.trade.taxMoodPerShare;

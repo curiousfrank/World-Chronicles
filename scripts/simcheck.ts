@@ -184,9 +184,11 @@ function runWorld(seed: number): Sim {
     // Once a year: count years a village has more people than its huts hold.
     if (sim.tick % CONFIG.time.ticksPerYear === 0) {
       for (const v of sim.villages) {
-        const over = v.population > sim.housing(v) ? (overcrowdedYears.get(v.id) ?? 0) + 1 : 0;
+        // Crowding is allowed now (it makes people unhappy and some leave), but not far past what births allow.
+        const limit = sim.housing(v) * (1 + CONFIG.migration.crowdMax) + 10;
+        const over = v.population > limit ? (overcrowdedYears.get(v.id) ?? 0) + 1 : 0;
         overcrowdedYears.set(v.id, over);
-        if (over > 5) fail(`Seed ${seed}: village ${v.name} had more people than its huts hold for over 5 years.`);
+        if (over > 5) fail(`Seed ${seed}: village ${v.name} had far more people than its huts hold for over 5 years.`);
       }
     }
   }
