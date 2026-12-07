@@ -77,6 +77,10 @@ export interface War {
   defenderId: number;
   /** The enemy village the attackers are trying to take. */
   targetId: number;
+  /** The besieged are sallying out: how many went out, and until when. */
+  sally?: { from: number; until: number } | null;
+  /** No new sally before this tick (after one is beaten back). */
+  sallyReady?: number;
   /** Months the besieged town has been out of food. */
   starving?: number;
   /** When the attackers last had nobody in the field (while they try to raise more). */
@@ -910,6 +914,9 @@ export class WarSystem {
       const p = this.intercepts.get(war.id)!;
       s.state = 'march';
       if (!this.moveToward(s, p.x, p.y)) this.march(s, goal);
+    } else if (war && war.sally && s.civId === war.defenderId && !troop(s.kind).ranged && !s.leader) {
+      // Sallying out to break the siege.
+      this.sallyStep(s, war, goal);
     } else if (war && troop(s.kind).ranged && this.climbWall(s, war, goal)) {
       // Archers make for the walls of the threatened town.
     } else {
@@ -1563,9 +1570,14 @@ export class WarSystem {
       const target = sim.village(war.targetId);
       if (!target) continue;
       // Cut off with empty granaries, a town holds out a few months, then gives in.
-      const ringed = this.soldiers.some((s) => s.civId === war.attackerId && s.hp > 0 && Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < CONFIG.town.maxRadius + 6);
+      // Only an army big enough to hold the roads against the garrison really cuts a town off.
+      const inReach = (s: Soldier) => s.hp > 0 && Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < CONFIG.town.maxRadius + 6;
+      const ringers = this.soldiers.filter((s) => s.civId === war.attackerId && inReach(s)).length;
+      const garrison = this.soldiers.filter((s) => s.civId === war.defenderId && inReach(s)).length;
+      const ringed = ringers >= Math.max(3, garrison * w.blockadeRatio);
       if (ringed && target.food <= 0.5) war.starving = (war.starving ?? 0) + 1;
       else war.starving = Math.max(0, (war.starving ?? 0) - 1);
+      this.sallies(war, target);
       if ((war.starving ?? 0) >= w.starveSurrenderMonths) {
         sim.emit({ kind: 'townStarved', tick: sim.tick, villageName: target.name, attacker: sim.civ(war.attackerId)?.name ?? '?' });
         this.capture(war, target);
@@ -1597,6 +1609,79 @@ export class WarSystem {
         this.capture(war, target);
       }
     }
+  }
+
+  /**
+   * A besieged town that is going hungry and still has men may sally out to
+   * break the siege. If the sally loses too many, or drags on, it breaks and
+   * the men fall back behind the walls to wait for help.
+   */
+  private sallies(war: War, target: Village): void {
+    const sim = this.sim;
+    const w = CONFIG.war;
+    const fort = sim.forts.fortOf(target);
+    if (!fort) return;
+    const near = (s: Soldier, r: number) => Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < r;
+    const defenders = this.soldiers.filter((s) => s.civId === war.defenderId && s.hp > 0 && !s.routed && near(s, CONFIG.town.maxRadius + 12)).length;
+    const attackers = this.soldiers.filter((s) => s.civId === war.attackerId && s.hp > 0 && near(s, CONFIG.town.maxRadius + 12)).length;
+    if (war.sally) {
+      const beaten = defenders < war.sally.from * w.sallyBreakShare;
+      if (beaten || sim.tick >= war.sally.until || attackers === 0) {
+        war.sally = null;
+        war.sallyReady = sim.tick + w.sallyCooldownMonths;
+        sim.forts.sallying.delete(fort.id);
+        if (beaten) sim.emit({ kind: 'sallyBroken', tick: sim.tick, villageName: target.name });
+      }
+      return;
+    }
+    const hungry = (war.starving ?? 0) >= 1 || target.food < target.population * w.sallyFoodShare;
+    if (!hungry || attackers === 0 || defenders < Math.max(4, attackers * w.sallyMinRatio) || sim.tick < (war.sallyReady ?? 0)) return;
+    war.sally = { from: defenders, until: sim.tick + w.sallyMonths };
+    sim.forts.sallying.add(fort.id);
+    sim.emit({ kind: 'sallyOut', tick: sim.tick, villageName: target.name, defenders, attackers });
+  }
+
+  /** Out through the nearest gate and at the besiegers. */
+  private sallyStep(s: Soldier, war: War, goal: Village): void {
+    const sim = this.sim;
+    const fort = sim.forts.fortOf(goal);
+    // The besiegers' main body.
+    const foes = this.soldiers.filter((o) => o.civId === war.attackerId && o.hp > 0 && Math.hypot(o.x - goal.x, o.y - goal.y) < CONFIG.town.maxRadius + 12);
+    if (foes.length === 0) return;
+    let target = foes[0];
+    let bd = Infinity;
+    for (const o of foes) {
+      const d = Math.hypot(o.x - s.x, o.y - s.y);
+      if (d < bd) {
+        bd = d;
+        target = o;
+      }
+    }
+    s.state = 'march';
+    if (fort) {
+      let gate: WallTile | null = null;
+      let gd = Infinity;
+      for (const t of fort.tiles) {
+        if (!t.gate || t.hp <= 0) continue;
+        const d = Math.hypot(t.x + 0.5 - s.x, t.y + 0.5 - s.y);
+        if (d < gd) {
+          gd = d;
+          gate = t;
+        }
+      }
+      if (gate) {
+        const gx = gate.x + 0.5;
+        const gy = gate.y + 0.5;
+        const insideSide = (s.x - gx) * gate.inX + (s.y - gy) * gate.inY;
+        if (insideSide > 0.25) {
+          // Still inside: to the gate (it opens for them), then through.
+          if (gd > 1.2) this.moveToward(s, gx + gate.inX * 0.8, gy + gate.inY * 0.8);
+          else this.moveToward(s, gx - gate.inX * 1.2, gy - gate.inY * 1.2);
+          return;
+        }
+      }
+    }
+    this.moveToward(s, target.x, target.y);
   }
 
   /** Troops burn some of a village's huts. */
@@ -1691,6 +1776,12 @@ export class WarSystem {
   private endWar(war: War, result: string): void {
     const sim = this.sim;
     war.over = true;
+    if (war.sally) {
+      const t = sim.village(war.targetId);
+      const f = t ? sim.forts.fortOf(t) : undefined;
+      if (f) sim.forts.sallying.delete(f.id);
+      war.sally = null;
+    }
     this.peaceUntil.set(pairKey(war.attackerId, war.defenderId), sim.tick + CONFIG.war.peaceYears * CONFIG.time.ticksPerYear);
     for (const s of this.soldiers) if (s.warId === war.id) {
       s.state = 'return';

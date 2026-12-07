@@ -12,9 +12,9 @@ import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import type { TechId } from './tech';
 import type { Good } from './resources';
-import { pastureSpot } from './sites';
+import { pastureSpot, shipyardSpot } from './sites';
 
-export type BuildingId = 'camp' | 'lodge' | 'fields' | 'granary' | 'storehouse' | 'pasture' | 'quarry' | 'mine' | 'windmill' | 'market';
+export type BuildingId = 'camp' | 'lodge' | 'fields' | 'granary' | 'storehouse' | 'pasture' | 'quarry' | 'mine' | 'windmill' | 'market' | 'shipyard';
 
 export interface BuildingType {
   id: BuildingId;
@@ -38,6 +38,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'pasture', name: 'pasture', tech: 'husbandry', cost: { wood: 25 }, work: 30 },
   { id: 'windmill', name: 'windmill', tech: 'milling', cost: { wood: 40, stone: 20 }, work: 50 },
   { id: 'market', name: 'market', tech: 'currency', cost: { stone: 40, wood: 20 }, work: 60 },
+  { id: 'shipyard', name: 'shipyard', tech: 'shipbuilding', cost: { wood: 50 }, work: 50 },
 ];
 const BY_ID = new Map(BUILDINGS.map((b) => [b.id, b]));
 export function buildingType(id: BuildingId): BuildingType {
@@ -125,7 +126,7 @@ export class BuildingSystem {
     }
     // Quarries and mines are many and ordinary: only the others make the Chronicle, and only some of them.
     const firstInNation = !this.sim.villagesOf(v.civId).some((o) => o !== v && this.has(o, t.id));
-    if ((t.id === 'windmill' || t.id === 'market' || t.id === 'granary') && firstInNation) this.sim.emit({ kind: 'buildingBuilt', tick: this.sim.tick, villageName: v.name, building: t.name });
+    if ((t.id === 'windmill' || t.id === 'market' || t.id === 'granary' || t.id === 'shipyard') && firstInNation) this.sim.emit({ kind: 'buildingBuilt', tick: this.sim.tick, villageName: v.name, building: t.name });
     if (t.id === 'pasture') this.sim.animals.tame(v);
     w.project = null;
   }
@@ -189,11 +190,12 @@ export class BuildingSystem {
       const kind: BuildingId = d.kind === 'stone' ? 'quarry' : 'mine';
       if (knows(kind) && this.affordable(v, kind)) return { id: kind, depositId: d.id, level: 1 };
     }
-    wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'market');
+    wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
     for (const id of wants) {
       if (id === 'lodge' && sim.animals.hunt(v).hunters === 0) continue;
       if (id === 'pasture' && (!sim.animals.tameable(v) || !pastureSpot(sim, v))) continue;
       if (id === 'storehouse' && !this.stretched(v, 'storehouse')) continue;
+      if (id === 'shipyard' && !shipyardSpot(sim, v)) continue;
       if (can(id)) return { id, depositId: 0, level: 1 };
     }
     // Nothing new to build: enlarge what is full or too small for the town.

@@ -152,6 +152,36 @@ export function pastureSpot(sim: Sim, v: Village): [number, number] | null {
   return i >= 0 ? [(i % W) + 0.5, Math.floor(i / W) + 0.5] : null;
 }
 
+/**
+ * Where a village builds its shipyard: the nearest shore tile (land beside the
+ * water) within reach, and which way the water lies from it. Null if inland.
+ */
+export function shipyardSpot(sim: Sim, v: Village): { x: number; y: number; dx: number; dy: number } | null {
+  const W = sim.world.width;
+  const H = sim.world.height;
+  const R = 5;
+  let best: { x: number; y: number; dx: number; dy: number } | null = null;
+  let bd = Infinity;
+  for (let oy = -R; oy <= R; oy++) {
+    for (let ox = -R; ox <= R; ox++) {
+      const x = v.x + ox;
+      const y = v.y + oy;
+      if (!walkable(sim.world, x, y)) continue;
+      const d = Math.hypot(ox, oy);
+      if (d > R || d < 1.5 || d >= bd) continue;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = x + dx;
+        const ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H || sim.world.tiles[ny * W + nx] !== Tile.Water) continue;
+        best = { x, y, dx, dy };
+        bd = d;
+        break;
+      }
+    }
+  }
+  return best;
+}
+
 export function resetSites(): void {
   fieldCache.clear();
   campCache.clear();

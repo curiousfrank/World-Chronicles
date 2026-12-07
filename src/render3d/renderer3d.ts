@@ -17,7 +17,7 @@ import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles'
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
 import { addAnimal, addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
-import { civicSpots, fieldTiles, pastureSpot, resetSites, storeSpot, workSites } from '../sim/sites';
+import { civicSpots, fieldTiles, pastureSpot, resetSites, shipyardSpot, storeSpot, workSites } from '../sim/sites';
 import type { BuildingId } from '../sim/buildings';
 import type { TroopClass } from '../sim/war';
 import type { Good } from '../sim/resources';
@@ -68,6 +68,10 @@ const STONE = rgb('#a29c90');
 const STONE_DARK = rgb('#7d776d');
 const LOG = rgb('#8a5c30');
 const LOG_DARK = rgb('#6b4423');
+const HULL = rgb('#8a5a32');
+const HULL_DARK = rgb('#5a3a1e');
+const HULL_LIGHT = rgb('#c49a62');
+const BARREL = rgb('#7a4e2a');
 /** Height of the walk along the top of a palisade (1) or stone wall (2), where archers stand. */
 const WALL_TOP: Record<number, number> = { 1: 0.62, 2: 1.2 };
 const IRON = rgb('#3d3b38');
@@ -660,6 +664,12 @@ export class Renderer3D {
     for (const b of sim.bands) {
       if (!this.onScreen(b.x, b.y)) continue;
       const color = b.civId !== null ? sim.civ(b.civId)?.color ?? BAND_COLOR : BAND_COLOR;
+      // Settlers crossing the sea go in a boat.
+      if (this.onWater(sim, b.x, b.y)) {
+        const p = b.path[0];
+        this.addBoat(b.x, b.y, p ? Math.atan2(p.x + 0.5 - b.x, p.y + 0.5 - b.y) : 0, 1.4, color, true, true, b.id);
+        continue;
+      }
       const count = b.population <= 0 ? 0 : Math.max(v.minCirclesPerVillage, Math.ceil(b.population / perCircle));
       const t = performance.now() / 150;
       this.people.walkers('b' + b.id, count, BAND_SPREAD).forEach((w, i) => {
@@ -914,6 +924,123 @@ export class Renderer3D {
     return [x + k * (ct * cx + st * cz), g + k * cy, z + k * (-st * cx + ct * cz)];
   }
 
+  /** Is this map point on water? */
+  private onWater(sim: Sim, x: number, y: number): boolean {
+    const W = sim.world.width;
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    if (tx < 0 || ty < 0 || tx >= W || ty >= sim.world.height) return false;
+    return sim.world.tiles[ty * W + tx] === Tile.Water;
+  }
+
+  /**
+   * A wooden boat on the water, bobbing: a small rowing boat, or with a mast
+   * and a sail in the nation's colour; a big one is a trading ship.
+   */
+  private addBoat(x: number, z: number, yaw: number, k: number, color: string, sail: boolean, big = false, seed = 0): void {
+    const b = this.cubes;
+    const t = performance.now() / 1000;
+    const g = this.groundAt(x, z) + Math.sin(t * 1.6 + seed) * 0.02 * k;
+    const tilt = Math.sin(t * 1.3 + seed * 1.7) * 0.05;
+    const L = (big ? 0.9 : 0.5) * k;
+    const Wd = (big ? 0.34 : 0.2) * k;
+    // Hull along the boat's own z axis (its heading), stem narrowing at the front.
+    const along = (u: number): [number, number] => [x + Math.sin(yaw) * u, z + Math.cos(yaw) * u];
+    const hull = big ? HULL_DARK : HULL;
+    for (const [u, w, h] of [[-0.42, 0.8, 1], [-0.15, 1, 1], [0.15, 1, 1], [0.38, 0.65, 0.9], [0.5, 0.3, 0.8]] as const) {
+      const [px, pz] = along(u * L);
+      b.box(px, g + 0.035 * k * h + tilt * u * k * 0.3, pz, Wd * w, 0.08 * k * h, L * 0.3, hull, yaw);
+    }
+    // A gunwale stripe and thwarts.
+    const [cx, cz] = along(0);
+    b.box(cx, g + 0.085 * k, cz, Wd * 1.02, 0.015 * k, L * 0.9, HULL_LIGHT, yaw);
+    if (!sail) {
+      // Rowers' oars out to each side, dipping.
+      const dip = Math.sin(t * 3 + seed) * 0.04 * k;
+      for (const side of [-1, 1]) b.box(cx + Math.cos(yaw) * side * Wd * 0.9, g + 0.06 * k + dip, cz - Math.sin(yaw) * side * Wd * 0.9, 0.3 * k, 0.015 * k, 0.025 * k, HULL_LIGHT, yaw + Math.PI / 2);
+      return;
+    }
+    const mastH = (big ? 0.9 : 0.55) * k;
+    b.box(cx, g + mastH / 2 + 0.06 * k, cz, 0.035 * k, mastH, 0.035 * k, HULL_DARK);
+    // A square sail across the boat, bellied a little, in the nation's colour.
+    const [sx, sz] = along(0.04 * k);
+    b.box(sx, g + mastH * 0.6 + 0.06 * k, sz, Wd * 1.6, mastH * 0.6, 0.02 * k, rgb(color), yaw);
+    b.box(cx, g + mastH * 0.92 + 0.06 * k, cz, Wd * 1.8, 0.025 * k, 0.025 * k, HULL_DARK, yaw);
+    if (big) {
+      // A raised stern deck and a cargo of barrels.
+      const [ax, az] = along(-0.35 * L);
+      b.box(ax, g + 0.13 * k, az, Wd * 0.9, 0.08 * k, L * 0.22, HULL_DARK, yaw);
+      for (const u of [0.12, 0.25]) {
+        const [bx, bz] = along(u * L);
+        b.box(bx, g + 0.12 * k, bz, 0.09 * k, 0.09 * k, 0.09 * k, BARREL, yaw);
+      }
+    }
+  }
+
+  /** Fishing boats out on the water near a coastal village that fishes: more, and further out, with a shipyard. */
+  private addFishingBoats(sim: Sim, vil: Village): void {
+    if (!sim.tech.knows(vil.civId, 'fishing')) return;
+    const yard = sim.buildings.has(vil, 'shipyard');
+    const R = yard ? 5 : 2;
+    const W = sim.world.width;
+    const spots: [number, number][] = [];
+    for (let oy = -R; oy <= R && spots.length < 12; oy++) {
+      for (let ox = -R; ox <= R; ox++) {
+        const tx = vil.x + ox;
+        const ty = vil.y + oy;
+        if (tx < 0 || ty < 0 || tx >= W || ty >= sim.world.height) continue;
+        if (sim.world.tiles[ty * W + tx] === Tile.Water) spots.push([tx, ty]);
+      }
+    }
+    if (spots.length === 0) return;
+    const n = Math.min(spots.length, yard ? 3 : 1, 1 + Math.floor(vil.population / 60));
+    const t = performance.now() / 1000;
+    for (let i = 0; i < n; i++) {
+      const [tx, ty] = spots[(i * 7 + vil.id) % spots.length];
+      // Drifting slowly round in a small circle while the nets are out.
+      const a = t * 0.15 + i * 2.1 + vil.id;
+      const x = tx + 0.5 + Math.cos(a) * 0.2;
+      const z = ty + 0.5 + Math.sin(a) * 0.2;
+      if (!this.onScreen(x, z)) continue;
+      this.addBoat(x, z, a + Math.PI / 2, 0.8, vil.color, yard && i % 2 === 0, false, i + vil.id);
+    }
+  }
+
+  /** A shipyard on the shore: a slipway into the water with a ship's ribs on it, a crane, and a boat tied up. */
+  private addShipyard(x: number, z: number, dx: number, dy: number, color: string): void {
+    const b = this.cubes;
+    const g = this.groundAt(x, z);
+    const yaw = Math.atan2(dx, dy);
+    const along = (u: number, v = 0): [number, number] => [x + dx * u + dy * v, z + dy * u - dx * v];
+    // The slipway: planks running down to the water.
+    for (let i = 0; i < 5; i++) {
+      const [px, pz] = along(-0.2 + i * 0.2);
+      b.box(px, g + 0.02 - i * 0.02, pz, 0.36, 0.03, 0.2, PLANK_DARK, yaw);
+    }
+    // Ribs of a ship being built.
+    for (let i = 0; i < 4; i++) {
+      const [px, pz] = along(-0.15 + i * 0.12);
+      for (const side of [-1, 1]) {
+        const [rx, rz] = along(-0.15 + i * 0.12, side * 0.12);
+        b.box(rx, g + 0.12, rz, 0.03, 0.2, 0.03, HULL, yaw);
+      }
+      b.box(px, g + 0.05, pz, 0.26, 0.03, 0.03, HULL_DARK, yaw);
+    }
+    const [kx, kz] = along(0.03);
+    b.box(kx, g + 0.04, kz, 0.04, 0.04, 0.5, HULL_DARK, yaw);
+    // A timber crane on the shore.
+    const [cx, cz] = along(-0.35, 0.3);
+    b.box(cx, g + 0.3, cz, 0.05, 0.6, 0.05, LOG_DARK);
+    const [jx, jz] = along(-0.2, 0.3);
+    b.box(jx, g + 0.58, jz, 0.04, 0.04, 0.34, LOG_DARK, yaw);
+    // A stack of timber.
+    const [tx, tz] = along(-0.35, -0.3);
+    for (let i = 0; i < 3; i++) b.box(tx, g + 0.03 + i * 0.05, tz, 0.3, 0.045, 0.06 + (i % 2) * 0.02, i % 2 ? LOG : LOG_DARK, yaw + Math.PI / 2);
+    // A boat tied up in the water beside the slip.
+    const [bx, bz] = along(0.95, 0.35);
+    this.addBoat(bx, bz, yaw + Math.PI / 2, 1, color, true, false, x * 3 + z);
+  }
+
   /** A town's palisade or stone walls, gates and towers. Wall walks are at WALL_TOP. */
   private addFort(fort: Fort): void {
     const b = this.cubes;
@@ -1131,6 +1258,11 @@ export class Renderer3D {
       const s = this.figSize('trader');
       const phase = t * 7 + c.id;
       const g = this.groundAt(x, z);
+      // At sea: a trading ship under sail.
+      if (this.onWater(sim, x, z)) {
+        this.addBoat(x, z, yaw, 1.3, color, true, c.kind === 'trade', c.id);
+        continue;
+      }
       if (c.kind === 'tax') {
         addFigure(this.cubes, x, g, z, yaw, s, color, { role: 'taxman', moving, phase });
         // A guard walks alongside with a spear.
@@ -1274,6 +1406,11 @@ export class Renderer3D {
       } else if (id === 'storehouse') this.addStorehouse(x, g, z, sim.buildings.level(vil, 'storehouse'));
       else this.addMarket(x, g, z, vil, sim.buildings.level(vil, 'market'));
     }
+    if (works.built.has('shipyard')) {
+      const yard = shipyardSpot(sim, vil);
+      if (yard) this.addShipyard(yard.x + 0.5, yard.y + 0.5, yard.dx, yard.dy, vil.color);
+    }
+    this.addFishingBoats(sim, vil);
     // Something under construction: a timber frame and a heap of materials.
     const p = works.project;
     if (p) {

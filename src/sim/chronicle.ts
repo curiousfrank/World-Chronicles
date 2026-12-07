@@ -165,6 +165,12 @@ export class Chronicle {
         case 'traderTurnedBack':
           this.add(year, e.kind, `The soldiers of ${e.besieger} ringed ${e.villageName} and turned back the carts bringing food and goods to its gates.`);
           break;
+        case 'sallyOut':
+          this.add(year, e.kind, `Hungry and desperate, ${e.defenders} defenders of ${e.villageName} threw open the gates and sallied out against ${e.attackers} besiegers.`);
+          break;
+        case 'sallyBroken':
+          this.add(year, e.kind, `The sally from ${e.villageName} was beaten back. The defenders fled behind the walls to wait for help.`);
+          break;
         case 'townStarved':
           this.add(year, e.kind, `Starving and cut off, ${e.villageName} opened its gates to ${e.attacker}.`);
           break;

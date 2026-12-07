@@ -7,7 +7,7 @@ import { AGE_NAMES, TECHS, tech } from './sim/tech';
 import { TROOP_CLASSES, troop } from './sim/war';
 import { townSpread } from './sim/town';
 import { BUILDINGS, buildingType } from './sim/buildings';
-import { civicSpots, fieldTiles, pastureSpot } from './sim/sites';
+import { civicSpots, fieldTiles, pastureSpot, shipyardSpot } from './sim/sites';
 import { Camera3D } from './render3d/camera3d';
 import { Renderer3D } from './render3d/renderer3d';
 import { Toolbar, speedFactor, type Speed, type Tool } from './ui/toolbar';
@@ -573,4 +573,4 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // Handy for testing from the browser console.
-(window as unknown as { game: unknown }).game = { get sim() { return sim; }, camera, renderer, sites: { fieldTiles, pastureSpot, civicSpots }, CONFIG };
+(window as unknown as { game: unknown }).game = { get sim() { return sim; }, camera, renderer, sites: { fieldTiles, pastureSpot, civicSpots, shipyardSpot }, CONFIG };

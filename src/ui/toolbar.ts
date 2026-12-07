@@ -1,7 +1,7 @@
 // Toolbar: buttons and the on-screen labels.
 
-export type Speed = 'pause' | 'x1' | 'x2' | 'x3' | 'x4' | 'x5';
-const SPEEDS: Speed[] = ['pause', 'x1', 'x2', 'x3', 'x4', 'x5'];
+export type Speed = 'pause' | 'x1' | 'x2' | 'x3' | 'x4' | 'x5' | 'x10';
+const SPEEDS: Speed[] = ['pause', 'x1', 'x2', 'x3', 'x4', 'x5', 'x10'];
 /** How many times normal speed each button runs at. */
 export function speedFactor(s: Speed): number {
   return s === 'pause' ? 0 : Number(s.slice(1));
@@ -43,6 +43,7 @@ export class Toolbar {
         <option value="continent">One continent</option>
         <option value="continents">Several continents</option>
         <option value="islands">Islands</option>
+        <option value="europe">Europe</option>
       </select>
       <span class="sep"></span>
       <button id="btn-drop" title="Then click on land to drop a band of 20 people">Drop People</button>
@@ -59,6 +60,7 @@ export class Toolbar {
         <button id="btn-x3" title="Three times as fast">3x</button>
         <button id="btn-x4" title="Four times as fast">4x</button>
         <button id="btn-x5" title="Five times as fast">5x</button>
+        <button id="btn-x10" title="Ten times as fast">10x</button>
       </span>
       <span class="sep"></span>
       <span class="group">

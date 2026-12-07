@@ -1,6 +1,7 @@
 // World generation. Pure simulation code: no drawing, no browser APIs.
 
 import { createNoise2D } from 'simplex-noise';
+import { EUROPE_BOUNDS, europeLand, rangeDistance } from './europe';
 import { CONFIG } from '../config';
 import { Rng } from './rng';
 import { Tile, isWalkable } from './tiles';
@@ -17,11 +18,12 @@ export interface World {
 type Noise2D = (x: number, y: number) => number;
 
 /** The shape of the land: one big continent, a few continents with sea between, or many islands. */
-export type MapType = 'continent' | 'continents' | 'islands';
+export type MapType = 'continent' | 'continents' | 'islands' | 'europe';
 export const MAP_TYPES: { id: MapType; name: string }[] = [
   { id: 'continent', name: 'One continent' },
   { id: 'continents', name: 'Several continents' },
   { id: 'islands', name: 'Islands' },
+  { id: 'europe', name: 'Europe' },
 ];
 /** The map type new worlds are made with (set from the toolbar). */
 export const worldOptions: { type: MapType } = { type: 'continent' };
@@ -46,15 +48,34 @@ export function generateWorld(seed: number, type: MapType = worldOptions.type): 
   const rng = new Rng(seed);
   const heightNoise = createNoise2D(() => rng.next());
   const moistureNoise = createNoise2D(() => rng.next());
-  // Several continents: two to four centres of land, kept apart so the sea runs between them.
+  // Several continents: three to six centres of land, kept apart so the sea runs between them,
+  // and now and then a narrow neck of land joining two neighbours.
   const centres: [number, number][] = [];
+  const bridges: [number, number, number, number][] = [];
   if (type === 'continents') {
-    const want = 2 + Math.floor(rng.next() * 3);
-    for (let tries = 0; centres.length < want && tries < 200; tries++) {
-      const p: [number, number] = [(rng.next() * 2 - 1) * 0.6, (rng.next() * 2 - 1) * 0.6];
-      if (centres.every((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > 0.95)) centres.push(p);
+    const want = 3 + Math.floor(rng.next() * 4);
+    let gap = 0.66;
+    for (let tries = 0; centres.length < want && tries < 600; tries++) {
+      if (tries % 150 === 149) gap *= 0.9;
+      const p: [number, number] = [(rng.next() * 2 - 1) * 0.65, (rng.next() * 2 - 1) * 0.65];
+      if (centres.every((q) => Math.hypot(p[0] - q[0], p[1] - q[1]) > gap)) centres.push(p);
+    }
+    for (let i = 0; i < centres.length; i++) {
+      // Each continent may be joined to its nearest neighbour.
+      let j = -1;
+      let d = Infinity;
+      for (let k = 0; k < centres.length; k++) {
+        if (k === i) continue;
+        const e = Math.hypot(centres[i][0] - centres[k][0], centres[i][1] - centres[k][1]);
+        if (e < d) {
+          d = e;
+          j = k;
+        }
+      }
+      if (j > i && rng.next() < 0.45) bridges.push([...centres[i], ...centres[j]]);
     }
   }
+  const E = EUROPE_BOUNDS;
 
   const { width, height } = c;
   const tiles = new Uint8Array(width * height);
@@ -71,12 +92,32 @@ export function generateWorld(seed: number, type: MapType = worldOptions.type): 
         // Small-scale noise, cut off well above the middle: many islands of all sizes.
         h = fbm(heightNoise, x, y, c.heightScale * 0.4, c.heightOctaves);
         h = h - 0.07 - Math.pow(dist, 6) * c.edgeFalloff;
+      } else if (type === 'europe') {
+        // Hand-traced coasts, roughened by noise; mountains along the great ranges.
+        const wx = (fbm(moistureNoise, x + 911, y, 18, 3) - 0.5) * 1.6;
+        const wy = (fbm(moistureNoise, x, y + 577, 18, 3) - 0.5) * 1.6;
+        const lon = E.west + (x / (width - 1)) * (E.east - E.west) + wx;
+        const lat = E.north - (y / (height - 1)) * (E.north - E.south) + wy;
+        const n = fbm(heightNoise, x, y, c.heightScale * 0.6, c.heightOctaves);
+        if (!europeLand(lon, lat)) h = c.waterLevel - 0.05;
+        else {
+          const r = rangeDistance(lon, lat);
+          h = 0.5 + (n - 0.5) * 0.3 + Math.max(0, 1 - r / 1.6) * 0.4;
+        }
       } else if (type === 'continents' && centres.length > 0) {
         // Land rises near any of the centres and falls away between them.
         let d = Infinity;
-        for (const [cx, cy] of centres) d = Math.min(d, Math.hypot(nx - cx, ny - cy) / 0.46);
+        for (const [cx, cy] of centres) d = Math.min(d, Math.hypot(nx - cx, ny - cy) / 0.37);
         h = fbm(heightNoise, x, y, c.heightScale * 0.75, c.heightOctaves);
         h = h + 0.36 - Math.pow(Math.min(1.5, d), 3) * 0.6 - Math.pow(dist, 6) * 0.4;
+        // Necks of land between joined continents.
+        for (const [ax, ay, bx, by] of bridges) {
+          const dx = bx - ax;
+          const dy = by - ay;
+          const t = Math.max(0, Math.min(1, ((nx - ax) * dx + (ny - ay) * dy) / (dx * dx + dy * dy)));
+          const off = Math.hypot(nx - ax - t * dx, ny - ay - t * dy);
+          if (off < 0.05) h = Math.max(h, c.waterLevel + 0.04 + (0.05 - off) * 1.5);
+        }
       } else {
         h = fbm(heightNoise, x, y, c.heightScale, c.heightOctaves);
         // Push the edges down so the map is an island with water all round.
@@ -89,7 +130,12 @@ export function generateWorld(seed: number, type: MapType = worldOptions.type): 
       } else if (h > c.mountainLevel + (type === 'islands' ? -0.12 : type === 'continents' ? 0.05 : 0)) {
         t = Tile.Mountains;
       } else {
-        const m = fbm(moistureNoise, x, y, c.moistureScale, c.moistureOctaves);
+        let m = fbm(moistureNoise, x, y, c.moistureScale, c.moistureOctaves);
+        // Europe: dry in the south (the Sahara and Arabia), wooded in the north.
+        if (type === 'europe') {
+          const lat = E.north - (y / (height - 1)) * (E.north - E.south);
+          m += (lat - 40) * 0.015 - (lat < 33 ? 0.25 : 0);
+        }
         if (m < c.desertBelow) t = Tile.Desert;
         else if (m > c.forestAbove) t = Tile.Forest;
         else t = Tile.Grassland;

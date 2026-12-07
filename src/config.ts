@@ -179,6 +179,8 @@ export const CONFIG = {
 
   // Technology.
   tech: {
+    coastSeaInterest: 60, // how much a coastal people leans toward sea technologies (100 = what its chief leans to)
+    smallLandTiles: 4000, // a nation on less land than this (coast to coast) turns to the sea
     pointsPerPerson: 0.025, // research points a person earns a year
     costByAge: [50, 220, 600, 1400], // points to learn a technology of each age
     traitFactor: { wise: 1.35, foolish: 0.7, kind: 1, cruel: 1, brave: 1 } as Record<string, number>,
@@ -399,7 +401,13 @@ export const CONFIG = {
     towerHit: 0.35,
 
     ringTiles: 3, // besiegers who box a town in stand this far outside its walls
-    starveSurrenderMonths: 8, // a besieged town out of food this many months gives in
+    blockadeRatio: 0.6, // besiegers must number at least this share of the garrison to cut the town off
+    starveSurrenderMonths: 8,
+    sallyFoodShare: 0.15, // a besieged town with less food than this share of its people (a few weeks) thinks of sallying out
+    sallyMinRatio: 0.4, // ...if it has at least this many soldiers for each besieger
+    sallyMonths: 3, // a sally lasts at most this long
+    sallyBreakShare: 0.65, // it breaks and falls back once fewer than this share of those who went out are left
+    sallyCooldownMonths: 8, // after a sally fails, the town waits this long before trying again // a besieged town out of food this many months gives in
     siegeOutnumber: 2, // attackers must outnumber defenders near a village this many times over to besiege it
     siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
     captureShareOfPopulation: 0.5, // months x attackers needed = this x village population
@@ -496,6 +504,12 @@ export const CONFIG = {
     maxTilePx: 140,
     zoomStep: 1.15,
     keyPanPxPerSecond: 550, // how fast arrow keys / WASD move the map
+  },
+
+  // The sea: shipyards, boats and ships.
+  sea: {
+    shipyardFishBonus: 0.6, // boats from a shipyard bring in this much more fish (and fish further out)
+    sailStepCost: 0.5, // a tile sailed counts this much toward how far settlers will go (a walked tile is 1)
   },
 
   // Town walls. For now towns fortify by size and age; later this will need technology.

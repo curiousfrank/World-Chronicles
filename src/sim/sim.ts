@@ -4,7 +4,7 @@
 import { CONFIG } from '../config';
 import { Rng } from './rng';
 import { generateWorld, tileAt, walkable, type World } from './world';
-import { TILE_NAMES } from './tiles';
+import { TILE_NAMES, Tile } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
 import { WarSystem, pairKey } from './war';
@@ -183,6 +183,8 @@ export type SimEvent =
   | { kind: 'villagersFled'; tick: number; villageName: string; walled: boolean }
   | { kind: 'traderTurnedBack'; tick: number; villageName: string; besieger: string }
   | { kind: 'townStarved'; tick: number; villageName: string; attacker: string }
+  | { kind: 'sallyOut'; tick: number; villageName: string; defenders: number; attackers: number }
+  | { kind: 'sallyBroken'; tick: number; villageName: string }
   | { kind: 'villageRevolted'; tick: number; villageName: string; oldCiv: string; newCiv: string; leader: CharSnap; wasGovernor: boolean }
   | { kind: 'civilWar'; tick: number; oldCiv: string; newCiv: string; king: CharSnap; claimant: CharSnap; seat: string; villages: number }
   | { kind: 'buildingBuilt'; tick: number; villageName: string; building: string }
@@ -466,7 +468,9 @@ export class Sim {
     // Fields (Farming) and a windmill (Milling) get more out of the land.
     const farming = 1 + t.farmingBonus * this.buildings.gain(v, 'fields') + b.windmillBonus * this.buildings.gain(v, 'windmill');
     // Fields and gathering, plus what the hunters and fishers bring in.
-    const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, 2) ? v.population * t.fishersShare * t.fishPerFisher : 0;
+    // Boats from a shipyard fish further out, and bring in more.
+    const yard = this.buildings.gain(v, 'shipyard');
+    const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, yard > 0 ? 5 : 2) ? v.population * t.fishersShare * t.fishPerFisher * (1 + CONFIG.sea.shipyardFishBonus * yard) : 0;
     return Math.min(v.landFood * factor * farming * out, workers * e.foodPerWorker * factor * farming) + (this.animals.hunt(v).food + fish) * out + this.animals.tameFood(v);
   }
 
@@ -1022,6 +1026,8 @@ export class Sim {
     const queue: Point[] = [start];
     let best: Point | null = null;
     let bestScore = -Infinity;
+    // With a shipyard, settlers can sail across the water to new shores.
+    const byShip = this.buildings.has(v, 'shipyard');
     // Word of metal in the hills draws settlers: unclaimed iron, silver and gold.
     const reach = CONFIG.expansion.claimRadiusMax;
     const metals = this.resources.deposits.filter((m) => m.kind !== 'stone' && m.spentTick < 0 && this.owner[m.y * width + m.x] === 0);
@@ -1033,10 +1039,14 @@ export class Sim {
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
         const n = { x: p.x + dx, y: p.y + dy };
         const key = n.y * width + n.x;
-        if (prev.has(key) || !walkable(this.world, n.x, n.y)) continue;
+        if (n.x < 0 || n.y < 0 || n.x >= width || n.y >= this.world.height || prev.has(key)) continue;
+        const land = walkable(this.world, n.x, n.y);
+        if (!land && !(byShip && this.world.tiles[key] === Tile.Water)) continue;
         prev.set(key, pk);
-        steps.set(key, d + 1);
+        // Sailing is quicker than walking.
+        steps.set(key, d + (land ? 1 : CONFIG.sea.sailStepCost));
         queue.push(n);
+        if (!land) continue;
         const straight = dist(n, start);
         if (straight < e.minDistance || this.owner[key] !== 0) continue;
         const near = this.nearestVillage(n.x, n.y);

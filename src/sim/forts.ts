@@ -69,6 +69,8 @@ export class FortSystem {
   /** Tile index -> wall tile, for blocking movement. */
   private byTile = new Map<number, { fort: Fort; tile: WallTile }>();
   private nextFortId = 1;
+  /** Walled areas whose people are sallying out: their gates open for them even with enemies near. */
+  readonly sallying = new Set<number>();
   /** Goes up whenever any wall is built, moved or broken, so march maps are redrawn. */
   version = 0;
 
@@ -129,7 +131,7 @@ export class FortSystem {
             if (d <= g.gateCallTiles) friend = true;
           } else if (d <= g.gateEnemyTiles) foe = true;
         }
-        if (friend && !foe) t.open = Math.min(1, t.open + g.gateOpenPerSubstep);
+        if (friend && (!foe || this.sallying.has(f.id))) t.open = Math.min(1, t.open + g.gateOpenPerSubstep);
         else t.open = Math.max(0, t.open - (foe ? 1 : g.gateOpenPerSubstep));
       }
     }

@@ -132,7 +132,9 @@ function runWorld(seed: number): Sim {
     for (const c of sim.trade.caravans) {
       checkNumber(`Seed ${seed}: caravan ${c.id} coins`, c.coins);
       checkNumber(`Seed ${seed}: caravan ${c.id} load`, c.amount);
-      if (!isWalkable(sim.world.tiles[Math.floor(c.y) * sim.world.width + Math.floor(c.x)] as Tile)) fail(`Seed ${seed}: a trader is walking on water or a mountain.`);
+      // Ships sail on water; nobody crosses mountains.
+      const under = sim.world.tiles[Math.floor(c.y) * sim.world.width + Math.floor(c.x)] as Tile;
+      if (under === Tile.Mountains) fail(`Seed ${seed}: a trader is walking on a mountain.`);
     }
     for (const d of sim.resources.deposits) checkNumber(`Seed ${seed}: deposit ${d.id} amount`, d.amount);
     for (const civ of sim.livingCivs()) {

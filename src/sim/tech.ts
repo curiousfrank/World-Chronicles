@@ -213,18 +213,57 @@ export class TechSystem {
     if (trait === 'foolish') return this.rng.pick(options);
     const want = new Set<Lane>(LEANS[trait]);
     if (trait === 'wise') for (const l of this.lacks(civ)) want.add(l);
+    // A people on a small island or a narrow shore looks to the sea, whatever its chief.
+    if (this.hemmedBySea(civ)) want.add('sea');
+    // Any coastal people takes some interest in boats.
+    const cap = this.sim.village(civ.capitalId);
+    const shore = cap ? this.coastal(cap.x, cap.y, cap.claimRadius) : false;
     // Score: what it leans toward, then cheaper first, a little chance to break ties.
     let best: TechId | null = null;
     let bestScore = -Infinity;
     for (const id of options) {
       const t = tech(id);
-      const score = (want.has(t.lane) ? 100 : 0) - this.cost(id) / 10 + this.rng.next() * 8;
+      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) - this.cost(id) / 10 + this.rng.next() * 8;
       if (score > bestScore) {
         bestScore = score;
         best = id;
       }
     }
     return best;
+  }
+
+  private landCache = new Map<number, number>();
+
+  /** Is this nation's capital on a coast, on land too small to spread far across? */
+  hemmedBySea(civ: Civ): boolean {
+    const cap = this.sim.village(civ.capitalId);
+    if (!cap || !this.coastal(cap.x, cap.y, cap.claimRadius + 2)) return false;
+    const { world } = this.sim;
+    const W = world.width;
+    const start = cap.y * W + cap.x;
+    let size = this.landCache.get(start);
+    if (size === undefined) {
+      // Count the land reachable on foot (up to a limit).
+      const seen = new Set<number>([start]);
+      const q = [start];
+      for (let k = 0; k < q.length && seen.size < CONFIG.tech.smallLandTiles; k++) {
+        const i = q[k];
+        const x = i % W;
+        const y = (i - x) / W;
+        for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + dx;
+          const ny = y + dy;
+          if (nx < 0 || ny < 0 || nx >= W || ny >= world.height) continue;
+          const n = ny * W + nx;
+          if (seen.has(n) || world.tiles[n] === Tile.Water) continue;
+          seen.add(n);
+          q.push(n);
+        }
+      }
+      size = seen.size;
+      this.landCache.set(start, size);
+    }
+    return size < CONFIG.tech.smallLandTiles;
   }
 
   /** What a nation is short of, for a wise chief. */

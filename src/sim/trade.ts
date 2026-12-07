@@ -12,6 +12,7 @@ import { CONFIG } from '../config';
 import type { Civ, Point, Sim, Village } from './sim';
 import type { Good } from './resources';
 import { walkable } from './world';
+import { Tile } from './tiles';
 import { pairKey } from './war';
 
 export type Ware = 'food' | Good;
@@ -176,7 +177,7 @@ export class TradeSystem {
         if (o === v || this.fill(o, w) > this.fill(v, w) - t.fillGap) continue;
         if (!this.canTrade(v, o)) continue;
         const d = Math.hypot(o.x - v.x, o.y - v.y);
-        if (d > t.maxTradeTiles) continue;
+        if (d > t.maxTradeTiles * (this.sails(v) ? 2 : 1)) continue;
         const there = this.price(o, w);
         if (there < here * t.minMarkup) continue;
         // Worth the walk: profit per unit, less for long roads.
@@ -234,6 +235,7 @@ export class TradeSystem {
       for (let k = 0; k <= 3; k++) {
         const f = k / 3;
         const i = Math.floor(c.prevY + (y - c.prevY) * f) * W + Math.floor(c.prevX + (x - c.prevX) * f);
+        if (this.sim.world.tiles[i] === Tile.Water) continue; // ships leave no road
         const was = this.wear.get(i) ?? 0;
         const now = was + 1;
         this.wear.set(i, now);
@@ -361,19 +363,26 @@ export class TradeSystem {
 
   /** A walking route between two villages over land, or null if there is none. */
   route(a: Village, b: Village): Point[] | null {
-    const key = `${a.id}-${b.id}`;
+    // With a shipyard and Navigation, a village's ships sail to any shore.
+    const sea = this.sails(a);
+    const key = `${a.id}-${b.id}${sea ? 's' : ''}`;
     if (this.routes.has(key)) return this.routes.get(key)!;
-    const rev = this.routes.get(`${b.id}-${a.id}`);
-    if (rev !== undefined) return rev ? [...rev].reverse() : null;
-    const path = this.search(a, b);
+    const rev = this.routes.get(`${b.id}-${a.id}${sea ? 's' : ''}`);
+    if (rev !== undefined && this.sails(b) === sea) return rev ? [...rev].reverse() : null;
+    const path = this.search(a, b, sea);
     this.routes.set(key, path);
     return path;
   }
 
   /** Breadth-first search over walkable tiles, then thinned to the corners. */
-  private search(a: Village, b: Village): Point[] | null {
+  /** Does this village send its goods by ship? */
+  sails(v: Village): boolean {
+    return this.sim.buildings.has(v, 'shipyard') && this.sim.tech.knows(v.civId, 'navigation');
+  }
+
+  private search(a: Village, b: Village, sea = false): Point[] | null {
     const { width: W, height: H } = this.sim.world;
-    const limit = CONFIG.trade.maxTradeTiles * 2;
+    const limit = CONFIG.trade.maxTradeTiles * (sea ? 4 : 2);
     const start = a.y * W + a.x;
     const goal = b.y * W + b.x;
     const prev = new Map<number, number>([[start, -1]]);
@@ -389,9 +398,11 @@ export class TradeSystem {
         const ny = y + dy;
         if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
         const ni = ny * W + nx;
-        if (prev.has(ni) || !walkable(this.sim.world, nx, ny)) continue;
+        if (prev.has(ni)) continue;
+        const ok = (tx: number, ty: number) => walkable(this.sim.world, tx, ty) || (sea && this.sim.world.tiles[ty * W + tx] === Tile.Water);
+        if (!ok(nx, ny)) continue;
         // No cutting corners past mountains or water.
-        if (dx && dy && (!walkable(this.sim.world, x + dx, y) || !walkable(this.sim.world, x, y + dy))) continue;
+        if (dx && dy && (!ok(x + dx, y) || !ok(x, y + dy))) continue;
         prev.set(ni, i);
         queue.push(ni);
       }
@@ -406,7 +417,7 @@ export class TradeSystem {
   /** Forget cached roads when villages appear or go (their squares may change hands). */
   forgetVillage(id: number): void {
     for (const k of [...this.routes.keys()]) {
-      const [a, b] = k.split('-').map(Number);
+      const [a, b] = k.split('-').map((n) => parseInt(n, 10));
       if (a === id || b === id) this.routes.delete(k);
     }
     // Caravans heading to a village that is gone just vanish with their load.
