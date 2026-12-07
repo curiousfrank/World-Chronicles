@@ -181,8 +181,7 @@ export class ActorLayer {
         continue;
       }
       const [dx, dy] = dropSpot(s);
-      const f = Math.random();
-      list.push({ x: hx + (dx - hx) * f, y: hy + (dy - hy) * f, tx: dx, ty: dy, site: s.depositId, kind: s.kind as 'wood' | Ore, state: 'toCamp', timer: 0, full: 0, horse: !!v.horseCart, phase: Math.random() * 6, moving: false });
+      list.push({ x: hx, y: hy, tx: dx, ty: dy, site: s.depositId, kind: s.kind as 'wood' | Ore, state: 'toCamp', timer: 0, full: 0, horse: !!v.horseCart, phase: Math.random() * 6, moving: false });
     }
   }
 
@@ -262,17 +261,17 @@ export class ActorLayer {
     const [hx, hy] = storeSpot(sim, v);
     for (const [site, w] of want) {
       for (let n = have.get(site) ?? 0; n < w.n; n++) {
-        // Spread new carriers along the road so they don't march in lockstep.
-        const f = Math.random();
+        // New carriers set out from the store (never dropped part way along a straight line, which may be water),
+        // a few moments apart so they don't march in lockstep.
         list.push({
-          x: hx + (w.x - hx) * f,
-          y: hy + (w.y - hy) * f,
+          x: hx,
+          y: hy,
           tx: w.x,
           ty: w.y,
           site,
           kind: w.kind,
           state: 'out',
-          timer: 0,
+          timer: Math.random() * 4,
           carrying: null,
           phase: Math.random() * 6,
           speed: CONFIG.people.walkTilesPerSecond * (0.85 + Math.random() * 0.3),

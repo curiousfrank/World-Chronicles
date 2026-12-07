@@ -4,7 +4,6 @@ import './style.css';
 import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
 import { AGE_NAMES, TECHS, tech } from './sim/tech';
-import { TROOP_CLASSES, troop } from './sim/war';
 import { townSpread } from './sim/town';
 import { BUILDINGS, buildingType } from './sim/buildings';
 import { civicSpots, fieldTiles, pastureSpot, shipyardSpot } from './sim/sites';
@@ -336,7 +335,7 @@ function storeRows(v: Village): { label: string; value: string }[] {
   return [
     ...knowledgeRows(v),
     { label: 'Purse', value: `${Math.floor(v.coins)} coins` },
-    { label: 'Nation', value: civ ? `treasury ${Math.floor(civ.treasury)}, taxed ${Math.round(sim.trade.taxRate(civ) * 100)}% a year` : '-' },
+    { label: 'Nation', value: civ ? `${sim.isRebel(civ.id) ? `rebels against ${sim.civ(civ.rebelOf ?? -1)?.name ?? 'their old kingdom'}, unrecognised for ${Math.ceil(((civ.rebelUntil ?? 0) - sim.tick) / 12)} more months; ` : ''}treasury ${Math.floor(civ.treasury)}, taxed ${Math.round(sim.trade.taxRate(civ) * 100)}% a year` : '-' },
     { label: 'Traders out', value: String(traders) },
     { label: 'Store', value: parts.join(', ') },
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
@@ -350,11 +349,26 @@ function storeRows(v: Village): { label: string; value: string }[] {
   ];
 }
 
-/** Trained men's kit, put away in peace: who the village can send to war without paying again. */
+/** Arms made and put by for the levy, and how fast the workshops make more. */
 function armouryRow(v: Village): { label: string; value: string } {
   const kit = sim.war.kit(v);
-  const parts = TROOP_CLASSES.filter((k) => kit[k] >= 1).map((k) => `${kit[k]} ${troop(k).name}`);
-  return { label: 'Trained men', value: parts.length ? parts.join(', ') : 'none yet' };
+  const st = sim.war.stashOf(v);
+  const sum = (p: number[]) => p[1] + p[2] + p[3];
+  const have: [string, number, number][] = [
+    ['spears', kit.spear, 0],
+    ['pikes', kit.pike, 0],
+    ['bows', kit.archer, 0],
+    ['crossbows', kit.crossbow, 0],
+    ['blades', sum(st.weapon), 0],
+    ['armour', sum(st.armour), 0],
+    ['jerkins', st.jerkins, 0],
+    ['mounts', kit.horse + kit.knight, 0],
+  ];
+  const r = sim.war.armsRate(v);
+  const rates: [string, number][] = [['spears', r.spear], ['pikes', r.pike], ['bows', r.bow], ['crossbows', r.crossbow], ['blades', r.blade], ['armour', r.armour], ['jerkins', r.jerkin]];
+  const parts = have.filter(([, n]) => n >= 1).map(([name, n]) => `${Math.floor(n)} ${name}`);
+  const making = rates.filter(([, n]) => n > 0).map(([name, n]) => `${n.toFixed(1)} ${name}`);
+  return { label: 'Arms', value: `${parts.length ? parts.join(', ') : 'none made yet'}; makes a month: ${making.join(', ')}` };
 }
 
 /** How loyal the village is to its capital, and why. */

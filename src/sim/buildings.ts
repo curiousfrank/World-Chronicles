@@ -70,7 +70,9 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'storehouse', name: 'storehouse', tech: 'masonry', cost: { wood: 30, stone: 25 }, work: 40 },
   { id: 'pasture', name: 'pasture', tech: 'husbandry', cost: { wood: 25 }, work: 30 },
   { id: 'windmill', name: 'windmill', tech: 'milling', cost: { wood: 40, stone: 20 }, work: 50 },
-  { id: 'market', name: 'market', tech: 'currency', cost: { stone: 40, wood: 20 }, work: 60 },
+  // Every town has a market place where traders buy and sell: a few stalls at first, more as it is enlarged
+  // (with Currency, a market makes coin as well).
+  { id: 'market', name: 'market place', tech: 'stoneTools', cost: { wood: 15 }, work: 20 },
   { id: 'shipyard', name: 'shipyard', tech: 'shipbuilding', cost: { wood: 50 }, work: 50 },
   // Food: more from what the land and sea give, and kept longer.
   { id: 'bakery', name: 'bakery', tech: 'milling', cost: { wood: 25, stone: 20 }, work: 30, place: 'town', minPeople: 80, needs: ['windmill'] },
@@ -749,6 +751,12 @@ export class BuildingSystem {
       case 'pasture':
         // The pens are full: another is fenced for the herds to grow into.
         return sim.animals.tamedOf(v).reduce((n, h) => n + h.count, 0) >= this.pastureCap(v) * 0.9;
+      case 'shipyard': {
+        // A bigger yard builds ships faster: worth it when the nation wants more warships than it has.
+        const nv = sim.war.navy;
+        const have = nv.ships.filter((s) => s.civId === v.civId && s.kind === 'warship').length + nv.orders.filter((o) => o.civId === v.civId).length;
+        return nv.fleetWant(v.civId) > have || nv.orders.some((o) => o.yardId === v.id);
+      }
       default:
         // Fields, mills, lodges, camps and markets: worth enlarging for a bigger town.
         return true;
@@ -825,7 +833,7 @@ export class BuildingSystem {
     }
     // Nothing new to build: enlarge what is full or too small for the town.
     const b = CONFIG.buildings;
-    for (const id of ['granary', 'storehouse', 'pasture', 'fields', 'windmill', 'market', 'camp', 'lodge'] as BuildingId[]) {
+    for (const id of ['granary', 'storehouse', 'pasture', 'fields', 'windmill', 'market', 'camp', 'lodge', 'shipyard'] as BuildingId[]) {
       const l = this.level(v, id);
       // Stores grow as long as the town does; the rest stop at the usual size.
       const store = id === 'granary' || id === 'storehouse';

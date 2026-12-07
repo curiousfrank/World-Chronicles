@@ -332,7 +332,8 @@ export class WarSystem {
         const wc = this.warChance(civ);
         // An outlaw town is fair game: rulers are quicker to march on it.
         const stain = other.stigma ?? 0;
-        const chance = wc.chance + stain * CONFIG.outlaws.warPerStigma;
+        // Rebels nobody recognises are fair game too.
+        const chance = wc.chance + stain * CONFIG.outlaws.warPerStigma + (sim.isRebel(other.id) ? CONFIG.rebels.warChanceAgainst : 0);
         const cause = stain > CONFIG.outlaws.lawfulBelow && sim.rng.chance(0.5) ? 'outlaws' : wc.cause;
         if (sim.rng.chance(chance)) {
           this.declare(civ, other, cause);
@@ -507,6 +508,9 @@ export class WarSystem {
     const w = CONFIG.war;
     const target = sim.village(war.targetId);
     if (!target) return 0;
+    // An old kingdom out to take back its rebels sends more men than for any other war.
+    const foe = war.attackerId === civId ? war.defenderId : war.attackerId;
+    if (share === CONFIG.war.soldierShare && sim.civ(foe)?.rebelOf === civId && sim.isRebel(foe)) share *= CONFIG.rebels.reclaimShare;
     // Only towns that can get their men to the fight: on the target's land, or for a war
     // across the sea, on the land of the port the fleet sails from.
     const plan = civId === war.attackerId ? this.navy.planOf(war.id) : undefined;
@@ -531,6 +535,9 @@ export class WarSystem {
       while (want-- > 0) {
         if (this.soldiersOf(civId).length >= w.maxSoldiersPerCiv) return raised;
         if (this.soldiers.length >= w.maxSoldiersInWorld) return raised;
+        // Only those there are arms for.
+        const kind = this.armable(v, civId, levy, levied);
+        if (!kind) break;
         raised++;
         v.population--;
         const jx = (sim.rng.next() - 0.5) * 2.5;
@@ -540,7 +547,7 @@ export class WarSystem {
         const sx = walkable(sim.world, Math.floor(x), Math.floor(y)) ? x : v.x + 0.5;
         const sy = walkable(sim.world, Math.floor(x), Math.floor(y)) ? y : v.y + 0.5;
         const s = this.spawn(war, civId, v, sx, sy, null, null);
-        this.arm(s, v, civId, levy, levied);
+        this.arm(s, v, civId, kind);
         this.provision(s, v);
         this.enlistVeteran(s, v);
         levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
@@ -622,40 +629,77 @@ export class WarSystem {
     return base + R.extra * rich;
   }
 
-  /** Give a new soldier the best kit the village has put away, or can make, while its levy wants more of that class. */
-  private arm(s: Soldier, v: Village, civId: number, levy: Map<TroopClass, number>, levied: number): void {
-    const t = CONFIG.troops;
-    const kit = this.kit(v);
-    let kind: TroopClass = 'spear';
+  /**
+   * What a new soldier from this village can go to war as: the best class its levy still wants and the arms
+   * made and put by can equip (in this town, or another of the nation's on the same land). Null when the
+   * arms have run out: no one is sent to war empty-handed.
+   */
+  private armable(v: Village, civId: number, levy: Map<TroopClass, number>, levied: number): TroopClass | null {
     for (const k of ARM_ORDER) {
       const tc = troop(k);
       if (tc.tech && !this.sim.tech.knows(civId, tc.tech as never)) continue;
       if ((levy.get(k) ?? 0) >= Math.ceil((levied + 1) * this.wantShare(k, civId))) continue;
-      // Swordsmen, crossbowmen and knights need a metal blade (knights metal armour too): from the stores, or bought.
-      if (t.needsWeapon.includes(k) && !this.metalFor(v, civId, 'weapon', k, true, false)) continue;
-      if (t.needsArmour.includes(k) && !this.metalFor(v, civId, 'armour', k, true, false)) continue;
-      if (kit[k] > 0) {
-        kit[k]--;
-        kind = k;
-        break;
-      }
-      // A smithy and an armoury make the iron and coin go further.
-      const cut = this.kitCut(v);
-      const need = Object.fromEntries(Object.entries(tc.kit).map(([g, n]) => [g, g === 'coins' ? (n as number) * (1 - cut) : n])) as typeof tc.kit;
-      if (this.canPay(v, civId, need)) {
-        this.pay(v, civId, need);
-        kind = k;
-        break;
+      if (this.canArm(v, civId, k)) return k;
+    }
+    return this.canArm(v, civId, 'spear') ? 'spear' : null;
+  }
+
+  /** Arms for a class: its own piece (spear, pike, bow, crossbow, a mount), and a metal blade for those that must have one. */
+  private canArm(v: Village, civId: number, k: TroopClass): boolean {
+    if (this.mustHaveBlade(k) && !this.armsHolder(v, civId, (o) => this.bestTier(this.stashOf(o).weapon) > 0)) return false;
+    if (k === 'sword') return true;
+    if (k === 'horse' || k === 'knight') return this.kit(v)[k] > 0 || this.canPay(v, civId, this.mountCost(v, k));
+    return !!this.armsHolder(v, civId, (o) => this.kit(o)[k] > 0);
+  }
+
+  private mustHaveBlade(k: TroopClass): boolean {
+    return CONFIG.troops.needsWeapon.includes(k) || k === 'knight';
+  }
+
+  /** A horse (and for a knight, the coin for his harness): animals are bought or taken from the herds, not made. */
+  private mountCost(v: Village, k: TroopClass): Record<string, number> {
+    const cut = this.kitCut(v);
+    return Object.fromEntries(Object.entries(troop(k).kit).map(([g, n]) => [g, g === 'coins' ? (n as number) * (1 - cut) : n]));
+  }
+
+  /** The town holding arms that pass the test: this one first, then the nation's others on the same land, nearest first. */
+  private armsHolder(v: Village, civId: number, test: (o: Village) => boolean): Village | null {
+    if (test(v)) return v;
+    const nv = this.navy;
+    const land = nv.landOf(v);
+    let best: Village | null = null;
+    let bestD = Infinity;
+    for (const o of this.sim.villagesOf(civId)) {
+      if (o === v || nv.landOf(o) !== land || !test(o)) continue;
+      const d = Math.hypot(o.x - v.x, o.y - v.y);
+      if (d < bestD) {
+        bestD = d;
+        best = o;
       }
     }
-    if (kind === 'spear') {
-      if (kit.spear > 0) kit.spear--;
-      else if (v.store.wood >= 1) v.store.wood -= 1;
+    return best;
+  }
+
+  private bestTier(pieces: number[]): number {
+    for (let t = 3; t >= 1; t--) if (pieces[t] > 0) return t;
+    return 0;
+  }
+
+  /** Give a new soldier the arms of their class, from the stores. */
+  private arm(s: Soldier, v: Village, civId: number, kind: TroopClass): void {
+    const t = CONFIG.troops;
+    if (kind === 'horse' || kind === 'knight') {
+      const kit = this.kit(v);
+      if (kit[kind] > 0) kit[kind]--;
+      else this.pay(v, civId, this.mountCost(v, kind));
+    } else if (kind !== 'sword') {
+      const from = this.armsHolder(v, civId, (o) => this.kit(o)[kind] > 0);
+      if (from) this.kit(from)[kind]--;
     }
     s.kind = kind;
-    // Their blade and armour: the best metal the town has put by or can work, steel, then iron, then bronze.
-    s.weapon = this.metalFor(v, civId, 'weapon', kind, t.needsWeapon.includes(kind), true);
-    s.armour = this.metalFor(v, civId, 'armour', kind, t.needsArmour.includes(kind), true);
+    // Their blade and armour: the best metal made and put by, steel, then iron, then bronze.
+    s.weapon = this.takeMetal(v, civId, 'weapon', kind);
+    s.armour = this.takeMetal(v, civId, 'armour', kind);
     s.hp = troop(kind).hp + METAL_HP()[s.armour];
     // What the town's own buildings give the men it raises.
     const B = this.sim.buildings;
@@ -666,65 +710,149 @@ export class WarSystem {
     const shoots = kind === 'archer' || kind === 'crossbow';
     s.drill = (shoots ? E.fletcherHit * B.gain(v, 'fletcher') + E.rangeHit * B.gain(v, 'range') : 0) + E.yardHit * B.gain(v, 'yard');
     s.xp = (s.xp ?? 0) + E.barracksXp * B.gain(v, 'barracks') + E.yardXp * B.gain(v, 'yard') + (kind === 'knight' ? E.tourneyXp * B.gain(v, 'tourney') : 0);
-    // Light troops get a leather jerkin if there is leather to spare.
-    if ((kind === 'spear' || kind === 'archer') && v.store.leather >= 1) {
-      v.store.leather -= 1;
-      s.jerkin = true;
-      s.hp += t.leatherArmourHp;
+    // Light troops get a leather jerkin if one has been made.
+    if (kind === 'spear' || kind === 'archer') {
+      const from = this.armsHolder(v, civId, (o) => this.stashOf(o).jerkins > 0);
+      if (from) {
+        this.stashOf(from).jerkins--;
+        s.jerkin = true;
+        s.hp += t.leatherArmourHp;
+      }
     }
   }
 
-  /** Less metal and coin for each kit with a smithy and an armoury. */
+  /** Less metal and coin for each piece with a smithy and an armoury. */
   private kitCut(v: Village): number {
     return Math.min(0.6, CONFIG.works.smithyKit * this.sim.buildings.gain(v, 'smithy') + CONFIG.works.armouryKit * this.sim.buildings.gain(v, 'armoury'));
   }
 
-  /** Weapons and armour put away after a war, by metal (index 1 bronze, 2 iron, 3 steel). */
-  private stash = new Map<number, { weapon: number[]; armour: number[] }>();
+  /** Blades and armour made or put away after a war, by metal (index 1 bronze, 2 iron, 3 steel), and leather jerkins. */
+  private stash = new Map<number, { weapon: number[]; armour: number[]; jerkins: number }>();
 
-  private stashOf(v: Village): { weapon: number[]; armour: number[] } {
+  stashOf(v: Village): { weapon: number[]; armour: number[]; jerkins: number } {
     let st = this.stash.get(v.id);
-    if (!st) this.stash.set(v.id, (st = { weapon: [0, 0, 0, 0], armour: [0, 0, 0, 0] }));
+    if (!st) this.stash.set(v.id, (st = { weapon: [0, 0, 0, 0], armour: [0, 0, 0, 0], jerkins: 0 }));
     return st;
   }
 
   /**
-   * The best metal a soldier of this class can have for their weapon or armour: what was put away after
-   * the last war first, then steel, iron or bronze from the stores (bought at market if they must have it).
-   * Spearmen and the like get metal only if the town has plenty to spare. With take, it is used up.
-   * Returns the tier (0 for none).
+   * The best blade or armour piece a soldier of this class gets from the stores (0 for none). Those who
+   * must have metal, and swordsmen, pikemen and riders for armour, take the best there is; spearmen and
+   * the like get metal only while the stores hold plenty to spare.
    */
-  private metalFor(v: Village, civId: number, what: 'weapon' | 'armour', kind: TroopClass, must: boolean, take: boolean): number {
+  private takeMetal(v: Village, civId: number, what: 'weapon' | 'armour', kind: TroopClass): number {
     const t = CONFIG.troops;
     const units = (what === 'weapon' ? t.weaponMetal : t.armourMetal)[kind] ?? 0;
     if (units <= 0) return 0;
-    const st = this.stashOf(v)[what];
-    const tech = this.sim.tech;
-    const known = tech.knows(civId, 'steel') ? 3 : tech.knows(civId, 'iron') ? 2 : tech.knows(civId, 'bronze') ? 1 : 0;
-    for (let tier = known; tier >= 1; tier--) {
-      if (st[tier] > 0) {
-        if (take) st[tier]--;
-        return tier;
-      }
-    }
-    const n = units * (1 - this.kitCut(v));
-    for (let tier = known; tier >= 1; tier--) {
-      const good = METALS[tier] as 'copper' | 'iron' | 'steel';
-      if (must ? this.canPay(v, civId, { [good]: n }) : v.store[good] >= n * t.spareMetal) {
-        if (take) this.pay(v, civId, { [good]: n });
-        return tier;
-      }
-    }
-    return 0;
+    const first = what === 'weapon' ? this.mustHaveBlade(kind) : ['sword', 'pike', 'horse', 'knight'].includes(kind);
+    const from = this.armsHolder(v, civId, (o) => {
+      const p = this.stashOf(o)[what];
+      return first ? this.bestTier(p) > 0 : p[1] + p[2] + p[3] > t.spareMetal;
+    });
+    if (!from) return 0;
+    const p = this.stashOf(from)[what];
+    const tier = this.bestTier(p);
+    p[tier]--;
+    return tier;
   }
 
-  /** A soldier home from the war puts their kit away for next time. */
+  /** How many arms of each kind a town's workshops turn out a month: more with each level, and every town's add up. */
+  armsRate(v: Village): { spear: number; pike: number; bow: number; crossbow: number; blade: number; armour: number; jerkin: number } {
+    const A = CONFIG.arms;
+    const g = (id: Parameters<Sim['buildings']['gain']>[1]) => this.sim.buildings.gain(v, id);
+    return {
+      spear: A.homeSpears + (v.population / 100) * A.homeSpearsPer100 + A.smithySpears * g('smithy'),
+      pike: A.smithyPikes * g('smithy') + A.weaponsmithPikes * g('weaponsmith'),
+      bow: A.fletcherBows * g('fletcher'),
+      crossbow: A.fletcherCrossbows * g('fletcher'),
+      blade: A.smithyBlades * g('smithy') + A.weaponsmithBlades * g('weaponsmith'),
+      armour: A.smithyArmour * g('smithy') + A.armourerArmour * g('armourer'),
+      jerkin: A.homeJerkins + A.tanneryJerkins * g('tannery'),
+    };
+  }
+
+  /** Work done toward the next piece of each kind, by village. */
+  private armsWork = new Map<number, Record<string, number>>();
+
+  /**
+   * Once a month: each town's workshops make arms, a piece at a time, from wood, metal and leather in the
+   * stores, until the town holds enough for its levy. Nothing is made in an instant: a sword takes the
+   * weaponsmith its days at the anvil.
+   */
+  private makeArms(): void {
+    const sim = this.sim;
+    const A = CONFIG.arms;
+    const want = CONFIG.troops.want;
+    for (const v of sim.villages) {
+      if (v.population < A.minPeople) continue;
+      const civId = v.civId;
+      const knows = (t: string) => sim.tech.knows(civId, t as never);
+      const levy = Math.ceil(v.population * CONFIG.war.soldierShare * A.stockShare);
+      const rate = this.armsRate(v);
+      const kit = this.kit(v);
+      const st = this.stashOf(v);
+      let work = this.armsWork.get(v.id);
+      if (!work) this.armsWork.set(v.id, (work = {}));
+      const cut = this.kitCut(v);
+      const metalTier = (need: number): number => {
+        const top = knows('steel') ? 3 : knows('iron') ? 2 : knows('bronze') ? 1 : 0;
+        for (let t = top; t >= 1; t--) if (v.store[METALS[t] as 'copper' | 'iron' | 'steel'] >= need) return t;
+        return 0;
+      };
+      const make = (item: keyof typeof rate, have: () => number, target: number, cost: () => boolean): void => {
+        const r = rate[item];
+        if (r <= 0 || have() >= target) return;
+        const w = (work![item] ?? 0) + r;
+        let left = w;
+        while (left >= 1 && have() < target && cost()) left--;
+        // No piece half-made is carried over past a month's work.
+        work![item] = Math.min(left, 1);
+      };
+      const wood = (n: number) => () => {
+        if (v.store.wood < n) return false;
+        v.store.wood -= n;
+        return true;
+      };
+      make('spear', () => kit.spear, levy, () => wood(A.cost.spear)() && ++kit.spear > 0);
+      if (knows('bronze')) {
+        make('pike', () => kit.pike, Math.ceil(levy * (want.pike ?? 0)), () => {
+          const t = metalTier(A.cost.pikeMetal * (1 - cut));
+          if (!t || v.store.wood < A.cost.pike) return false;
+          v.store.wood -= A.cost.pike;
+          v.store[METALS[t] as 'copper' | 'iron' | 'steel'] -= A.cost.pikeMetal * (1 - cut);
+          kit.pike++;
+          return true;
+        });
+        const metal = (what: 'weapon' | 'armour') => () => {
+          const n = A.cost.metal * (1 - cut);
+          const t = metalTier(n);
+          if (!t) return false;
+          v.store[METALS[t] as 'copper' | 'iron' | 'steel'] -= n;
+          st[what][t]++;
+          return true;
+        };
+        const pieces = (p: number[]) => p[1] + p[2] + p[3];
+        make('blade', () => pieces(st.weapon), Math.ceil(levy * ((want.sword ?? 0) + (want.crossbow ?? 0) + (want.knight ?? 0) + A.spareShare)), metal('weapon'));
+        make('armour', () => pieces(st.armour), Math.ceil(levy * ((want.sword ?? 0) + (want.pike ?? 0) + (want.horse ?? 0) + (want.knight ?? 0) + A.spareShare)), metal('armour'));
+      }
+      if (knows('archery')) make('bow', () => kit.archer, Math.ceil(levy * ((want.archer ?? 0) + A.spareShare)), () => wood(A.cost.bow)() && ++kit.archer > 0);
+      if (knows('crossbows')) make('crossbow', () => kit.crossbow, Math.ceil(levy * (want.crossbow ?? 0)), () => wood(A.cost.crossbow)() && ++kit.crossbow > 0);
+      make('jerkin', () => st.jerkins, Math.ceil(levy * A.jerkinShare), () => {
+        if (v.store.leather < A.cost.jerkin) return false;
+        v.store.leather -= A.cost.jerkin;
+        st.jerkins++;
+        return true;
+      });
+    }
+  }
+
+  /** A soldier home from the war puts their arms away for next time. */
   private stowKit(s: Soldier, home: Village): void {
     if (s.leader || s.kind === 'militia') return;
-    this.kit(home)[s.kind]++;
+    if (s.kind !== 'sword') this.kit(home)[s.kind]++;
     if (s.weapon) this.stashOf(home).weapon[s.weapon]++;
     if (s.armour) this.stashOf(home).armour[s.armour]++;
-    if (s.jerkin) home.store.leather += 1;
+    if (s.jerkin) this.stashOf(home).jerkins++;
   }
 
   private spawn(war: War, civId: number, home: Village, x: number, y: number, leader: 'chief' | 'hero' | null, charId: number | null): Soldier {
@@ -1447,7 +1575,13 @@ export class WarSystem {
     }
   }
 
+  /** An arrow loosed from or at a ship, for drawing. */
+  seaArrow(fromX: number, fromY: number, fromH: number, toX: number, toY: number, hit: boolean): void {
+    this.arrows.push({ id: this.nextArrow++, fromX, fromY, fromH, toX, toY, hit, substep: this.substep });
+  }
+
   monthly(): void {
+    this.makeArms();
     this.planIntercepts();
     this.payArmies();
     this.feedArmies();

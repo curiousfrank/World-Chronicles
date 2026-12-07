@@ -14,6 +14,7 @@ import type { Good } from './resources';
 import { walkable } from './world';
 import { Tile } from './tiles';
 import { pairKey } from './war';
+import { civicSpots } from './sites';
 
 export type Ware = 'food' | Good;
 export const WARES: Ware[] = ['food', 'wood', 'stone', 'iron', 'gold', 'silver', 'copper', 'coal', 'steel', 'wool', 'leather', 'horses'];
@@ -117,7 +118,7 @@ export class TradeSystem {
     const months = CONFIG.time.ticksPerYear;
     for (const v of this.sim.villages) {
       // Crafts and small trades in town.
-      const coined = 1 + CONFIG.tech.currencyBonus * this.sim.buildings.gain(v, 'market');
+      const coined = 1 + (this.sim.tech.knows(v.civId, 'currency') ? CONFIG.tech.currencyBonus * this.sim.buildings.gain(v, 'market') : 0);
       // Crafts slow when people are hiding from a battle (less so behind walls, where work goes on).
       const rural = this.sim.civ(v.civId)?.capitalId === v.id ? 1 : t.villageCraftShare;
       v.coins += (v.population * t.coinsPerPersonPerYear * rural * coined * (1 - v.alarm * 0.5)) / months;
@@ -410,6 +411,8 @@ export class TradeSystem {
     if (this.sim.war.enemyOf(a.civId) === b.civId) return false;
     // Nobody deals with a town of outlaws until it has made something of its name.
     const O = CONFIG.outlaws;
+    // Nor with rebels, until other rulers recognise them.
+    if (this.sim.isRebel(a.civId) || this.sim.isRebel(b.civId)) return false;
     if ((this.sim.civ(a.civId)?.stigma ?? 0) > O.noTradeAbove || (this.sim.civ(b.civId)?.stigma ?? 0) > O.noTradeAbove) return false;
     return this.sim.metPairs.has(pairKey(a.civId, b.civId)) && this.sim.knowsOf(a.civId, b);
   }
@@ -646,6 +649,15 @@ export class TradeSystem {
   }
 
   /** Breadth-first search over walkable tiles, then thinned to the corners. */
+  /** Where a town's market place is: its stalls, or the middle of town until it has some. */
+  marketAt(v: Village): [number, number] {
+    if (this.sim.buildings.has(v, 'market')) {
+      const s = this.sim.buildings.peek(v)?.spots.get('market') ?? civicSpots(this.sim, v)[1];
+      if (s) return s;
+    }
+    return [v.x + 0.5, v.y + 0.5];
+  }
+
   /** Does this village send its goods by ship? */
   sails(v: Village): boolean {
     return this.sim.buildings.has(v, 'shipyard') && this.sim.tech.knows(v.civId, 'navigation');
@@ -654,9 +666,12 @@ export class TradeSystem {
   private search(a: Village, b: Village, sea = false): Point[] | null {
     const { width: W, height: H } = this.sim.world;
     // On land, the way round houses, halls and walls, along the roads.
-    const land = this.sim.nav.path(a.x + 0.5, a.y + 0.5, b.x + 0.5, b.y + 0.5, { civId: a.civId });
+    // From one town's market place to the other's: that is where traders load up and sell.
+    const [ax, ay] = this.marketAt(a);
+    const [bx, by] = this.marketAt(b);
+    const land = this.sim.nav.path(ax, ay, bx, by, { civId: a.civId });
     if (land && (!sea || land.length > 0)) {
-      if (Math.hypot(a.x - b.x, a.y - b.y) <= CONFIG.trade.maxTradeTiles * 2) return [{ x: a.x + 0.5, y: a.y + 0.5 }, ...land];
+      if (Math.hypot(a.x - b.x, a.y - b.y) <= CONFIG.trade.maxTradeTiles * 2) return [{ x: ax, y: ay }, ...land, { x: bx, y: by }];
     }
     const limit = CONFIG.trade.maxTradeTiles * (sea ? 4 : 2);
     const start = a.y * W + a.x;

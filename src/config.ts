@@ -105,6 +105,30 @@ export const CONFIG = {
   // Troop classes. Each is trained once: the village pays for the kit, and the soldier keeps it,
   // putting it away to work in peace and taking it up again in war. A village arms the best
   // troops it knows how to make and can pay for, so rich towns field better armies.
+  // Arms take time to make: each piece is worked a month at a time in the town's workshops, from the wood,
+  // metal and leather in its stores, until the town holds enough for its levy. Pieces a month at level 1:
+  // each level above adds half as much again, and every town of the nation that has the workshop adds its own.
+  arms: {
+    homeSpears: 0.5, // spears the town's own carpenters make a month, with no workshop...
+    homeSpearsPer100: 0.5, // ...and more for every hundred people
+    smithySpears: 2,
+    smithyPikes: 0.8,
+    weaponsmithPikes: 1,
+    fletcherBows: 2, // bows only come from a fletcher
+    fletcherCrossbows: 1,
+    smithyBlades: 0.6, // swords and metal blades: a smithy is slow at them...
+    weaponsmithBlades: 2, // ...a weaponsmith makes them in earnest
+    smithyArmour: 0.4,
+    armourerArmour: 1.5,
+    homeJerkins: 0.3, // leather jerkins sewn at home...
+    tanneryJerkins: 2, // ...and at a tannery
+    cost: { spear: 1, pike: 2, pikeMetal: 0.5, bow: 2, crossbow: 2, metal: 1, jerkin: 1 }, // wood, metal or leather in one piece
+    stockShare: 1.2, // a town keeps arms for this many times its levy
+    spareShare: 0.1, // and this many more blades, armour and bows, for spearmen and the like
+    jerkinShare: 0.4,
+    minPeople: 10,
+  },
+
   troops: {
     /** Soldiers learn from battle and rise in rank, up to five ranks. */
     xp: {
@@ -281,6 +305,7 @@ export const CONFIG = {
 
   // Technology.
   tech: {
+    fleetInterest: 40, // more again once foreign warships are about
     coastSeaInterest: 60, // how much a coastal people leans toward sea technologies (100 = what its chief leans to)
     horseInterest: 70,
     siegeInterest: 45, // a nation with walled neighbours leans to Catapults (twice this against stone walls) // how much a people that keeps horses leans toward husbandry, riding and chivalry
@@ -1078,7 +1103,7 @@ export const CONFIG = {
     deckLossChance: 0.15, // a soldier aboard a ship under attack falls each blow
     sightTiles: 8, // warships go after enemy ships this close
     reachTiles: 1.2, // and fight them this close
-    tilesPerSubstep: 2.5,
+    tilesPerSubstep: 4,
     boardTiles: 4, // soldiers this close to the port (or the beach) go aboard
     portWaitMonths: 3, // a half-full ship sails after this long
     foodPerTrip: 20, // food a ship carries to the beach camp each trip
@@ -1087,6 +1112,66 @@ export const CONFIG = {
     voyageChancePerYear: 0.2, // a people with ships sends some out to explore, this often
     voyageTiles: 140, // and they sail this far
     strandedMonths: 18, // an army left ashore with no ships home settles there, or is lost
+    // Crews: a ship takes people from its port to sail her (a warship's are mostly marines, archers who shoot from the deck
+    // and go ashore to raid), and they come home when she is laid up. A port keeps at least crewLeaves people ashore.
+    crew: { transport: 6, warship: 18 } as Record<'transport' | 'warship', number>,
+    crewLeaves: 25,
+    sailorsStay: 6, // sailors who stay aboard when the marines land
+    cargo: { transport: 60, warship: 30 } as Record<'transport' | 'warship', number>, // what a ship's hold takes, by weight
+    foodMonths: 24, // food aboard for the crew, taken on in a home port
+    returnMonths: 2, // with less than this left, a ship makes for home
+    starveShare: 0.15, // with none left, this share of the crew is lost each month
+    minCrew: 3, // fewer than this and the ship is lost
+    shipMonths: { transport: 3, warship: 6 } as Record<'transport' | 'warship', number>, // months on the slipway at a level-1 yard (each level faster)
+    upkeepCoins: 0.5, // coins a month to keep each warship
+    homeGuard: 1, // a fleet of three or more keeps this many in harbour at war
+    fleet: {
+      base: 1, // a nation with a shipyard wants a warship or so whatever else...
+      perCoastTown: 0.6, // warships a nation wants for each of its towns on the coast...
+      matchShare: 0.7, // ...and for each warship of the strongest fleet near its coast...
+      warExtra: 3, // ...and more at war with a people on the coast
+      tasteMin: 0.5, // some peoples look to the sea more than others
+      tasteMax: 1.6,
+      max: 8,
+      threatTiles: 90,
+      slipways: 2, // ships a nation builds at once
+    },
+    harbourBowTiles: 4, // archers on a town's waterfront shoot at enemy ships this close to its harbour
+    harbourArcherShare: 0.08,
+    harbourArchersMax: 16,
+    archersPerVolley: 3,
+    harbourHit: 0.45,
+    harbourDamage: [2, 4] as [number, number],
+    assaultArchersPerShip: 4, // blockaders go in after ships in harbour only with the numbers, and this few archers per ship to face
+    deckBowTiles: 3.5, // marines shoot from the deck this far
+    deckHit: 0.4,
+    deckDamage: [1, 2] as [number, number],
+    bombardKill: 0.12, // a marine's arrow that lands in a town kills someone this often
+    maxRaids: 2, // ships a nation has raiding at once
+    raidChancePerMonth: 0.35,
+    raidReach: 110, // a ship raids towns at most this far from where it lies (and no further than its food allows)
+    raidLandTiles: 10, // and lands its marines no further from the town
+    raidTiles: 1, // raiders run this far a substep
+    raidNear: 2.2,
+    raidMaxSubsteps: 40,
+    raidShare: 0.3, // of the town's stores they take, at most...
+    raidCarryEach: 3, // ...what each can carry, and what the ship's hold takes
+  },
+  // A town that breaks away from its nation: rebels for some years, then a kingdom in its own right.
+  rebels: {
+    years: 5, // years before other rulers recognise it; its ruler then takes a crown and founds a royal house
+    reclaimShare: 1.5, // the old kingdom sends this many times its usual levy to take it back
+    reclaimChancePerYear: 0.6, // and marches again, if at peace, this often
+    warChanceAgainst: 0.06, // added to other neighbours' yearly chance of war on it
+  },
+
+  // Fish: shoals turn up on random tiles of open water, and are fished out; boats go where the fish are.
+  fish: {
+    waterPerShoal: 18, // the sea holds about one shoal to this many water tiles
+    spawnPerMonth: 8, // new shoals a month, while there are fewer than that
+    minFish: 50, // food in a shoal
+    maxFish: 180,
+    fishersPerShoal: 6, // fishers one shoal keeps busy
   },
   sea: {
     shipyardFishBonus: 0.6, // boats from a shipyard bring in this much more fish (and fish further out)

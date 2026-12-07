@@ -322,7 +322,9 @@ export class TechSystem {
       const horses = (id === 'husbandry' || id === 'horseback' || id === 'chivalry') && this.sim.villagesOf(civ.id).some((v) => v.store.horses >= 1) ? CONFIG.tech.horseInterest : 0;
       // A people with walled neighbours wants engines to break them: catapults draw it, the more so against stone.
       const walls = id === 'siegeEngines' ? this.wallsNear(civ.id) : 0;
-      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) + horses + walls - this.cost(id) / 10 + this.rng.next() * 8;
+      // A coastal people that has seen foreign warships wants ships of its own.
+      const fleets = shore && t.lane === 'sea' && this.sim.war.navy.ships.some((s) => s.civId !== civ.id && s.kind === 'warship') ? CONFIG.tech.fleetInterest : 0;
+      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) + horses + walls + fleets - this.cost(id) / 10 + this.rng.next() * 8;
       if (score > bestScore) {
         bestScore = score;
         best = id;

@@ -116,6 +116,8 @@ const PLANK = rgb('#9b6b3a');
 const PLANK_DARK = rgb('#7f552c');
 const LOG_END = rgb('#d9b27a');
 const ROPE = rgb('#d8c79a');
+const FISH_SILVER = rgb('#d9e4ea');
+const SHOAL_DARK = rgb('#2c5a78');
 const FOOTING = rgb('#8d877c');
 const CROP_GREEN = rgb('#7fae46');
 const CROP_GOLD = rgb('#d9b84a');
@@ -148,7 +150,9 @@ const HIT_RED = rgb('#ff2a1a');
 const TROOP_ROLE: Record<TroopClass, Role3D> = { spear: 'soldier', archer: 'archer', sword: 'swordsman', pike: 'pikeman', crossbow: 'crossbowman', horse: 'horseman', knight: 'knight', militia: 'militia' };
 
 /** "King Orra" or "Queen Orra". */
-function ruler(c: { name: string; sex: string }): string {
+function ruler(c: { name: string; sex: string }, rebel = false): string {
+  // A rebel holds no crown until other rulers recognise the realm.
+  if (rebel) return `Rebel ${c.sex === 'f' ? 'lady' : 'lord'} ${c.name}`;
   return `${c.sex === 'f' ? 'Queen' : 'King'} ${c.name}`;
 }
 
@@ -769,7 +773,7 @@ export class Renderer3D {
       // Settlers crossing the sea go in a boat.
       if (this.onWater(sim, b.x, b.y)) {
         const p = b.path[0];
-        this.addBoat(b.x, b.y, p ? Math.atan2(p.x + 0.5 - b.x, p.y + 0.5 - b.y) : 0, 1.4, color, true, true, b.id);
+        this.addBoat(b.x, b.y, p ? Math.atan2(p.x + 0.5 - b.x, p.y + 0.5 - b.y) : 0, 2.4, color, true, true, b.id);
         continue;
       }
       const count = b.population <= 0 ? 0 : Math.max(v.minCirclesPerVillage, Math.ceil(b.population / perCircle));
@@ -1196,7 +1200,7 @@ export class Renderer3D {
       const y = s.prevY + (s.y - s.prevY) * fr;
       if (!this.onScreen(x, y)) continue;
       const p = s.path[Math.min(s.step, s.path.length - 1)];
-      this.addBoat(x, y, p ? Math.atan2(p.x - s.x, p.y - s.y) : 0, 1.6, '#151515', true, true, s.id);
+      this.addBoat(x, y, p ? Math.atan2(p.x - s.x, p.y - s.y) : 0, 2.6, '#151515', true, true, s.id);
     }
     for (const p of sim.bandits.posses) {
       const fr = this.tickFraction;
@@ -1311,9 +1315,39 @@ export class Renderer3D {
       const dy = p ? p.y - ship.y : ship.y - ship.prevY;
       const yaw = Math.abs(dx) + Math.abs(dy) > 0.01 ? Math.atan2(dx, dy) : (ship.id * 1.3) % 6.28;
       const color = sim.civ(ship.civId)?.color ?? '#888888';
-      this.addBoat(x, y, yaw, ship.kind === 'warship' ? 1.9 : 1.6, color, true, true, ship.id);
-      // Soldiers crowded on deck, and a red flash when the ship is hit.
+      const war = ship.kind === 'warship';
+      // A warship is far bigger than a troop ship, and both dwarf the fishing boats.
+      const k = war ? 3.6 : 2.8;
+      this.addBoat(x, y, yaw, k, color, true, true, ship.id);
       const g = this.groundAt(x, y);
+      const along = (u: number, v = 0): [number, number] => [x + Math.sin(yaw) * u + Math.cos(yaw) * v, y + Math.cos(yaw) * u - Math.sin(yaw) * v];
+      if (war) {
+        const L = 0.9 * k;
+        const Wd = 0.34 * k;
+        // Fighting castles fore and aft, a row of shields in the nation's colour along each side, a second mast.
+        for (const u of [0.36, -0.36]) {
+          const [cx, cz] = along(u * L);
+          this.cubes.box(cx, g + 0.32, cz, Wd * 0.95, 0.2, L * 0.16, HULL_DARK, yaw);
+          this.cubes.box(cx, g + 0.45, cz, Wd * 1.0, 0.05, L * 0.17, HULL_LIGHT, yaw);
+        }
+        for (let i = 0; i < 6; i++) {
+          const u = (-0.25 + i * 0.1) * L;
+          for (const side of [-1, 1]) {
+            const [sx, sz] = along(u, side * Wd * 0.52);
+            this.cubes.box(sx, g + 0.22, sz, 0.02, 0.12, 0.12, i % 2 ? rgb(color) : HULL_LIGHT, yaw);
+          }
+        }
+        const [mx, mz] = along(-0.22 * L);
+        this.cubes.box(mx, g + 0.55, mz, 0.06, 1.0, 0.06, HULL_DARK);
+        this.cubes.box(mx, g + 0.7, mz, Wd * 1.2, 0.5, 0.025, rgb(color), yaw);
+        // Marines on deck, bows in hand: more of them, the bigger the crew.
+        const marines = Math.min(8, Math.ceil(Math.max(0, ship.crew - CONFIG.navy.sailorsStay) / 2));
+        for (let i = 0; i < marines; i++) {
+          const [fx, fz] = along((-0.3 + (i >> 1) * 0.17) * L, (i % 2 ? 1 : -1) * Wd * 0.25);
+          addFigure(this.cubes, fx, g + 0.16, fz, yaw + (i % 2 ? Math.PI / 2 : -Math.PI / 2), this.figSize('archer'), color, { role: 'archer', moving: false, phase: i });
+        }
+      }
+      // Soldiers crowded on deck, and a red flash when the ship is hit.
       if (ship.aboard.length > 0) {
         for (let i = 0; i < Math.min(6, Math.ceil(ship.aboard.length / 4)); i++) {
           const u = (i / 6 - 0.4) * 1.1;
@@ -1377,29 +1411,109 @@ export class Renderer3D {
     }
   }
 
-  /** Fishing boats out on the water near a coastal village that fishes: more, and further out, with a shipyard. */
+  /** Each fishing boat: where it is, the shoal it is making for, the way there, and when it was last moved. */
+  private fishBoats = new Map<string, { x: number; y: number; shoal: number; path: { x: number; y: number }[]; last: number; yaw: number }>();
+
+  /**
+   * Fishing boats from a coastal village that fishes: a boat for every few fishers, each making for a shoal
+   * in the town's grounds and working it, and moving on to another when it is fished out. None go out
+   * while enemy warships keep them in.
+   */
   private addFishingBoats(sim: Sim, vil: Village): void {
-    // A boat for every few fishers, out over the town's fishing grounds; none while enemy warships keep them in.
-    const grounds = sim.fishingGrounds(vil);
-    if (grounds.length === 0 || sim.blockaded(vil)) return;
+    const shoals = sim.fish.shoalsIn(vil);
+    const n = Math.min(12, Math.ceil(sim.fishersOf(vil) / 4));
     const yard = sim.buildings.has(vil, 'shipyard');
+    const out = shoals.length > 0 && !sim.blockaded(vil);
+    const h = sim.war.navy.harbour(vil);
+    if (!h) return;
     const W = sim.world.width;
-    const spots: [number, number][] = grounds.map((i) => [i % W, Math.floor(i / W)]);
-    const n = Math.min(spots.length, 12, Math.ceil(sim.fishersOf(vil) / 4));
-    const t = performance.now() / 1000;
-    for (let i = 0; i < n; i++) {
-      const [tx, ty] = spots[(Math.floor((i * spots.length) / n) + vil.id) % spots.length];
-      // Drifting slowly round in a small circle while the nets are out.
-      const a = t * 0.15 + i * 2.1 + vil.id;
-      const x = tx + 0.5 + Math.cos(a) * 0.2;
-      const z = ty + 0.5 + Math.sin(a) * 0.2;
+    const now = performance.now() / 1000;
+    for (let i = 0; i < 12; i++) {
+      const key = `${vil.id}:${i}`;
+      let b = this.fishBoats.get(key);
+      if (i >= n && !b) continue;
+      if (!b) {
+        b = { x: h.x + 0.5, y: h.y + 0.5, shoal: -1, path: [], last: now, yaw: 0 };
+        this.fishBoats.set(key, b);
+      }
+      const dt = Math.min(0.5, now - b.last) * (this.walkSpeed > 0 ? 1 : 0);
+      b.last = now;
+      // Its shoal fished out (or none yet): on to another, or home to the harbour.
+      const home = !out || i >= n;
+      const want = home ? -1 : shoals.includes(b.shoal) ? b.shoal : shoals[(i * 7 + vil.id) % shoals.length];
+      if (want !== b.shoal || (b.path.length === 0 && Math.hypot((want < 0 ? h.x : want % W) + 0.5 - b.x, (want < 0 ? h.y : Math.floor(want / W)) + 0.5 - b.y) > 1)) {
+        b.shoal = want;
+        const tx = want < 0 ? h.x : want % W;
+        const ty = want < 0 ? h.y : Math.floor(want / W);
+        b.path = sim.war.navy.sailPath({ x: Math.floor(b.x), y: Math.floor(b.y) }, { x: tx, y: ty }) ?? [];
+      }
+      let step = dt * 0.9;
+      let moving = false;
+      while (step > 0 && b.path.length > 0) {
+        const p = b.path[0];
+        const d = Math.hypot(p.x - b.x, p.y - b.y);
+        if (d < 1e-3) {
+          b.path.shift();
+          continue;
+        }
+        b.yaw = Math.atan2(p.x - b.x, p.y - b.y);
+        moving = true;
+        if (d <= step) {
+          b.x = p.x;
+          b.y = p.y;
+          step -= d;
+          b.path.shift();
+        } else {
+          b.x += ((p.x - b.x) / d) * step;
+          b.y += ((p.y - b.y) / d) * step;
+          step = 0;
+        }
+      }
+      // Back in harbour and not wanted: tied up out of sight.
+      if (home && b.path.length === 0 && i >= n) {
+        this.fishBoats.delete(key);
+        continue;
+      }
+      // At the shoal, drifting slowly round with the nets out.
+      let x = b.x;
+      let z = b.y;
+      let yaw = b.yaw;
+      if (!moving && !home) {
+        const a = now * 0.15 + i * 2.1;
+        x += Math.cos(a) * 0.25;
+        z += Math.sin(a) * 0.25;
+        yaw = a + Math.PI / 2;
+      }
       if (!this.onScreen(x, z)) continue;
-      this.addBoat(x, z, a + Math.PI / 2, 0.8, vil.color, yard && i % 2 === 0, false, i + vil.id);
+      this.addBoat(x, z, yaw, 1.6, vil.color, yard && i % 2 === 0, false, i + vil.id);
+    }
+  }
+
+  /** Shoals of fish: silver fish leaping and a darker swirl in the water. */
+  private addShoals(sim: Sim): void {
+    const W = sim.world.width;
+    const t = performance.now() / 1000;
+    for (const [i, s] of sim.fish.shoals) {
+      const x = (i % W) + 0.5;
+      const z = Math.floor(i / W) + 0.5;
+      if (!this.onScreen(x, z)) continue;
+      const g = this.groundAt(x, z);
+      const many = Math.max(1, Math.round((s.left / s.start) * 4));
+      for (let k = 0; k < many; k++) {
+        const ph = (t * 0.9 + k * 0.37 + i * 0.13) % 1;
+        const a = k * 1.9 + i;
+        const r = 0.15 + 0.1 * k;
+        const fx = x + Math.cos(a + t * 0.3) * r;
+        const fz = z + Math.sin(a + t * 0.3) * r;
+        // A leap: up and down in an arc, for a third of the time.
+        if (ph < 0.33) this.cubes.box(fx, g + Math.sin((ph / 0.33) * Math.PI) * 0.18 + 0.02, fz, 0.04, 0.04, 0.12, FISH_SILVER, a + t);
+        this.cubes.box(fx, g + 0.005, fz, 0.12, 0.01, 0.12, SHOAL_DARK);
+      }
     }
   }
 
   /** A shipyard on the shore: a slipway into the water with a ship's ribs on it, a crane, and a boat tied up. */
-  private addShipyard(x: number, z: number, dx: number, dy: number, color: string): void {
+  private addShipyard(x: number, z: number, dx: number, dy: number, color: string, level = 1, building = -1): void {
     const b = this.cubes;
     const g = this.groundAt(x, z);
     const yaw = Math.atan2(dx, dy);
@@ -1409,28 +1523,62 @@ export class Renderer3D {
       const [px, pz] = along(-0.2 + i * 0.2);
       b.box(px, g + 0.02 - i * 0.02, pz, 0.36, 0.03, 0.2, PLANK_DARK, yaw);
     }
-    // Ribs of a ship being built.
-    for (let i = 0; i < 4; i++) {
-      const [px, pz] = along(-0.15 + i * 0.12);
+    // Ribs of a ship being built: a bare keel and ribs, planked over as the work goes on.
+    const ribs = building < 0 ? 4 : 7;
+    for (let i = 0; i < ribs; i++) {
+      const u = -0.15 + i * (building < 0 ? 0.12 : 0.08);
+      const [px, pz] = along(u);
       for (const side of [-1, 1]) {
-        const [rx, rz] = along(-0.15 + i * 0.12, side * 0.12);
+        const [rx, rz] = along(u, side * 0.13);
         b.box(rx, g + 0.12, rz, 0.03, 0.2, 0.03, HULL, yaw);
       }
-      b.box(px, g + 0.05, pz, 0.26, 0.03, 0.03, HULL_DARK, yaw);
+      b.box(px, g + 0.05, pz, 0.28, 0.03, 0.03, HULL_DARK, yaw);
     }
-    const [kx, kz] = along(0.03);
-    b.box(kx, g + 0.04, kz, 0.04, 0.04, 0.5, HULL_DARK, yaw);
-    // A timber crane on the shore.
-    const [cx, cz] = along(-0.35, 0.3);
-    b.box(cx, g + 0.3, cz, 0.05, 0.6, 0.05, LOG_DARK);
-    const [jx, jz] = along(-0.2, 0.3);
-    b.box(jx, g + 0.58, jz, 0.04, 0.04, 0.34, LOG_DARK, yaw);
+    if (building > 0) {
+      const planked = Math.floor(building * 4);
+      for (let k = 0; k < planked; k++) {
+        for (const side of [-1, 1]) {
+          const [rx, rz] = along(0.09, side * 0.14);
+          b.box(rx, g + 0.05 + k * 0.045, rz, 0.025, 0.04, 0.55, k % 2 ? HULL : HULL_DARK, yaw);
+        }
+      }
+    }
+    const [kx, kz] = along(0.07);
+    b.box(kx, g + 0.04, kz, 0.04, 0.04, 0.62, HULL_DARK, yaw);
+    // A tall timber crane over the slipway (two at a bigger yard): a treadwheel at its foot, the jib out over the hull,
+    // a rope and a beam hanging from it.
+    for (let c = 0; c < Math.min(2, level); c++) {
+      const sd = c === 0 ? 0.42 : -0.42;
+      const [cx, cz] = along(-0.1, sd);
+      b.box(cx, g + 0.65, cz, 0.08, 1.3, 0.08, LOG_DARK);
+      // Bracing legs.
+      for (const [ou, ov] of [[-0.18, 0], [0.18, 0], [0, sd > 0 ? 0.18 : -0.18]]) {
+        const [lx, lz] = along(-0.1 + ou * 0.5, sd + ov * 0.5);
+        b.box(lx, g + 0.3, lz, 0.04, 0.62, 0.04, LOG, yaw + ou * 2);
+      }
+      // The jib, reaching out over the hull.
+      const [jx, jz] = along(-0.1, sd * 0.45);
+      b.box(jx, g + 1.28, jz, 0.06, 0.06, 0.05, LOG_DARK, yaw);
+      b.box(jx, g + 1.28, jz, 0.05, 0.05, Math.abs(sd) * 1.2, LOG_DARK, yaw + Math.PI / 2);
+      // Rope down, and a beam on it.
+      const [rx, rz] = along(-0.1, sd * 0.05);
+      b.box(rx, g + 0.98, rz, 0.012, 0.6, 0.012, ROPE);
+      b.box(rx, g + 0.66, rz, 0.32, 0.05, 0.05, LOG, yaw);
+      // The treadwheel at the foot.
+      for (let k = 0; k < 10; k++) {
+        const a = (k / 10) * Math.PI * 2;
+        const [ox, oz] = along(-0.1 + Math.cos(a) * 0.2, sd * 1.35);
+        b.box(ox, g + 0.24 + Math.sin(a) * 0.2, oz, 0.07, 0.07, 0.1, LOG, yaw);
+      }
+      const [wx, wz] = along(-0.1, sd * 1.35);
+      b.box(wx, g + 0.24, wz, 0.05, 0.05, 0.14, LOG_DARK, yaw);
+    }
     // A stack of timber.
     const [tx, tz] = along(-0.35, -0.3);
     for (let i = 0; i < 3; i++) b.box(tx, g + 0.03 + i * 0.05, tz, 0.3, 0.045, 0.06 + (i % 2) * 0.02, i % 2 ? LOG : LOG_DARK, yaw + Math.PI / 2);
     // A boat tied up in the water beside the slip.
     const [bx, bz] = along(0.95, 0.35);
-    this.addBoat(bx, bz, yaw + Math.PI / 2, 1, color, true, false, x * 3 + z);
+    this.addBoat(bx, bz, yaw + Math.PI / 2, 1.8, color, true, false, x * 3 + z);
   }
 
   /** A town's palisade or stone walls, gates and towers. Wall walks are at WALL_TOP. */
@@ -1738,7 +1886,7 @@ export class Renderer3D {
       const g = this.groundAt(x, z);
       // At sea: a trading ship under sail.
       if (this.onWater(sim, x, z)) {
-        this.addBoat(x, z, yaw, 1.3, color, true, c.kind === 'trade', c.id);
+        this.addBoat(x, z, yaw, 2.4, color, true, c.kind === 'trade', c.id);
         continue;
       }
       // Hired guards walk alongside, one each side, then behind.
@@ -1913,7 +2061,12 @@ export class Renderer3D {
     }
     if (works.built.has('shipyard')) {
       const yard = shipyardSpot(sim, vil);
-      if (yard) this.addShipyard(yard.x + 0.5, yard.y + 0.5, yard.dx, yard.dy, vil.color);
+      if (yard) {
+        // The ship on the slipway, more of her each month the yard works on her.
+        const order = sim.war.navy.orders.find((o) => o.yardId === vil.id);
+        const done = order ? 1 - Math.max(0, order.left) / CONFIG.navy.shipMonths[order.kind] : 0;
+        this.addShipyard(yard.x + 0.5, yard.y + 0.5, yard.dx, yard.dy, vil.color, sim.buildings.level(vil, 'shipyard'), order ? done : -1);
+      }
     }
     this.addFishingBoats(sim, vil);
     // The newer buildings, on their lots.
@@ -3098,7 +3251,7 @@ export class Renderer3D {
       // At home the royal family keeps to the keep: out in front of its door, or (with no keep yet) the square.
       const [hx, hy] = royalHome(cap);
       if (!away(civ.chiefId)) {
-        add('c' + civ.id, hx, hy, civ.color, ROYAL_SPREAD.c, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold', cap);
+        add('c' + civ.id, hx, hy, civ.color, ROYAL_SPREAD.c, civ.chiefId, ruler(sim.char(civ.chiefId), sim.isRebel(civ.id)), sim.isRebel(civ.id) ? 'silver' : 'gold', cap);
         // Two of the royal guard walk with the ruler about the town.
         const at = this.chiefSpots.get(civ.chiefId);
         const n = Math.min(2, sim.royals.guards(civ));
@@ -3136,7 +3289,7 @@ export class Renderer3D {
       const g = this.groundAt(x, y);
       const heir = civ.heirIds.includes(t.charId);
       const s = this.figSize('chief') * (heir ? 0.85 : 1);
-      const title = t.charId === civ.chiefId ? ruler(ch) : civ.consortId === ch.id ? `${ch.sex === 'f' ? 'Queen' : 'King'} ${ch.name}` : `${ch.sex === 'f' ? 'Princess' : 'Prince'} ${ch.name}`;
+      const title = t.charId === civ.chiefId ? ruler(ch, sim.isRebel(civ.id)) : civ.consortId === ch.id ? `${ch.sex === 'f' ? 'Queen' : 'King'} ${ch.name}` : `${ch.sex === 'f' ? 'Princess' : 'Prince'} ${ch.name}`;
       this.leaderTags.push({ x, y, h: g + s * 2.0, text: title, crown: heir ? 'silver' : 'gold' });
       addFigure(this.cubes, x, g, y, yaw, s, civ.color, { role: 'chief', moving, phase: performance.now() / 160, ...this.charLook(sim, t.charId) });
       this.addGuards(sim, civ.id, 'tour' + t.id, x, y, t.guards, moving, yaw);
@@ -3158,6 +3311,34 @@ export class Renderer3D {
         const fx = x - Math.sin(yaw) * back + Math.cos(yaw) * side;
         const fz = y - Math.cos(yaw) * back - Math.sin(yaw) * side;
         addFigure(this.cubes, fx, this.groundAt(fx, fz), fz, yaw, s * (k % 3 === 2 ? 0.75 : 1), color, { role: k % 3 === 2 ? 'child' : 'wanderer', moving, phase: performance.now() / 150 + k, carrying: k % 3 === 0 ? 'food' : null, female: k % 2 === 1 });
+      }
+    }
+    // Raiders off the warships: running in with their weapons, running back to the boats laden with plunder.
+    for (const r of sim.war.navy.raiders) {
+      const [x, y] = sim.war.navy.raiderAt(r, fr);
+      if (!this.onScreen(x, y)) continue;
+      const moving = (r.x !== r.prevX || r.y !== r.prevY) && this.walkSpeed > 0;
+      const yaw = moving ? Math.atan2(r.x - r.prevX, r.y - r.prevY) : r.id;
+      const color = sim.civ(r.civId)?.color ?? '#888888';
+      const s = this.figSize('swordsman');
+      const n = Math.min(8, r.men);
+      for (let k = 0; k < n; k++) {
+        const back = Math.floor(k / 2) * s * 0.8;
+        const side = (k % 2 ? 1 : -1) * s * 0.35;
+        const fx = x - Math.sin(yaw) * back + Math.cos(yaw) * side;
+        const fz = y - Math.cos(yaw) * back - Math.sin(yaw) * side;
+        addFigure(this.cubes, fx, this.groundAt(fx, fz), fz, yaw, s, color, { role: k % 3 === 0 ? 'archer' : 'swordsman', moving, phase: performance.now() / 110 + k, carrying: r.phase === 'out' && k % 2 === 0 ? (k % 4 === 0 ? 'gold' : 'food') : null });
+      }
+    }
+    // Archers on a town's waterfront, shooting at enemy ships in the harbour.
+    for (const a of sim.war.navy.shore) {
+      if (!this.onScreen(a.x, a.y)) continue;
+      const color = sim.civ(a.civId)?.color ?? '#888888';
+      const s = this.figSize('archer');
+      for (let k = 0; k < Math.min(6, Math.ceil(a.archers / 3)); k++) {
+        const fx = a.x + ((k % 3) - 1) * s * 0.7;
+        const fz = a.y + (Math.floor(k / 3) - 0.5) * s * 0.7;
+        addFigure(this.cubes, fx, this.groundAt(fx, fz), fz, k, s, color, { role: 'archer', moving: false, phase: k });
       }
     }
     for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId, `Chief ${sim.char(b.chiefId).name}`);
@@ -3375,6 +3556,7 @@ export class Renderer3D {
       return 1 - (p - 0.55) / 0.45;
     };
     this.addWarships(sim, fr);
+    this.addShoals(sim);
     for (const so of ws.soldiers) {
       if (so.aboard !== undefined) continue;
       let x = so.prevX + (so.x - so.prevX) * fr;
@@ -3461,7 +3643,7 @@ export class Renderer3D {
         this.glow.box(x - r, g + 0.02, y, t, 0.03, r * 2, GOLD);
         this.glow.box(x + r, g + 0.02, y, t, 0.03, r * 2, GOLD);
         const ch = sim.char(so.charId);
-        this.leaderTags.push(so.leader === 'chief' ? { x, y, h: g + s * 1.5, text: ruler(ch), crown: 'gold' } : { x, y, h: g + s * 1.5, text: `${ch.name} the hero` });
+        this.leaderTags.push(so.leader === 'chief' ? { x, y, h: g + s * 1.5, text: ruler(ch, sim.isRebel(so.civId)), crown: 'gold' } : { x, y, h: g + s * 1.5, text: `${ch.name} the hero` });
       }
       if (flash > 0) {
         this.cubes.tint = HIT_RED;
@@ -3542,7 +3724,7 @@ export class Renderer3D {
       ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      const text = `${vil.name} (${vil.population})`;
+      const text = `${vil.name} (${vil.population})${sim.isRebel(vil.civId) ? ' · rebels' : ''}`;
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(0,0,0,0.7)';
       ctx.strokeText(text, c.x, c.y - 4);

@@ -15,6 +15,32 @@ import type { Point, Sim, Village } from './sim';
 import type { Soldier, War } from './war';
 import { walkable } from './world';
 import { Tile } from './tiles';
+import type { Walker } from './nav';
+import { alongTrail } from './nav';
+
+/** Sailors and marines put ashore from a warship to plunder a town on the coast, and run back with what they carry. */
+export interface Raiders extends Walker {
+  id: number;
+  shipId: number;
+  civId: number;
+  targetId: number;
+  prevX: number;
+  prevY: number;
+  men: number;
+  loot: Record<string, number>;
+  phase: 'in' | 'out';
+  landX: number;
+  landY: number;
+  substeps: number;
+}
+
+/** A ship on the slipway: paid for, and built a month's work at a time. */
+export interface ShipOrder {
+  civId: number;
+  yardId: number;
+  kind: 'transport' | 'warship';
+  left: number;
+}
 
 export interface Ship {
   id: number;
@@ -29,10 +55,28 @@ export interface Ship {
   /** Water tiles to sail along, and how far along it the ship is. */
   path: Point[];
   step: number;
-  /** load: in port taking men aboard; out: to the beach; back: home to port; patrol: a defender's warship. */
-  task: 'load' | 'out' | 'back' | 'patrol' | 'blockade';
-  /** A blockading warship: the enemy port it lies off. */
+  /**
+   * load: in port taking men aboard; out: to the beach; back: home to port; patrol: a defender's warship;
+   * blockade: lying off an enemy port; raid: off an enemy shore with men ashore; home: making for a home
+   * port to take on food; moored: in a home harbour, under the archers' cover.
+   */
+  task: 'load' | 'out' | 'back' | 'patrol' | 'blockade' | 'raid' | 'home' | 'moored';
+  /** A blockading or raiding warship: the enemy town it lies off. */
   targetId?: number;
+  /** The port it belongs to and ties up at. */
+  homeId: number;
+  /** Sailors and marines aboard (taken from the town's people, and given back when it is laid up). */
+  crew: number;
+  /** Food for the crew. */
+  stores: number;
+  /** What it carries home, by good (no more than its hold takes). */
+  cargo: Record<string, number>;
+  /** A raid: the water it anchors in, the beach the raiders land on, and whether they are ashore. */
+  raid?: { seaX: number; seaY: number; landX: number; landY: number; landed: boolean };
+  /** Where a blockader keeps station: out of bowshot of the harbour. */
+  station?: Point;
+  /** Sent in against the ships in an enemy harbour, under its archers. */
+  assault?: boolean;
   /** Soldiers aboard, by id. */
   aboard: number[];
   /** Food aboard for the camp on the beach. */
@@ -68,6 +112,8 @@ const DIRS8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, 
 
 export class NavySystem {
   ships: Ship[] = [];
+  raiders: Raiders[] = [];
+  orders: ShipOrder[] = [];
   plans = new Map<number, SeaPlan>();
   private nextId = 1;
   /** Land tiles labelled by the stretch of land they are on (-1 for water and mountains). */
@@ -308,10 +354,21 @@ export class NavySystem {
     return true;
   }
 
+  /** Food one sailor eats in a month. */
+  private eats(): number {
+    return CONFIG.economy.foodEatenPerPerson / 12;
+  }
+
   private launch(civId: number, warId: number, kind: Ship['kind'], port: Village, task: Ship['task']): Ship | null {
     const h = this.harbour(port);
     if (!h) return null;
     const n = CONFIG.navy;
+    // A ship needs its crew, from the port's people, and food for them.
+    const crew = n.crew[kind];
+    if (port.population < crew + n.crewLeaves) return null;
+    port.population -= crew;
+    const stores = Math.min(port.food, crew * this.eats() * n.foodMonths);
+    port.food -= stores;
     const ship: Ship = {
       id: this.nextId++,
       civId,
@@ -325,6 +382,10 @@ export class NavySystem {
       path: [],
       step: 0,
       task,
+      homeId: port.id,
+      crew,
+      stores,
+      cargo: {},
       aboard: [],
       food: 0,
       waited: 0,
@@ -371,11 +432,17 @@ export class NavySystem {
         }
       }
     }
-    this.blockades();
-    // Defenders' warships and blockaders go home once their war is over (laid up, half their timber saved).
+    this.supply();
+    this.shipyards();
+    this.fleets();
+    this.warDuty();
+    // Ships whose war is over make for home and tie up (a raider waits for its men ashore first).
     for (const ship of this.ships) {
+      if (ship.task !== 'patrol' && ship.task !== 'blockade' && ship.task !== 'raid') continue;
       const war = sim.war.wars.find((w) => w.id === ship.warId);
-      if ((ship.task === 'patrol' || ship.task === 'blockade') && (!war || war.over)) ship.hp = 0;
+      if (war && !war.over) continue;
+      if (ship.task === 'raid' && ship.raid?.landed) continue;
+      this.sendHome(ship);
     }
     this.ships = this.ships.filter((s) => s.hp > 0);
   }
@@ -391,7 +458,7 @@ export class NavySystem {
 
   private endPlan(plan: SeaPlan, sinkAll: boolean): void {
     for (const ship of this.ships) {
-      if (ship.warId !== plan.warId) continue;
+      if (ship.warId !== plan.warId || (ship.task !== 'load' && ship.task !== 'out' && ship.task !== 'back')) continue;
       const port = this.sim.village(plan.portId);
       for (const id of ship.aboard) {
         const so = this.sim.war.soldiers.find((s) => s.id === id);
@@ -404,15 +471,381 @@ export class NavySystem {
           so.y = so.prevY = port.y + 0.5;
         }
       }
-      // Ships home and empty are laid up: their timber goes back to the yard.
-      if (!sinkAll && ship.task !== 'patrol') {
-        const port = this.sim.village(plan.portId);
-        if (port) port.store.wood += (ship.kind === 'warship' ? CONFIG.navy.warshipWood : CONFIG.navy.transportWood) * 0.5;
-      }
-      ship.hp = 0;
       ship.aboard = [];
+      if (sinkAll) {
+        ship.hp = 0;
+        continue;
+      }
+      // Troop ships are laid up: crews home, half their timber back to the yard. Warships rejoin the fleet.
+      if (ship.kind === 'warship') this.sendHome(ship);
+      else this.layUp(ship, true);
     }
     this.plans.delete(plan.warId);
+  }
+
+  /** A ship is laid up in port: its crew go ashore to live in the town again, with the food and goods aboard. */
+  private layUp(ship: Ship, refund: boolean): void {
+    const home = this.sim.village(ship.homeId);
+    if (home && home.civId === ship.civId) {
+      home.population += ship.crew;
+      home.food += ship.stores;
+      this.unload(ship, home);
+      if (refund) home.store.wood += (ship.kind === 'warship' ? CONFIG.navy.warshipWood : CONFIG.navy.transportWood) * 0.5;
+    }
+    ship.crew = 0;
+    ship.stores = 0;
+    ship.hp = 0;
+  }
+
+  /** What a ship carries home goes into the port's stores, and coin to the treasury. */
+  private unload(ship: Ship, v: Village): void {
+    const sim = this.sim;
+    const civ = sim.civ(ship.civId);
+    for (const [g, n] of Object.entries(ship.cargo)) {
+      if (n <= 0) continue;
+      if (g === 'coins') {
+        if (civ) civ.treasury += n;
+        else v.coins += n;
+      } else if (g === 'food') v.food += n;
+      else (v.store as Record<string, number>)[g] = Math.min(sim.resources.cap(v, g as never), ((v.store as Record<string, number>)[g] ?? 0) + n);
+    }
+    ship.cargo = {};
+  }
+
+  /** Weight of what a ship has in its hold. */
+  private held(ship: Ship): number {
+    const W = CONFIG.war.sack.weight as Record<string, number>;
+    let n = 0;
+    for (const [g, m] of Object.entries(ship.cargo)) n += m * (W[g] ?? 1);
+    return n;
+  }
+
+  /** The nation's port a ship is lying in, if it is in one. */
+  private portAt(ship: Ship): Village | null {
+    for (const v of this.sim.villagesOf(ship.civId)) {
+      if (Math.abs(v.x - ship.x) > 7 || Math.abs(v.y - ship.y) > 7) continue;
+      const h = this.harbour(v);
+      if (h && Math.hypot(h.x + 0.5 - ship.x, h.y + 0.5 - ship.y) < 1.8) return v;
+    }
+    return null;
+  }
+
+  /** Send a ship home to tie up: to its own port, or the nearest of its nation's it can sail to. Laid up where it is if there is none. */
+  private sendHome(ship: Ship): void {
+    const sim = this.sim;
+    ship.assault = false;
+    ship.station = undefined;
+    ship.raid = undefined;
+    ship.targetId = undefined;
+    const ports = sim.villagesOf(ship.civId).filter((v) => this.harbour(v) && (sim.buildings.has(v, 'shipyard') || v.id === ship.homeId));
+    ports.sort((a, b) => (a.id === ship.homeId ? -1 : 0) - (b.id === ship.homeId ? -1 : 0) || Math.hypot(a.x - ship.x, a.y - ship.y) - Math.hypot(b.x - ship.x, b.y - ship.y));
+    for (const v of ports.slice(0, 3)) {
+      const h = this.harbour(v)!;
+      const path = this.sailPath({ x: Math.floor(ship.x), y: Math.floor(ship.y) }, h);
+      if (!path) continue;
+      ship.homeId = v.id;
+      ship.path = path;
+      ship.step = 0;
+      ship.task = 'home';
+      return;
+    }
+    // Nowhere to go: the crew bring her into the nearest shore and scatter.
+    ship.hp = 0;
+  }
+
+  /**
+   * Once a month: crews eat. In a home port a ship takes on food; at sea it lives on what is aboard, and makes
+   * for home when that runs low. With none left the crew starve and desert, and an empty ship is lost.
+   */
+  private supply(): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    for (const ship of this.ships) {
+      if (ship.hp <= 0) continue;
+      const eat = ship.crew * this.eats();
+      const port = this.portAt(ship);
+      if (port) {
+        // In port the crew eat ashore with everyone else, and the ship takes on what the town can spare.
+        const want = ship.crew * this.eats() * n.foodMonths - ship.stores;
+        const got = Math.max(0, Math.min(port.food * 0.5, want));
+        port.food -= got;
+        ship.stores += got;
+        if (ship.task === 'moored' || ship.task === 'load') this.unload(ship, port);
+        continue;
+      }
+      ship.stores -= eat;
+      if (ship.stores < 0) {
+        ship.stores = 0;
+        ship.crew -= Math.max(1, Math.ceil(ship.crew * n.starveShare));
+        if (ship.crew < n.minCrew) {
+          ship.hp = 0;
+          ship.crew = 0;
+          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `A ${ship.kind === 'warship' ? 'warship' : 'ship'} of ${sim.civ(ship.civId)?.name ?? '?'} was found drifting with no one left aboard: its crew had starved or gone over the side.` });
+          continue;
+        }
+      }
+      // Enough left to get home, and a little over?
+      const home = sim.village(ship.homeId);
+      const months = home ? Math.hypot(home.x - ship.x, home.y - ship.y) * 1.3 / (n.tilesPerSubstep * CONFIG.war.substepsPerTick) : 0;
+      const low = ship.stores < eat * (n.returnMonths + months);
+      if (low && (ship.task === 'patrol' || ship.task === 'blockade' || (ship.task === 'raid' && !ship.raid?.landed))) this.sendHome(ship);
+    }
+  }
+
+  /** Once a month: each shipyard works on the ship on its slipway, faster the bigger the yard. Done, it takes on a crew and ties up. */
+  private shipyards(): void {
+    const sim = this.sim;
+    const busy = new Set<number>();
+    for (const o of this.orders) {
+      const yard = sim.village(o.yardId);
+      if (!yard || yard.civId !== o.civId || !sim.buildings.has(yard, 'shipyard')) {
+        o.left = -999;
+        continue;
+      }
+      if (busy.has(o.yardId)) continue;
+      busy.add(o.yardId);
+      if (o.left > 0) o.left -= Math.max(0.3, sim.buildings.gain(yard, 'shipyard'));
+      if (o.left > 0) continue;
+      const ship = this.launch(o.civId, 0, o.kind, yard, 'moored');
+      if (ship) {
+        o.left = -999;
+        if (!this.launchTold.has(o.civId)) {
+          this.launchTold.add(o.civId);
+          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `The shipwrights of ${yard.name} launched the first warship of ${sim.civ(o.civId)?.name ?? '?'}, and ${CONFIG.navy.crew.warship} of the town's people went aboard to sail her.` });
+        }
+      }
+      // (Not enough people to man her yet: she waits on the slipway.)
+    }
+    this.orders = this.orders.filter((o) => o.left > -999);
+  }
+
+  private launchTold = new Set<number>();
+
+  /** How many warships a nation thinks it needs: more for a long coast, for neighbours with fleets, and at war over the water. */
+  fleetWant(civId: number): number {
+    const sim = this.sim;
+    const F = CONFIG.navy.fleet;
+    const civ = sim.civ(civId);
+    if (!civ) return 0;
+    const coast = sim.villagesOf(civId).filter((v) => this.harbour(v));
+    if (coast.length === 0) return 0;
+    if (!coast.some((v) => sim.buildings.has(v, 'shipyard'))) return 0;
+    // The fleets of peoples it knows, with towns near its coast.
+    let threat = 0;
+    for (const other of sim.livingCivs()) {
+      if (other.id === civId) continue;
+      const theirs = this.ships.filter((s) => s.civId === other.id && s.kind === 'warship').length + this.orders.filter((o) => o.civId === other.id).length;
+      if (theirs === 0) continue;
+      const near = sim.villagesOf(other.id).some((o) => sim.knowsOf(civId, o) && coast.some((c) => Math.hypot(c.x - o.x, c.y - o.y) < F.threatTiles));
+      if (near) threat = Math.max(threat, theirs);
+    }
+    const foe = sim.war.enemyOf(civId);
+    const war = foe !== null && sim.villagesOf(foe).some((v) => this.harbour(v)) ? F.warExtra : 0;
+    // Some peoples look to the sea more than others.
+    const taste = F.tasteMin + (((civId * 2654435761) >>> 0) % 1000) / 1000 * (F.tasteMax - F.tasteMin);
+    return Math.min(F.max, Math.round((F.base + coast.length * F.perCoastTown + threat * F.matchShare + war) * taste));
+  }
+
+  /**
+   * Once a month: a nation with a shipyard lays down warships until it has the fleet it wants, paying
+   * timber and coin up front; in peace it lays up ships it no longer needs. Each warship costs its upkeep.
+   */
+  private fleets(): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    for (const civ of sim.livingCivs()) {
+      const mine = this.ships.filter((s) => s.civId === civ.id && s.kind === 'warship');
+      const building = this.orders.filter((o) => o.civId === civ.id);
+      if (mine.length + building.length === 0 && !sim.villagesOf(civ.id).some((v) => sim.buildings.has(v, 'shipyard'))) continue;
+      // Upkeep, from the treasury: if it can't be paid, a ship is laid up.
+      const upkeep = mine.length * n.upkeepCoins;
+      const broke = civ.treasury < upkeep;
+      civ.treasury = Math.max(0, civ.treasury - upkeep);
+      const want = this.fleetWant(civ.id);
+      const have = mine.length + building.length;
+      if (have < want && building.length < n.fleet.slipways) {
+        const yards = sim.villagesOf(civ.id).filter((v) => sim.buildings.has(v, 'shipyard') && this.harbour(v) && !building.some((o) => o.yardId === v.id));
+        yards.sort((a, b) => sim.buildings.level(b, 'shipyard') - sim.buildings.level(a, 'shipyard') || b.store.wood - a.store.wood);
+        for (const yard of yards) {
+          if (!this.pay(yard, n.warshipWood, n.warshipCoins)) continue;
+          this.orders.push({ civId: civ.id, yardId: yard.id, kind: 'warship', left: n.shipMonths.warship });
+          if (!this.orderTold.has(civ.id)) {
+            this.orderTold.add(civ.id);
+            sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${civ.name} laid down warships at ${yard.name}, to guard its coast and carry the fight to its enemies by sea.` });
+          }
+          break;
+        }
+      } else if ((have > want + 1 || broke) && sim.war.enemyOf(civ.id) === null) {
+        // Too many for peace, or no coin to keep them: lay one up.
+        const idle = mine.find((s) => s.task === 'moored' && this.portAt(s));
+        if (idle) this.layUp(idle, true);
+      }
+    }
+  }
+
+  private orderTold = new Set<number>();
+
+  /** Warships in a home harbour, fed and free to be sent out. */
+  private idle(civId: number): Ship[] {
+    const n = CONFIG.navy;
+    return this.ships.filter((s) => s.civId === civId && s.kind === 'warship' && s.task === 'moored' && s.hp > n.warshipHp * 0.5 && s.stores >= s.crew * this.eats() * n.returnMonths * 2 && !this.pinned(s));
+  }
+
+  /** A ship in a harbour that enemy warships hold closed: it stays in unless its side has the numbers. */
+  private pinned(ship: Ship): boolean {
+    const home = this.sim.village(ship.homeId);
+    return !!home && this.sim.blockaded(home);
+  }
+
+  /**
+   * Once a month at war: warships lie off the enemy's best port to keep its ships and fishing boats in,
+   * go in after the ships in its harbour when they have the numbers and the archers there are few,
+   * and the rest go raiding along the enemy's coast. One stays home to guard a big fleet's harbour.
+   */
+  private warDuty(): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    for (const war of sim.war.wars) {
+      if (war.over) continue;
+      for (const [us, them] of [[war.attackerId, war.defenderId], [war.defenderId, war.attackerId]]) {
+        const fleet = this.ships.filter((s) => s.civId === us && s.kind === 'warship');
+        if (fleet.length === 0) continue;
+        let idle = this.idle(us);
+        if (fleet.length >= 3) idle = idle.slice(0, Math.max(0, idle.length - n.homeGuard));
+        // The blockade: their port with the most ships, else their richest fishing town.
+        const target = this.blockadeTarget(them);
+        if (target) {
+          const on = fleet.filter((s) => s.task === 'blockade' && s.targetId === target.id);
+          const station = this.standOff(target);
+          // Only ships on the same water as the enemy harbour can get there.
+          const canReach = (s: Ship) => !!station && !!this.sailPath({ x: Math.floor(s.x), y: Math.floor(s.y) }, station);
+          while (on.length < n.blockaders && idle.length > 0) {
+            idle.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y));
+            const ship = idle.shift()!;
+            if (!canReach(ship)) continue;
+            ship.task = 'blockade';
+            ship.warId = war.id;
+            ship.targetId = target.id;
+            ship.station = station ?? undefined;
+            on.push(ship);
+            if (!this.blockadeTold.has(`${war.id}:${us}`)) {
+              this.blockadeTold.add(`${war.id}:${us}`);
+              sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Warships of ${sim.civ(us)?.name ?? '?'} sailed to lie off ${target.name}, out of bowshot of its harbour, to keep its ships and fishing boats in.` });
+            }
+          }
+          // Go in after the ships in harbour, if the blockaders have the numbers and there are few archers to face.
+          const inPort = this.ships.filter((s) => s.civId === them && s.task === 'moored' && s.homeId === target.id).length;
+          const archers = this.harbourArchers(target);
+          const go = on.length >= Math.max(1, inPort * 2) && inPort > 0 && archers <= n.assaultArchersPerShip * on.length;
+          for (const s of on) s.assault = go;
+        }
+        // The rest raid along the enemy's coast.
+        const raiding = fleet.filter((s) => s.task === 'raid').length;
+        for (const ship of idle.slice(0, Math.max(0, n.maxRaids - raiding))) {
+          if (!sim.rng.chance(n.raidChancePerMonth)) continue;
+          if (this.planRaid(ship, them)) ship.warId = war.id;
+        }
+      }
+    }
+  }
+
+  private blockadeTold = new Set<string>();
+
+  /** The enemy port most worth shutting: where its warships lie, else where its fishing boats go out. */
+  private blockadeTarget(them: number): Village | null {
+    const sim = this.sim;
+    let target: Village | null = null;
+    let best = 0;
+    for (const v of sim.villagesOf(them)) {
+      if (!this.harbour(v)) continue;
+      const ships = this.ships.filter((s) => s.civId === them && s.task === 'moored' && s.homeId === v.id).length;
+      const score = ships * 10 + sim.fishersOf(v) + (sim.buildings.has(v, 'shipyard') ? 5 : 0);
+      if (score > best) {
+        best = score;
+        target = v;
+      }
+    }
+    return best >= 2 ? target : null;
+  }
+
+  /** Water off an enemy harbour just out of its archers' bowshot, where blockaders keep station. */
+  private standOff(v: Village): Point | null {
+    const h = this.harbour(v);
+    if (!h) return null;
+    const want = CONFIG.navy.harbourBowTiles + 2;
+    return this.searchWater(h, (x, y) => Math.hypot(x - h.x, y - h.y) >= want - 0.5, (x, y) => Math.abs(Math.hypot(x - h.x, y - h.y) - want));
+  }
+
+  /** How many archers a town puts on its waterfront against ships: more in a big town, more again with archery and walls. */
+  harbourArchers(v: Village): number {
+    const n = CONFIG.navy;
+    if (v.population < 15) return 0;
+    let a = Math.min(n.harbourArchersMax, Math.floor(v.population * n.harbourArcherShare));
+    if (!this.sim.tech.knows(v.civId, 'archery')) a = Math.floor(a / 2);
+    if (this.sim.forts.fortOf(v)) a = Math.floor(a * 1.5);
+    return a;
+  }
+
+  /**
+   * Plan a raid on the enemy coast: their nearest worthwhile town within reach, a beach a short walk from it
+   * where the ship can anchor out of its harbour's bowshot. The ship sails there and puts its marines ashore.
+   */
+  private planRaid(ship: Ship, them: number): boolean {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    // As far as the food aboard will take her there and back.
+    const months = ship.stores / Math.max(0.01, ship.crew * this.eats()) - n.returnMonths;
+    const reach = Math.min(n.raidReach, (months / 2) * n.tilesPerSubstep * CONFIG.war.substepsPerTick / 1.3);
+    const towns = sim.villagesOf(them)
+      .filter((v) => this.harbour(v) && Math.hypot(v.x - ship.x, v.y - ship.y) <= reach)
+      .map((v) => ({ v, score: (v.coins + v.food * 0.5 + v.store.iron + v.store.gold * 3 + v.store.silver * 2) / (1 + this.harbourArchers(v) + this.guards(v) * 2) }))
+      .sort((a, b) => b.score - a.score);
+    const pick = towns[0];
+    if (!pick) return false;
+    const v = pick.v;
+    const land = this.landOf(v);
+    const vh = this.harbour(v)!;
+    const from = { x: Math.floor(ship.x), y: Math.floor(ship.y) };
+    const shoreNear = (x: number, y: number): number => {
+      let best = Infinity;
+      for (const [dx, dy] of DIRS8) if (this.landId(x + dx, y + dy) === land) best = Math.min(best, Math.hypot(x + dx - v.x, y + dy - v.y));
+      return best;
+    };
+    // Out of the harbour archers' bowshot if it can be, but a short run from the town.
+    const sea = this.searchWater(from, (x, y) => {
+      const d = shoreNear(x, y);
+      return d >= 2 && d <= n.raidLandTiles;
+    }, (x, y) => shoreNear(x, y) + (Math.hypot(x - vh.x, y - vh.y) <= n.harbourBowTiles ? 8 : 0));
+    if (!sea) return false;
+    let lx = -1;
+    let ly = -1;
+    let bd = Infinity;
+    for (const [dx, dy] of DIRS8) {
+      const x = sea.x + dx;
+      const y = sea.y + dy;
+      if (this.landId(x, y) !== land) continue;
+      const d = Math.hypot(x - v.x, y - v.y);
+      if (d < bd) {
+        bd = d;
+        lx = x;
+        ly = y;
+      }
+    }
+    const path = this.sailPath(from, sea);
+    if (!path || lx < 0) return false;
+    ship.task = 'raid';
+    ship.targetId = v.id;
+    ship.raid = { seaX: sea.x, seaY: sea.y, landX: lx, landY: ly, landed: false };
+    ship.path = path;
+    ship.step = 0;
+    return true;
+  }
+
+  /** Soldiers of a town's own people standing near it. */
+  private guards(v: Village): number {
+    let n = 0;
+    for (const s of this.sim.war.soldiers) if (s.civId === v.civId && s.hp > 0 && s.aboard === undefined && Math.abs(s.x - v.x) < 6 && Math.abs(s.y - v.y) < 6) n++;
+    return n;
   }
 
   /** Build the troop ships and their escort at the port, once the army has gathered. */
@@ -427,7 +860,13 @@ export class NavySystem {
       if (this.launch(war.attackerId, war.id, 'transport', port, 'load')) built++;
     }
     let warships = 0;
-    for (let i = 0; i < n.escorts && built > 0; i++) {
+    // Warships of the standing fleet go with them first; more are built only if it is short.
+    for (const e of this.idle(war.attackerId).slice(0, built > 0 ? n.escorts : 0)) {
+      e.task = 'load';
+      e.warId = war.id;
+      warships++;
+    }
+    for (let i = warships; i < n.escorts && built > 0; i++) {
       if (!this.pay(port, n.warshipWood, n.warshipCoins)) break;
       if (this.launch(war.attackerId, war.id, 'warship', port, 'load')) warships++;
     }
@@ -441,61 +880,29 @@ export class NavySystem {
     if (plan.waited >= n.buildWaitMonths) sim.war.callOff(war, 'truce');
   }
 
-  /**
-   * At war, a people with a shipyard sends warships to lie off the enemy's best fishing port: while they are there
-   * its boats stay in (unless its own warships come out to meet them). The other side may do the same.
-   */
-  private blockades(): void {
-    const sim = this.sim;
-    const n = CONFIG.navy;
-    for (const war of sim.war.wars) {
-      if (war.over) continue;
-      for (const [us, them] of [[war.attackerId, war.defenderId], [war.defenderId, war.attackerId]]) {
-        if (this.ships.filter((s) => s.warId === war.id && s.civId === us && s.task === 'blockade').length >= n.blockaders) continue;
-        const yards = sim.villagesOf(us).filter((v) => sim.buildings.has(v, 'shipyard') && this.harbour(v));
-        if (yards.length === 0) continue;
-        // Their richest fishing town.
-        let target: Village | null = null;
-        let best = 0;
-        for (const v of sim.villagesOf(them)) {
-          const f = sim.fishersOf(v);
-          if (f > best) {
-            best = f;
-            target = v;
-          }
-        }
-        if (!target || best < 2) continue;
-        const t = target;
-        const yard = yards.sort((a, b) => Math.hypot(a.x - t.x, a.y - t.y) - Math.hypot(b.x - t.x, b.y - t.y))[0];
-        if (!this.pay(yard, n.warshipWood, n.warshipCoins)) continue;
-        const ship = this.launch(us, war.id, 'warship', yard, 'blockade');
-        if (!ship) continue;
-        ship.targetId = target.id;
-        if (!this.blockadeTold.has(`${war.id}:${us}`)) {
-          this.blockadeTold.add(`${war.id}:${us}`);
-          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Warships of ${sim.civ(us)?.name ?? '?'} sailed from ${yard.name} to lie off ${target.name} and keep its fishing boats in harbour.` });
-        }
-      }
-    }
-  }
-
-  private blockadeTold = new Set<string>();
-
-  /** A blockading warship makes for the water off its target's harbour, and keeps station there. */
+  /** A blockading warship keeps station out of bowshot off its target's harbour, circling slowly; sent in, it goes after the ships inside. */
   private blockade(ship: Ship): void {
     const v = ship.targetId !== undefined ? this.sim.village(ship.targetId) : undefined;
     if (!v) return;
     const h = this.harbour(v);
     if (!h) return;
-    // Station a little out from the harbour, circling slowly.
+    if (ship.assault) {
+      const prey = this.ships.find((s) => s.civId === v.civId && s.task === 'moored' && s.homeId === v.id && s.hp > 0);
+      if (prey) {
+        this.steer(ship, prey.x, prey.y);
+        return;
+      }
+    }
+    const st = ship.station ?? { x: h.x, y: h.y };
     const a = (this.sim.tick * 0.7 + ship.id) % (Math.PI * 2);
-    const tx = h.x + 0.5 + Math.cos(a) * 2.5;
-    const ty = h.y + 0.5 + Math.sin(a) * 2.5;
+    const tx = st.x + 0.5 + Math.cos(a) * 0.8;
+    const ty = st.y + 0.5 + Math.sin(a) * 0.8;
     if (Math.hypot(tx - ship.x, ty - ship.y) < 0.6) return;
-    this.steer(ship, this.water(Math.floor(tx), Math.floor(ty)) ? tx : h.x + 0.5, this.water(Math.floor(tx), Math.floor(ty)) ? ty : h.y + 0.5);
+    const ok = this.water(Math.floor(tx), Math.floor(ty));
+    this.steer(ship, ok ? tx : st.x + 0.5, ok ? ty : st.y + 0.5);
   }
 
-  /** A people attacked from the sea puts its own warships out, if it has a shipyard. */
+  /** A people attacked from the sea sends out the warships it has in harbour on that coast. */
   private defend(war: War, plan: SeaPlan): void {
     const sim = this.sim;
     const n = CONFIG.navy;
@@ -503,16 +910,16 @@ export class NavySystem {
     this.defended.add(war.id);
     const target = sim.village(war.targetId);
     if (!target) return;
-    const yards = sim.villagesOf(war.defenderId).filter((v) => sim.buildings.has(v, 'shipyard') && this.landOf(v) === this.landOf(target));
-    yards.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y));
-    const yard = yards[0];
-    if (!yard) return;
+    const ready = this.idle(war.defenderId).filter((s) => this.landId(Math.floor(s.x), Math.floor(s.y)) < 0);
+    ready.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y));
     let put = 0;
-    for (let i = 0; i < n.defenders; i++) {
-      if (!this.pay(yard, n.warshipWood, n.warshipCoins)) break;
-      if (this.launch(war.defenderId, war.id, 'warship', yard, 'patrol')) put++;
+    for (const ship of ready.slice(0, n.defenders)) {
+      ship.task = 'patrol';
+      ship.warId = war.id;
+      put++;
     }
-    if (put > 0) sim.emit({ kind: 'warshipsOut', tick: sim.tick, civName: sim.civ(war.defenderId)?.name ?? '?', port: yard.name, count: put });
+    const port = sim.village(ready[0]?.homeId ?? -1);
+    if (put > 0) sim.emit({ kind: 'warshipsOut', tick: sim.tick, civName: sim.civ(war.defenderId)?.name ?? '?', port: port?.name ?? target.name, count: put });
   }
 
   /** Troop ships in port take men and food aboard, and set out when full or tired of waiting. Ships at the beach put them ashore. */
@@ -548,7 +955,7 @@ export class NavySystem {
       }
       const waiting = sim.war.soldiers.some((s) => s.warId === war.id && s.civId === war.attackerId && s.aboard === undefined && !this.ashore(s, plan) && s.state !== 'return' && Math.hypot(s.x - port.x, s.y - port.y) < 30);
       const full = ship.aboard.length >= n.transportHolds;
-      const go = !war.over && (full || (!waiting && (ship.aboard.length > 0 || ship.food >= n.foodPerTrip * 0.5)) || ship.waited >= n.portWaitMonths && (ship.aboard.length > 0 || ship.food > 0));
+      const go = !war.over && !this.sim.blockaded(port) && (full || (!waiting && (ship.aboard.length > 0 || ship.food >= n.foodPerTrip * 0.5)) || ship.waited >= n.portWaitMonths && (ship.aboard.length > 0 || ship.food > 0));
       if (!go) continue;
       const path = this.sailPath(harbour, sea);
       if (!path) {
@@ -646,6 +1053,10 @@ export class NavySystem {
     const sim = this.sim;
     const n = CONFIG.navy;
     for (const ship of this.ships) {
+      ship.prevX = ship.x;
+      ship.prevY = ship.y;
+    }
+    for (const ship of this.ships) {
       if (ship.hp <= 0) continue;
       ship.foeId = null;
       // Warships close with enemy ships nearby; troop ships keep their course.
@@ -657,61 +1068,65 @@ export class NavySystem {
           this.strike(ship, foe, tick);
           continue;
         }
-        if (ship.kind === 'warship' && this.steer(ship, foe.x, foe.y)) continue;
+        // Marines on deck shoot at ships in bowshot.
+        if (ship.kind === 'warship' && d <= n.deckBowTiles) this.volley(ship, foe.x, foe.y, (hit) => {
+          if (!hit) return;
+          foe.hp -= sim.rng.int(n.deckDamage[0], n.deckDamage[1]);
+          foe.lastHit = sim.war.substep;
+        });
+        if (ship.kind === 'warship' && this.mayChase(ship) && this.steer(ship, foe.x, foe.y)) continue;
       }
-      if (ship.task === 'patrol') {
-        this.patrol(ship);
-        continue;
-      }
-      if (ship.task === 'blockade') {
-        this.blockade(ship);
-        continue;
-      }
-      if (ship.task !== 'out' && ship.task !== 'back') continue;
-      const plan = this.plans.get(ship.warId);
-      if (!plan) continue;
-      // Off course after a fight: make for the next point, or plot a new course.
-      const p = ship.path[ship.step];
-      if (!p) {
-        if (ship.task === 'out') this.arrive(ship, plan);
-        else {
-          const port = sim.village(plan.portId);
-          if (port) this.home(ship, port);
-        }
-        continue;
-      }
-      if (Math.hypot(p.x - ship.x, p.y - ship.y) > 2.5) {
-        const to = ship.path[ship.path.length - 1];
-        const np = this.sailPath({ x: Math.floor(ship.x), y: Math.floor(ship.y) }, { x: Math.floor(to.x), y: Math.floor(to.y) });
-        if (np) {
-          ship.path = np;
-          ship.step = 0;
-        }
-      }
-      let left = n.tilesPerSubstep;
-      while (left > 0 && ship.step < ship.path.length) {
-        const q = ship.path[ship.step];
-        const d = Math.hypot(q.x - ship.x, q.y - ship.y);
-        if (d <= left) {
-          ship.x = q.x;
-          ship.y = q.y;
-          left -= d;
-          ship.step++;
-        } else {
-          ship.x += ((q.x - ship.x) / d) * left;
-          ship.y += ((q.y - ship.y) / d) * left;
-          left = 0;
-        }
-      }
-      // Soldiers aboard go where the ship goes.
-      for (const id of ship.aboard) {
-        const s = sim.war.soldiers.find((o) => o.id === id);
-        if (s) {
-          s.x = ship.x;
-          s.y = ship.y;
+      switch (ship.task) {
+        case 'patrol':
+          this.patrol(ship);
+          break;
+        case 'blockade':
+          this.blockade(ship);
+          this.bombard(ship);
+          break;
+        case 'moored':
+          this.moor(ship);
+          break;
+        case 'home':
+          if (this.sail(ship)) {
+            ship.task = 'moored';
+            ship.warId = 0;
+          }
+          break;
+        case 'raid':
+          if (!ship.raid) {
+            this.sendHome(ship);
+            break;
+          }
+          if (!ship.raid.landed) {
+            if (this.sail(ship)) this.goAshore(ship);
+          } else this.bombard(ship);
+          break;
+        case 'out':
+        case 'back': {
+          const plan = this.plans.get(ship.warId);
+          if (!plan) break;
+          if (this.sail(ship)) {
+            if (ship.task === 'out') this.arrive(ship, plan);
+            else {
+              const port = sim.village(plan.portId);
+              if (port) this.home(ship, port);
+            }
+          }
+          // Soldiers aboard go where the ship goes.
+          for (const id of ship.aboard) {
+            const s = sim.war.soldiers.find((o) => o.id === id);
+            if (s) {
+              s.x = ship.x;
+              s.y = ship.y;
+            }
+          }
+          break;
         }
       }
     }
+    this.harbourDefence();
+    this.moveRaiders();
     // The sunk go down with everyone aboard.
     for (const ship of this.ships) {
       if (ship.hp > 0) continue;
@@ -720,11 +1135,297 @@ export class NavySystem {
         if (s) s.hp = 0;
       }
       if (ship.aboard.length > 0 || ship.kind === 'warship') {
-        sim.emit({ kind: 'shipSunk', tick: sim.tick, civName: sim.civ(ship.civId)?.name ?? '?', kind2: ship.kind, drowned: ship.aboard.length });
+        sim.emit({ kind: 'shipSunk', tick: sim.tick, civName: sim.civ(ship.civId)?.name ?? '?', kind2: ship.kind, drowned: ship.aboard.length + ship.crew });
       }
       ship.aboard = [];
+      ship.crew = 0;
     }
     this.ships = this.ships.filter((s) => s.hp > 0);
+  }
+
+  /** Follow the ship's course; true once at its end. Off course after a fight, it plots a new one. */
+  private sail(ship: Ship): boolean {
+    const n = CONFIG.navy;
+    const p = ship.path[ship.step];
+    if (!p) return true;
+    if (Math.hypot(p.x - ship.x, p.y - ship.y) > 2.5) {
+      const to = ship.path[ship.path.length - 1];
+      const np = this.sailPath({ x: Math.floor(ship.x), y: Math.floor(ship.y) }, { x: Math.floor(to.x), y: Math.floor(to.y) });
+      if (np) {
+        ship.path = np;
+        ship.step = 0;
+      }
+    }
+    let left = n.tilesPerSubstep;
+    while (left > 0 && ship.step < ship.path.length) {
+      const q = ship.path[ship.step];
+      const d = Math.hypot(q.x - ship.x, q.y - ship.y);
+      if (d <= left) {
+        ship.x = q.x;
+        ship.y = q.y;
+        left -= d;
+        ship.step++;
+      } else {
+        ship.x += ((q.x - ship.x) / d) * left;
+        ship.y += ((q.y - ship.y) / d) * left;
+        left = 0;
+      }
+    }
+    return ship.step >= ship.path.length;
+  }
+
+  /** May this warship leave its place to go after an enemy? Ships in harbour only sortie with the numbers; raiders wait for their men. */
+  private mayChase(ship: Ship): boolean {
+    if (ship.task === 'raid' && ship.raid?.landed) return false;
+    if (ship.task !== 'moored') return true;
+    const n = CONFIG.navy;
+    const enemy = this.sim.war.enemyOf(ship.civId);
+    let ours = 0;
+    let theirs = 0;
+    for (const o of this.ships) {
+      if (o.kind !== 'warship' || o.hp <= 0) continue;
+      const d = Math.hypot(o.x - ship.x, o.y - ship.y);
+      if (o.civId === ship.civId && d < 6) ours++;
+      else if (o.civId === enemy && d < n.sightTiles + 4) theirs++;
+    }
+    return ours > theirs;
+  }
+
+  /** A ship in harbour lies at its moorings, side by side with the others. */
+  private moor(ship: Ship): void {
+    const v = this.sim.village(ship.homeId);
+    if (!v || v.civId !== ship.civId) {
+      this.sendHome(ship);
+      return;
+    }
+    const h = this.harbour(v);
+    if (!h) return;
+    const k = this.ships.filter((s) => s.task === 'moored' && s.homeId === ship.homeId && s.id < ship.id).length;
+    const a = k * 2.4;
+    const r = k === 0 ? 0 : 0.7 + 0.25 * Math.floor(k / 3);
+    let tx = h.x + 0.5 + Math.cos(a) * r;
+    let ty = h.y + 0.5 + Math.sin(a) * r;
+    if (!this.water(Math.floor(tx), Math.floor(ty))) {
+      tx = h.x + 0.5;
+      ty = h.y + 0.5;
+    }
+    if (Math.hypot(tx - ship.x, ty - ship.y) > 0.1) this.steer(ship, tx, ty);
+  }
+
+  /** Arrows loosed from a deck (or a shore): each volley may hit. */
+  private volley(ship: Ship, tx: number, ty: number, onHit: (hit: boolean) => void): void {
+    const n = CONFIG.navy;
+    const marines = Math.max(0, ship.crew - n.sailorsStay);
+    const volleys = Math.min(3, Math.ceil(marines / n.archersPerVolley));
+    for (let i = 0; i < volleys; i++) {
+      const hit = this.sim.rng.chance(n.deckHit);
+      onHit(hit);
+      if (i < 2) this.sim.war.seaArrow(ship.x, ship.y, 0.4, tx + (this.sim.rng.next() - 0.5) * 0.6, ty + (this.sim.rng.next() - 0.5) * 0.6, hit);
+    }
+  }
+
+  /** A warship off an enemy town shoots at the people on the shore. */
+  private bombard(ship: Ship): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    const v = ship.targetId !== undefined ? sim.village(ship.targetId) : undefined;
+    if (!v || v.civId === ship.civId) return;
+    // At the nearest land within bowshot: the town itself, or its shore.
+    let best: Point | null = null;
+    let bd = n.deckBowTiles;
+    const R = Math.ceil(n.deckBowTiles);
+    for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+      const x = Math.floor(ship.x) + dx;
+      const y = Math.floor(ship.y) + dy;
+      if (this.landOf(v) !== this.landId(x, y)) continue;
+      if (Math.hypot(x - v.x, y - v.y) > v.claimRadius + 1) continue;
+      const d = Math.hypot(x + 0.5 - ship.x, y + 0.5 - ship.y);
+      if (d < bd) {
+        bd = d;
+        best = { x: x + 0.5, y: y + 0.5 };
+      }
+    }
+    if (!best) return;
+    const near = Math.hypot(best.x - v.x - 0.5, best.y - v.y - 0.5) < 3;
+    this.volley(ship, best.x, best.y, (hit) => {
+      if (hit && sim.rng.chance(near ? n.bombardKill : n.bombardKill * 0.4) && v.population > 5) {
+        v.population--;
+        this.bombarded.set(v.id, (this.bombarded.get(v.id) ?? 0) + 1);
+      }
+    });
+  }
+
+  /** Townsfolk shot from the ships this year, by town (for the chronicle). */
+  private bombarded = new Map<number, number>();
+
+  /** Archers on a town's waterfront shoot at enemy ships in bowshot of its harbour. */
+  private harbourDefence(): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    if (this.ships.length === 0) return;
+    this.shore = [];
+    for (const v of sim.villages) {
+      const foe = sim.war.enemyOf(v.civId);
+      if (foe === null) continue;
+      const h = this.harbour(v);
+      if (!h) continue;
+      const targets = this.ships.filter((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - h.x - 0.5, s.y - h.y - 0.5) <= n.harbourBowTiles);
+      if (targets.length === 0) continue;
+      const archers = this.harbourArchers(v);
+      if (archers === 0) continue;
+      // They stand on the land by the harbour.
+      let fx = v.x + 0.5;
+      let fy = v.y + 0.5;
+      let bd = Infinity;
+      for (const [dx, dy] of DIRS8) {
+        const x = h.x + dx;
+        const y = h.y + dy;
+        if (this.landId(x, y) < 0) continue;
+        const d = Math.hypot(x - v.x, y - v.y);
+        if (d < bd) {
+          bd = d;
+          fx = x + 0.5;
+          fy = y + 0.5;
+        }
+      }
+      this.shore.push({ x: fx, y: fy, civId: v.civId, archers });
+      const volleys = Math.ceil(archers / n.archersPerVolley);
+      for (let i = 0; i < volleys; i++) {
+        const t = targets[i % targets.length];
+        const hit = sim.rng.chance(n.harbourHit);
+        if (hit) {
+          t.hp -= sim.rng.int(n.harbourDamage[0], n.harbourDamage[1]);
+          t.lastHit = sim.war.substep;
+          // Some of the crew fall.
+          if (sim.rng.chance(0.3) && t.crew > n.minCrew) t.crew--;
+        }
+        if (i < 4) sim.war.seaArrow(fx, fy, 0.5, t.x, t.y, hit);
+      }
+    }
+  }
+
+  /** Archers on the waterfront, this substep, for drawing. */
+  shore: { x: number; y: number; civId: number; archers: number }[] = [];
+
+  /** The ship has anchored off the beach: its marines go ashore. */
+  private goAshore(ship: Ship): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    const r = ship.raid!;
+    const men = ship.crew - n.sailorsStay;
+    if (men < 3) {
+      this.sendHome(ship);
+      return;
+    }
+    ship.crew -= men;
+    r.landed = true;
+    this.raiders.push({
+      id: this.nextId++,
+      shipId: ship.id,
+      civId: ship.civId,
+      targetId: ship.targetId ?? -1,
+      x: r.landX + 0.5,
+      y: r.landY + 0.5,
+      prevX: r.landX + 0.5,
+      prevY: r.landY + 0.5,
+      men,
+      loot: {},
+      phase: 'in',
+      landX: r.landX,
+      landY: r.landY,
+      substeps: 0,
+    });
+    void sim;
+  }
+
+  /** Raiders ashore run to the town, plunder it, and run back to their ship; soldiers who catch them cut them down. */
+  private moveRaiders(): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    for (const r of this.raiders) {
+      r.prevX = r.x;
+      r.prevY = r.y;
+      r.substeps++;
+      const ship = this.shipOf(r.shipId);
+      const v = sim.village(r.targetId);
+      if (r.phase === 'in') {
+        if (!v || v.civId === r.civId || !ship) r.phase = 'out';
+        else {
+          const res = sim.nav.step(r, v.x + 0.5, v.y + 0.5, n.raidTiles, { civId: r.civId }, n.raidNear);
+          if (res !== 'moving' || r.substeps > n.raidMaxSubsteps / 2) {
+            this.plunder(r, v, ship, res === 'there');
+            r.phase = 'out';
+          }
+        }
+      } else {
+        const res = sim.nav.step(r, r.landX + 0.5, r.landY + 0.5, n.raidTiles, { civId: r.civId }, 0.9);
+        if (res !== 'moving' || r.substeps > n.raidMaxSubsteps) {
+          if (ship && ship.hp > 0 && Math.hypot(ship.x - r.landX - 0.5, ship.y - r.landY - 0.5) < 4) {
+            ship.crew += r.men;
+            for (const [g, m] of Object.entries(r.loot)) ship.cargo[g] = (ship.cargo[g] ?? 0) + m;
+            this.sendHome(ship);
+          }
+          // (No ship to go back to: they are hunted down.)
+          r.men = 0;
+          continue;
+        }
+      }
+      // The enemy's soldiers who catch them fight them.
+      for (const s of sim.war.soldiers) {
+        if (r.men <= 0) break;
+        if (s.civId === r.civId || s.hp <= 0 || s.aboard !== undefined || sim.war.enemyOf(s.civId) !== r.civId) continue;
+        if (Math.abs(s.x - r.x) > 1.4 || Math.abs(s.y - r.y) > 1.4) continue;
+        if (sim.rng.chance(0.35)) r.men--;
+        if (sim.rng.chance(0.25)) s.hp -= 3;
+      }
+      if (r.men <= 0 && ship) {
+        if (ship.raid) ship.raid.landed = false;
+        this.sendHome(ship);
+      }
+    }
+    this.raiders = this.raiders.filter((r) => r.men > 0);
+  }
+
+  /** Raiders reach a town: its archers and guards cut some down, and they carry off what they can, killing those in the way. */
+  private plunder(r: Raiders, v: Village, ship: Ship | undefined, inside: boolean): void {
+    const sim = this.sim;
+    const n = CONFIG.navy;
+    const defence = this.harbourArchers(v) + this.guards(v) * 2;
+    const lost = Math.min(r.men - 1, Math.round(r.men * Math.min(0.7, defence / (defence + r.men * 2))));
+    r.men -= lost;
+    // Shut out by walls, they take only what lies outside them.
+    const share = n.raidShare * (inside ? 1 : 0.35);
+    const W = CONFIG.war.sack.weight as Record<string, number>;
+    let room = Math.min(r.men * n.raidCarryEach, ship ? n.cargo[ship.kind] - this.held(ship) : 0);
+    const took: string[] = [];
+    const take = (g: string, have: number, put: (left: number) => void): void => {
+      if (room <= 0 || have <= 0) return;
+      const m = Math.min(have * share, room / (W[g] ?? 1));
+      if (m < 0.5) return;
+      put(have - m);
+      room -= m * (W[g] ?? 1);
+      r.loot[g] = (r.loot[g] ?? 0) + m;
+      took.push(g === 'coins' ? `${Math.round(m)} coins` : g);
+    };
+    take('coins', v.coins, (l) => (v.coins = l));
+    for (const g of ['gold', 'silver', 'steel', 'iron', 'copper', 'leather', 'wool'] as const) take(g, v.store[g], (l) => (v.store[g] = l));
+    take('food', v.food, (l) => (v.food = l));
+    const killed = inside ? Math.min(Math.floor(v.population * 0.04), Math.ceil(r.men / 3)) : 0;
+    v.population -= killed;
+    // The Chronicle tells of a town's first raid, and again only now and then.
+    const key = `${r.civId}:${v.id}`;
+    if ((this.raidTold.get(key) ?? -999) > sim.tick - 36) return;
+    this.raidTold.set(key, sim.tick);
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: took.length > 0
+      ? `Raiders from the warships of ${sim.civ(r.civId)?.name ?? '?'} came ashore by ${v.name}${killed ? `, killed ${killed}` : ''} and ran back to their ship with ${took.slice(0, 4).join(', ')}${lost ? `; ${lost} of them fell to the town's ${defence > 0 ? 'archers and guards' : 'people'}` : ''}.`
+      : `Raiders from the warships of ${sim.civ(r.civId)?.name ?? '?'} came ashore by ${v.name} but were driven back to their ship with nothing${lost ? `, leaving ${lost} dead` : ''}.` });
+  }
+
+  private raidTold = new Map<string, number>();
+
+  /** Raiders' spot part way through a step, for drawing. */
+  raiderAt(r: Raiders, f: number): [number, number] {
+    return alongTrail(r.prevX, r.prevY, r, f);
   }
 
   /** A defender's warship keeps to the water off the threatened coast, between the beach and the town. */
@@ -765,6 +1466,8 @@ export class NavySystem {
     let bestD = range;
     for (const o of this.ships) {
       if (o.hp <= 0 || o.civId !== enemy) continue;
+      // Ships lying in a defended harbour are left alone, unless sent in after them.
+      if (o.task === 'moored' && !ship.assault && ship.task !== 'moored' && this.sheltered(o)) continue;
       const d = Math.hypot(o.x - ship.x, o.y - ship.y);
       if (d <= bestD) {
         bestD = d;
@@ -772,6 +1475,11 @@ export class NavySystem {
       }
     }
     return best;
+  }
+
+  private sheltered(o: Ship): boolean {
+    const v = this.sim.village(o.homeId);
+    return !!v && v.civId === o.civId && this.harbourArchers(v) > 0;
   }
 
   /** Arrows and boarding parties: a warship hits hard, a troop ship's soldiers fight back a little. */
@@ -824,5 +1532,7 @@ export class NavySystem {
   disband(civId: number): void {
     for (const s of this.ships) if (s.civId === civId) s.hp = 0;
     this.ships = this.ships.filter((s) => s.hp > 0);
+    this.raiders = this.raiders.filter((r) => r.civId !== civId);
+    this.orders = this.orders.filter((o) => o.civId !== civId);
   }
 }

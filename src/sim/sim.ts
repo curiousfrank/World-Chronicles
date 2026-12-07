@@ -14,6 +14,7 @@ import { FireSystem } from './fire';
 import { PatrolSystem } from './patrols';
 import { RoyalSystem } from './royals';
 import { LeaverSystem } from './leavers';
+import { FishSystem } from './fish';
 import { Nav } from './nav';
 import { RuinSystem, type Ruin } from './ruins';
 import { BanditSystem } from './bandits';
@@ -108,6 +109,9 @@ export interface Civ {
   consortId?: number;
   /** Founded by outlaws: how far other rulers distrust it (0 to 100); it fades year by year. */
   stigma?: number;
+  /** Broke away from this nation: rebels until rebelUntil, unrecognised by other rulers, then a lawful kingdom. */
+  rebelOf?: number;
+  rebelUntil?: number;
   /** Royal guards at home in the capital (undefined: not yet counted, a new nation's few). */
   guards?: number;
 }
@@ -293,6 +297,7 @@ export class Sim {
   readonly patrols: PatrolSystem;
   readonly royals: RoyalSystem;
   readonly leavers: LeaverSystem;
+  readonly fish: FishSystem;
   readonly nav: Nav;
   readonly notables: NotableSystem;
   readonly seasons: SeasonSystem;
@@ -457,6 +462,7 @@ export class Sim {
     this.patrols = new PatrolSystem(this);
     this.royals = new RoyalSystem(this);
     this.leavers = new LeaverSystem(this);
+    this.fish = new FishSystem(this);
     this.nav = new Nav(this);
     this.notables = new NotableSystem(this);
     this.seasons = new SeasonSystem(this);
@@ -573,6 +579,7 @@ export class Sim {
     this.patrols.monthly();
     this.royals.monthly();
     this.leavers.monthly();
+    this.fish.monthly();
     this.desertSieges();
     for (const civ of this.civs) if (civ.alive && civ.interregnumUntil !== undefined && this.tick >= civ.interregnumUntil) this.endInterregnum(civ);
     // This month's happenings belong to the year that is ending.
@@ -591,6 +598,7 @@ export class Sim {
       this.royals.yearly();
       this.notables.yearly();
       this.outlawsYearly();
+      this.rebelsYearly();
       this.buildings.yearly();
       this.plagueYear();
       this.studyYear();
@@ -981,9 +989,10 @@ export class Sim {
 
   /** People out in the boats: as many as the grounds keep busy, up to a share of the town's hands. */
   fishersOf(v: Village): number {
-    const g = this.fishingGrounds(v).length;
+    // Only where the fish are: the shoals in its grounds.
+    const g = this.fish.shoalsIn(v).length;
     if (g === 0) return 0;
-    return Math.min(this.handsOf(v) * CONFIG.tech.fishersShare, g * CONFIG.sea.fishersPerWaterTile);
+    return Math.min(this.handsOf(v) * CONFIG.tech.fishersShare, g * CONFIG.fish.fishersPerShoal);
   }
 
   /** Enemy warships lying off a town's harbour keep its boats in: unless its own warships are there to meet them. */
@@ -991,8 +1000,10 @@ export class Sim {
     const foe = this.war.enemyOf(v.civId);
     if (foe === null) return false;
     const R = CONFIG.sea.blockadeTiles;
-    const near = (civ: number) => this.war.navy.ships.some((s) => s.civId === civ && s.kind === 'warship' && Math.abs(s.x - v.x) < R && Math.abs(s.y - v.y) < R);
-    return near(foe) && !near(v.civId);
+    // Enemy warships close by, more of them than the town's own: its boats stay in, and its ships can't get out.
+    const near = (civ: number) => this.war.navy.ships.filter((s) => s.civId === civ && s.kind === 'warship' && Math.abs(s.x - v.x) < R && Math.abs(s.y - v.y) < R).length;
+    const theirs = near(foe);
+    return theirs > 0 && theirs > near(v.civId);
   }
 
   /** The fields that have farmers working them this year (the rest lie fallow). */
@@ -1164,6 +1175,8 @@ export class Sim {
 
     // Food.
     const produced = this.foodProduced(v);
+    // The boats fish the shoals down.
+    if (!this.blockaded(v)) this.fish.take(v, (this.fishersOf(v) * CONFIG.tech.fishPerFisher * (1 + CONFIG.sea.shipyardFishBonus * this.buildings.gain(v, 'shipyard'))) / months);
     const eaten = v.population * e.foodEatenPerPerson;
     v.surplus = produced - eaten;
     // Stores are capped, but a gift of food from the gods is never thrown away.
@@ -1519,9 +1532,11 @@ export class Sim {
       villagesFounded: 0,
       heroIds: [],
       treasury: 0,
+      // Rebels, for their first years: no crown, no royal house, no friends abroad.
+      rebelOf: from.id,
+      rebelUntil: this.tick + CONFIG.rebels.years * CONFIG.time.ticksPerYear,
     };
     this.civs.push(civ);
-    this.marry(civ);
     // They know the old kingdom well, and what it knows they know.
     this.metPairs.add(pairKey(civ.id, from.id));
     // They know every town the old kingdom knew, and its own.
@@ -1738,6 +1753,36 @@ export class Sim {
   }
 
   /** The stain on an outlaw town's name fades with the years. */
+  /** Is this nation still a rebel holding, not yet recognised? */
+  isRebel(civId: number): boolean {
+    const c = this.civ(civId);
+    return !!c && c.rebelOf !== undefined && (c.rebelUntil ?? 0) > this.tick;
+  }
+
+  /**
+   * Once a year: a rebel holding that has lasted its years is recognised by other rulers. Its ruler takes
+   * the title of king or queen and founds a royal house. Until then the old kingdom keeps trying to take it back.
+   */
+  private rebelsYearly(): void {
+    for (const civ of this.livingCivs()) {
+      if (civ.rebelOf === undefined) continue;
+      if ((civ.rebelUntil ?? 0) <= this.tick) {
+        civ.rebelOf = undefined;
+        civ.rebelUntil = undefined;
+        const ruler = this.characters.get(civ.chiefId);
+        this.marry(civ);
+        if (ruler) this.emit({ kind: 'roadNews', tick: this.tick, text: `${CONFIG.rebels.years} years after it broke away, ${civ.name} was recognised as a true realm by the rulers of the land. ${ruler.name} ${ruler.family} took the title of ${ruler.sex === 'f' ? 'queen' : 'king'} and founded a royal house.` });
+        continue;
+      }
+      // The old kingdom does not let it go: it marches again whenever it is free to.
+      const parent = this.civ(civ.rebelOf);
+      if (!parent || !parent.alive) continue;
+      if (this.war.enemyOf(parent.id) !== null || this.war.enemyOf(civ.id) !== null) continue;
+      const seat = this.village(civ.capitalId);
+      if (seat && this.rng.chance(CONFIG.rebels.reclaimChancePerYear)) this.war.declareWar(parent, civ, 'rebellion', seat);
+    }
+  }
+
   private outlawsYearly(): void {
     const O = CONFIG.outlaws;
     for (const civ of this.livingCivs()) {
