@@ -3,6 +3,7 @@
 import './style.css';
 import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
+import { AGE_NAMES, TECHS, tech } from './sim/tech';
 import { townSpread } from './sim/town';
 import { Camera3D } from './render3d/camera3d';
 import { Renderer3D } from './render3d/renderer3d';
@@ -302,6 +303,7 @@ function storeRows(v: Village): { label: string; value: string }[] {
   const civ = sim.civ(v.civId);
   const traders = sim.trade.caravans.filter((c) => c.kind === 'trade' && (c.fromId === v.id || c.toId === v.id) && sim.village(c.leg === 'out' ? c.fromId : c.toId) === v).length;
   return [
+    ...knowledgeRows(v),
     { label: 'Purse', value: `${Math.floor(v.coins)} coins` },
     { label: 'Nation', value: civ ? `treasury ${Math.floor(civ.treasury)}, taxed ${Math.round(sim.trade.taxRate(civ) * 100)}% a year` : '-' },
     { label: 'Traders out', value: String(traders) },
@@ -309,6 +311,18 @@ function storeRows(v: Village): { label: string; value: string }[] {
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
     { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },
     huntRow(v),
+  ];
+}
+
+/** What the nation knows and is learning. */
+function knowledgeRows(v: Village): { label: string; value: string }[] {
+  const civ = sim.civ(v.civId);
+  if (!civ) return [];
+  const r = sim.tech.of(civ.id);
+  const learning = r.current ? `${tech(r.current).name} (${Math.min(99, Math.floor((r.progress / sim.tech.cost(r.current)) * 100))}%)` : 'nothing left to learn';
+  return [
+    { label: 'Age', value: `${AGE_NAMES[sim.tech.age(civ.id)]}, ${r.known.size} of ${TECHS.length} technologies` },
+    { label: 'Learning', value: learning },
   ];
 }
 

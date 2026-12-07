@@ -57,7 +57,7 @@ export class TradeSystem {
   /** How full a village's store of a ware is (0 = empty, 1 = full). */
   fill(v: Village, w: Ware): number {
     if (w === 'food') {
-      const cap = v.population * CONFIG.economy.foodEatenPerPerson * CONFIG.economy.maxStoredYears;
+      const cap = v.population * CONFIG.economy.foodEatenPerPerson * this.sim.storedYears(v);
       return cap > 0 ? Math.min(1.5, v.food / cap) : 1;
     }
     return Math.min(1.5, v.store[w] / Math.max(1, this.sim.resources.cap(v, w)));
@@ -94,7 +94,8 @@ export class TradeSystem {
     const months = CONFIG.time.ticksPerYear;
     for (const v of this.sim.villages) {
       // Crafts and small trades in town.
-      v.coins += (v.population * t.coinsPerPersonPerYear) / months;
+      const coined = this.sim.tech.knows(v.civId, 'currency') ? 1 + CONFIG.tech.currencyBonus : 1;
+      v.coins += (v.population * t.coinsPerPersonPerYear * coined) / months;
       // Gold and silver go to the mint a little at a time.
       for (const m of ['gold', 'silver'] as const) {
         const n = v.store[m] * (t.mintSharePerYear / months);

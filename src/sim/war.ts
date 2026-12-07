@@ -331,7 +331,7 @@ export class WarSystem {
       y,
       prevX: x,
       prevY: y,
-      hp: leader === 'chief' ? l.chiefHp : leader === 'hero' ? l.heroHp : CONFIG.war.soldierHp,
+      hp: (leader === 'chief' ? l.chiefHp : leader === 'hero' ? l.heroHp : CONFIG.war.soldierHp) + this.armourBonus(civId),
       state: civId === war.attackerId ? 'march' : 'guard',
       foeId: null,
       goalId: war.targetId,
@@ -463,10 +463,20 @@ export class WarSystem {
   }
 
   /** Can this people make bows? For now: once its capital is a sizeable town. Later: the Archery technology. */
+  /** Extra damage from bronze, then iron, weapons. */
+  weaponBonus(civId: number): number {
+    const t = this.sim.tech;
+    return t.knows(civId, 'iron') ? CONFIG.tech.ironDamage : t.knows(civId, 'bronze') ? CONFIG.tech.bronzeDamage : 0;
+  }
+
+  /** Extra hit points from bronze, then iron, armour. */
+  armourBonus(civId: number): number {
+    const t = this.sim.tech;
+    return t.knows(civId, 'iron') ? CONFIG.tech.ironHp : t.knows(civId, 'bronze') ? CONFIG.tech.bronzeHp : 0;
+  }
+
   hasBows(civId: number): boolean {
-    const civ = this.sim.civ(civId);
-    const cap = civ ? this.sim.village(civ.capitalId) : undefined;
-    return !!cap && cap.huts >= CONFIG.war.archersFromHuts;
+    return this.sim.tech.knows(civId, 'archery');
   }
 
   private substepAll(): void {
@@ -564,7 +574,7 @@ export class WarSystem {
           s.state = 'fight';
           s.lastStrike = this.substep;
           if (sim.rng.chance(this.hitChance(s, foe))) {
-            const extra = s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0;
+            const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId);
             foe.hp -= Math.max(1, Math.round((sim.rng.int(w.damage[0], w.damage[1]) + extra) * (s.kind === 'archer' ? w.archerMeleeDamage : 1)));
             foe.lastHit = this.substep;
             this.knockBack(foe, s);
@@ -697,7 +707,7 @@ export class WarSystem {
         const gate = nearest((t) => t.gate);
         if (gate) add('ram', gate);
       }
-      if (fort.level === 2 && war.assaultMonths >= f.siegeTowerAfterMonths && !mine.some((e) => e.kind === 'tower')) {
+      if (fort.level === 2 && sim.tech.knows(war.attackerId, 'siegeEngines') && war.assaultMonths >= f.siegeTowerAfterMonths && !mine.some((e) => e.kind === 'tower')) {
         const wall = nearest((t) => !t.gate && !t.tower && !t.corner);
         if (wall) add('tower', wall);
       }

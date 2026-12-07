@@ -2,6 +2,7 @@
 // Pure logic, no browser code. Uses its own random stream (for picking
 // templates) so writing history never changes what happens in the world.
 
+import { tech } from './tech';
 import { CONFIG } from '../config';
 import { Rng } from './rng';
 import type { CharSnap, SimEvent, Trait } from './sim';
@@ -152,6 +153,9 @@ export class Chronicle {
           break;
         case 'depositSpent':
           if (e.ore !== 'stone') this.add(year, e.kind, this.pick(DEPOSIT_SPENT, e));
+          break;
+        case 'techLearned':
+          this.add(year, e.kind, this.pick(TECH_LEARNED, e) + (e.newAge ? ` With it, ${e.civName} entered the ${e.newAge}.` : ''));
           break;
         case 'herdHuntedOut':
           this.add(year, e.kind, this.pick(HUNTED_OUT, e));
@@ -351,6 +355,11 @@ const DEPOSIT_SPENT: Template<Ev<'depositSpent'>>[] = [
   (e) => `The miners of ${e.villageName} dug out the last of their ${e.ore}.`,
 ];
 
+const TECH_LEARNED: Template<Ev<'techLearned'>>[] = [
+  (e) => `The people of ${e.civName} learned ${tech(e.tech).name}: ${tech(e.tech).gives}.`,
+  (e) => `Under ${e.chiefName}, ${e.civName} mastered ${tech(e.tech).name}.`,
+  (e) => `${e.civName} discovered ${tech(e.tech).name}, and soon had ${tech(e.tech).gives}.`,
+];
 const HERD_WORD: Record<string, string> = { deer: 'deer', boar: 'wild boar', cattle: 'wild cattle', horse: 'wild horses', sheep: 'wild sheep' };
 const HUNTED_OUT: Template<Ev<'herdHuntedOut'>>[] = [
   (e) => `The hunters of ${e.villageName} killed the last of the ${HERD_WORD[e.animal]} nearby, and none came back.`,

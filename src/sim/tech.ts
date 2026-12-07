@@ -1,0 +1,239 @@
+// Technology: what each nation knows, what it is learning, and how it chooses.
+//
+// A nation's people earn research points each year (more with a wise chief or
+// wise heroes). It works on one technology at a time and picks the next by
+// itself, leaning on its chief's trait and what it lacks. Some technologies
+// also need something on the nation's land, such as a deposit of iron or a
+// herd of wild horses. Nobody picks research for it; the god only watches.
+
+import { CONFIG } from '../config';
+import { Rng } from './rng';
+import { Tile } from './tiles';
+import type { Civ, Sim } from './sim';
+
+export type TechId =
+  | 'stoneTools' | 'hunting' | 'palisades' | 'watchTowers'
+  | 'farming' | 'pottery' | 'milling'
+  | 'husbandry' | 'horseback'
+  | 'archery' | 'crossbows' | 'chivalry' | 'siegeEngines'
+  | 'masonry' | 'stoneWalls' | 'castles'
+  | 'mining' | 'bronze' | 'iron' | 'currency'
+  | 'fishing' | 'shipbuilding' | 'navigation';
+
+export type Age = 0 | 1 | 2 | 3;
+export const AGE_NAMES = ['Stone Age', 'Bronze Age', 'Iron Age', 'Medieval Age'];
+export type Lane = 'food' | 'animals' | 'war' | 'defense' | 'stone' | 'metal' | 'wealth' | 'sea';
+
+export interface Tech {
+  id: TechId;
+  name: string;
+  age: Age;
+  lane: Lane;
+  needs: TechId[];
+  /** Something the nation must hold, in words for the panel. */
+  needsLand?: string;
+  /** What it does, in a few words for the panel and the Chronicle. */
+  gives: string;
+}
+
+export const TECHS: Tech[] = [
+  { id: 'stoneTools', name: 'Stone Tools', age: 0, lane: 'stone', needs: [], gives: 'axes and scrapers' },
+  { id: 'hunting', name: 'Hunting', age: 0, lane: 'animals', needs: [], gives: 'hunters' },
+  { id: 'palisades', name: 'Wooden Palisades', age: 0, lane: 'defense', needs: [], gives: 'palisades round towns' },
+  { id: 'watchTowers', name: 'Watch Towers', age: 0, lane: 'defense', needs: ['palisades'], gives: 'towers on the walls' },
+  { id: 'farming', name: 'Farming', age: 0, lane: 'food', needs: [], gives: 'more food from the fields' },
+  { id: 'archery', name: 'Archery', age: 0, lane: 'war', needs: ['hunting'], gives: 'archers' },
+  { id: 'mining', name: 'Mining', age: 0, lane: 'metal', needs: ['stoneTools'], needsLand: 'a deposit of ore', gives: 'mines for iron, silver and gold' },
+  { id: 'fishing', name: 'Fishing', age: 0, lane: 'sea', needs: [], needsLand: 'a coast', gives: 'fish from the shallows' },
+  { id: 'pottery', name: 'Pottery', age: 1, lane: 'food', needs: ['farming'], gives: 'food kept longer' },
+  { id: 'husbandry', name: 'Animal Husbandry', age: 1, lane: 'animals', needs: ['hunting'], gives: 'tamed herds' },
+  { id: 'masonry', name: 'Masonry', age: 1, lane: 'stone', needs: ['stoneTools'], gives: 'quarries' },
+  { id: 'bronze', name: 'Bronze Working', age: 1, lane: 'metal', needs: ['mining'], gives: 'bronze weapons' },
+  { id: 'shipbuilding', name: 'Shipbuilding', age: 1, lane: 'sea', needs: ['fishing'], gives: 'boats' },
+  { id: 'milling', name: 'Milling', age: 2, lane: 'food', needs: ['pottery'], gives: 'windmills' },
+  { id: 'horseback', name: 'Horseback Riding', age: 2, lane: 'animals', needs: ['husbandry'], needsLand: 'wild horses', gives: 'riders' },
+  { id: 'stoneWalls', name: 'Stone Walls', age: 2, lane: 'defense', needs: ['watchTowers', 'masonry'], needsLand: 'stone', gives: 'stone walls' },
+  { id: 'iron', name: 'Iron Working', age: 2, lane: 'metal', needs: ['bronze'], needsLand: 'iron ore', gives: 'iron weapons and armour' },
+  { id: 'currency', name: 'Currency', age: 2, lane: 'wealth', needs: ['mining'], needsLand: 'gold or silver', gives: 'more coin from trade' },
+  { id: 'siegeEngines', name: 'Siege Engines', age: 2, lane: 'war', needs: ['bronze', 'masonry'], gives: 'siege towers' },
+  { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
+  { id: 'crossbows', name: 'Crossbows', age: 3, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
+  { id: 'chivalry', name: 'Chivalry', age: 3, lane: 'war', needs: ['horseback', 'iron'], gives: 'knights' },
+  { id: 'navigation', name: 'Navigation', age: 3, lane: 'sea', needs: ['shipbuilding'], gives: 'trade ships' },
+];
+
+const BY_ID = new Map(TECHS.map((t) => [t.id, t]));
+export function tech(id: TechId): Tech {
+  return BY_ID.get(id)!;
+}
+
+/** Technologies every people knows from the start. */
+export const STARTING_TECHS: TechId[] = ['stoneTools', 'hunting', 'palisades', 'watchTowers'];
+
+export interface Research {
+  known: Set<TechId>;
+  current: TechId | null;
+  progress: number;
+  /** Points earned last year, for the panel. */
+  rate: number;
+}
+
+/** What each trait leans toward. */
+const LEANS: Record<string, Lane[]> = {
+  brave: ['war', 'animals', 'metal'],
+  cruel: ['metal', 'war'],
+  kind: ['food', 'wealth', 'animals'],
+  wise: [],
+  foolish: [],
+};
+
+export class TechSystem {
+  private research = new Map<number, Research>();
+  private rng: Rng;
+
+  constructor(private sim: Sim, seed: number) {
+    this.rng = new Rng((seed ^ 0x165667b1) >>> 0);
+  }
+
+  of(civId: number): Research {
+    let r = this.research.get(civId);
+    if (!r) {
+      r = { known: new Set(STARTING_TECHS), current: null, progress: 0, rate: 0 };
+      this.research.set(civId, r);
+    }
+    return r;
+  }
+
+  knows(civId: number, id: TechId): boolean {
+    return this.of(civId).known.has(id);
+  }
+
+  /** The age a people has reached: the latest age of anything it knows. */
+  age(civId: number): Age {
+    let a: Age = 0;
+    for (const id of this.of(civId).known) a = Math.max(a, tech(id).age) as Age;
+    return a;
+  }
+
+  cost(id: TechId): number {
+    return CONFIG.tech.costByAge[tech(id).age];
+  }
+
+  /** Does the nation hold what this technology needs on its land? */
+  hasLand(civ: Civ, id: TechId): boolean {
+    const sim = this.sim;
+    const vs = sim.villagesOf(civ.id);
+    const deposits = (kinds: string[]) => vs.some((v) => sim.resources.depositsOf(v).some((d) => kinds.includes(d.kind)) || kinds.some((k) => (v.store as Record<string, number>)[k] >= 1));
+    switch (id) {
+      case 'mining':
+        return deposits(['iron', 'gold', 'silver']);
+      case 'iron':
+        return deposits(['iron']);
+      case 'currency':
+        return deposits(['gold', 'silver']);
+      case 'stoneWalls':
+        return deposits(['stone']);
+      case 'castles':
+        return deposits(['stone']) && deposits(['iron']);
+      case 'horseback':
+        return vs.some((v) => sim.animals.herdsNear(v).some((h) => h.kind === 'horse'));
+      case 'fishing':
+        return vs.some((v) => this.coastal(v.x, v.y, v.claimRadius));
+      default:
+        return true;
+    }
+  }
+
+  coastal(x: number, y: number, r: number): boolean {
+    const { world } = this.sim;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= world.width || ny >= world.height) continue;
+      if (world.tiles[ny * world.width + nx] === Tile.Water) return true;
+    }
+    return false;
+  }
+
+  /** What a nation could start on now. */
+  available(civ: Civ): TechId[] {
+    const r = this.of(civ.id);
+    return TECHS.filter((t) => !r.known.has(t.id) && t.needs.every((n) => r.known.has(n)) && this.hasLand(civ, t.id)).map((t) => t.id);
+  }
+
+  /** Research points a nation earns in a year. */
+  points(civ: Civ): number {
+    const t = CONFIG.tech;
+    let people = 0;
+    for (const v of this.sim.villagesOf(civ.id)) people += v.population;
+    const chief = this.sim.characters.get(civ.chiefId);
+    let factor = chief ? t.traitFactor[chief.trait] : 1;
+    for (const id of civ.heroIds) {
+      const h = this.sim.characters.get(id);
+      if (h?.alive && h.trait === 'wise') factor += t.wiseHeroBonus;
+    }
+    return people * t.pointsPerPerson * factor;
+  }
+
+  /** Once a year: every nation studies, finishes what it was learning, and picks what is next. */
+  yearly(): void {
+    for (const civ of this.sim.livingCivs()) {
+      const r = this.of(civ.id);
+      r.rate = this.points(civ);
+      if (!r.current || !this.available(civ).includes(r.current)) {
+        r.current = this.choose(civ);
+        if (!r.current) continue;
+      }
+      r.progress += r.rate;
+      if (r.progress >= this.cost(r.current)) {
+        const done = r.current;
+        r.progress -= this.cost(done);
+        const before = this.age(civ.id);
+        r.known.add(done);
+        r.current = null;
+        const chief = this.sim.characters.get(civ.chiefId);
+        this.sim.emit({ kind: 'techLearned', tick: this.sim.tick, civName: civ.name, tech: done, chiefName: chief ? chief.name : '', newAge: this.age(civ.id) > before ? AGE_NAMES[this.age(civ.id)] : null });
+        // Carry on straight away with the next.
+        r.current = this.choose(civ);
+      }
+    }
+  }
+
+  /** Pick the next technology, the way this nation's chief would. */
+  private choose(civ: Civ): TechId | null {
+    const options = this.available(civ);
+    if (options.length === 0) return null;
+    const chief = this.sim.characters.get(civ.chiefId);
+    const trait = chief?.trait ?? 'wise';
+    if (trait === 'foolish') return this.rng.pick(options);
+    const want = new Set<Lane>(LEANS[trait]);
+    if (trait === 'wise') for (const l of this.lacks(civ)) want.add(l);
+    // Score: what it leans toward, then cheaper first, a little chance to break ties.
+    let best: TechId | null = null;
+    let bestScore = -Infinity;
+    for (const id of options) {
+      const t = tech(id);
+      const score = (want.has(t.lane) ? 100 : 0) - this.cost(id) / 10 + this.rng.next() * 8;
+      if (score > bestScore) {
+        bestScore = score;
+        best = id;
+      }
+    }
+    return best;
+  }
+
+  /** What a nation is short of, for a wise chief. */
+  private lacks(civ: Civ): Lane[] {
+    const out: Lane[] = [];
+    const vs = this.sim.villagesOf(civ.id);
+    if (vs.some((v) => v.surplus < 0 || v.food <= 0)) out.push('food', 'animals');
+    if (this.sim.war.enemyOf(civ.id) !== null) out.push('war', 'defense');
+    if (vs.every((v) => v.coins < 50)) out.push('wealth');
+    if (out.length === 0) out.push('stone', 'metal');
+    return out;
+  }
+
+  /** A captured nation's learning lives on in those who took it: nothing to do. When a nation ends, forget it. */
+  forgetCiv(civId: number): void {
+    this.research.delete(civId);
+  }
+}

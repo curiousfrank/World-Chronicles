@@ -155,7 +155,9 @@ export class ResourceSystem {
     this.crews.set(v.id, crew);
     if (people <= 0) return;
 
-    const sites = this.depositsOf(v).filter((d) => v.store[d.kind] < this.cap(v, d.kind));
+    // Quarrying takes Masonry, digging for metal takes Mining.
+    const tech = this.sim.tech;
+    const sites = this.depositsOf(v).filter((d) => v.store[d.kind] < this.cap(v, d.kind) && tech.knows(v.civId, d.kind === 'stone' ? 'masonry' : 'mining'));
     // Woodcutters keep cutting even with a full store (it is never wasted for long: huts use it).
     const forest = this.forestOf(v);
     // Wood takes the biggest share; each deposit gets an equal part of the rest.

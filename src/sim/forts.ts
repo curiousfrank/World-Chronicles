@@ -157,10 +157,15 @@ export class FortSystem {
     for (const v of sim.villages) {
       const civ = sim.civ(v.civId);
       const age = (sim.tick - v.foundedTick) / CONFIG.time.ticksPerYear;
-      const level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears ? 2 : v.huts >= f.palisadeHuts ? 1 : 0;
-      const towers = level > 0 && v.huts >= f.towerHuts;
-      const keep = level === 2 && civ?.capitalId === v.id && v.huts >= f.keepHuts;
       const old = this.works.get(v.id);
+      const tech = sim.tech;
+      // Stone walls need the Stone Walls technology and stone in the store; a keep needs Castles, stone and iron.
+      const hadStone = (old?.level ?? 0) >= 2;
+      const canStone = hadStone || (tech.knows(v.civId, 'stoneWalls') && v.store.stone >= f.stoneWallStone);
+      const level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears && canStone ? 2 : v.huts >= f.palisadeHuts ? 1 : 0;
+      const towers = level > 0 && v.huts >= f.towerHuts;
+      const canKeep = !!old?.keep || (tech.knows(v.civId, 'castles') && v.store.stone >= f.keepStone && v.store.iron >= f.keepIron);
+      const keep = level === 2 && civ?.capitalId === v.id && v.huts >= f.keepHuts && canKeep;
       const besieged = sim.war.besieged(v);
       if (level === 0) {
         if (old) {
@@ -180,6 +185,12 @@ export class FortSystem {
       };
       this.works.set(v.id, now);
       changed = true;
+      // Pay for new stone works out of the store.
+      if (now.level === 2 && !hadStone) v.store.stone -= f.stoneWallStone;
+      if (now.keep && !old?.keep) {
+        v.store.stone -= f.keepStone;
+        v.store.iron -= f.keepIron;
+      }
       const what = !old ? 'palisade' : now.level > old.level ? 'stoneWalls' : now.keep && !old.keep ? 'keep' : null;
       // Only the bigger works make the Chronicle: a capital's first palisade, stone walls, a keep.
       const worthTelling = what === 'stoneWalls' || what === 'keep' || (what === 'palisade' && civ?.capitalId === v.id);

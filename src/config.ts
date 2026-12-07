@@ -70,6 +70,30 @@ export const CONFIG = {
     drawnPerHerd: 8, // most animals drawn for one herd (drawing only)
   },
 
+  // Capitals and villages grow at different speeds.
+  growth: {
+    capitalFactor: 1.5, // the capital grows and builds this much faster
+    newVillageFactor: 0.5, // a new village starts at this speed...
+    villageCatchUpYears: 60, // ...and reaches normal speed after this many years
+  },
+
+  // Technology.
+  tech: {
+    pointsPerPerson: 0.025, // research points a person earns a year
+    costByAge: [50, 220, 600, 1400], // points to learn a technology of each age
+    traitFactor: { wise: 1.35, foolish: 0.7, kind: 1, cruel: 1, brave: 1 } as Record<string, number>,
+    wiseHeroBonus: 0.1,
+    farmingBonus: 0.2, // Farming: this much more food from the land
+    potteryStoredYears: 1, // Pottery: food keeps this many years longer
+    fishersShare: 0.04, // Fishing: share of a coastal village's people who fish...
+    fishPerFisher: 3, // ...and the food each brings in a year
+    currencyBonus: 0.3, // Currency: this much more coin from crafts and trade
+    bronzeDamage: 1, // Bronze Working: extra damage per blow
+    bronzeHp: 1, // ...and armour
+    ironDamage: 2, // Iron Working (replaces bronze)
+    ironHp: 3,
+  },
+
   // Money and trade.
   trade: {
     coinsPerPersonPerYear: 0.4, // crafts and small trades in town
@@ -181,9 +205,9 @@ export const CONFIG = {
     housingFullShare: 0.8, // and at least this full
     minPopulationToSend: 40, // never send settlers from a village smaller than this
     cooldownYears: 8, // a village waits this long between sending settlers
-    minDistance: 6, // settlers look for land this far away ...
-    maxDistance: 15, // ... up to this far, on foot
-    maxWalkTicks: 48, // settlers give up and go home after this many months
+    minDistance: 16, // settlers look for land at least this far from any village, so towns have room to grow ...
+    maxDistance: 28, // ... up to this far, on foot
+    maxWalkTicks: 64, // settlers give up and go home after this many months
     maxVillagesPerCiv: 6,
     maxVillagesInWorld: 30,
   },
@@ -203,8 +227,8 @@ export const CONFIG = {
 
     soldierShare: 0.15, // share of a village's people who go to war
     minVillageToRaise: 25, // smaller villages send no soldiers
-    maxSoldiersPerCiv: 120,
-    maxSoldiersInWorld: 500,
+    maxSoldiersPerCiv: 180,
+    maxSoldiersInWorld: 600,
 
     soldierHp: 8,
     hitChance: 0.5,
@@ -342,6 +366,9 @@ export const CONFIG = {
     stoneHuts: 60, // ...and replaces it with stone walls, once also this old:
     stoneAgeYears: 50,
     keepHuts: 90, // a capital this big builds a stone keep
+    stoneWallStone: 80, // stone a town uses to build its stone walls (needs Stone Walls)
+    keepStone: 120, // ...and a keep (needs Castles)
+    keepIron: 20,
     palisadeHp: 40, // blows a stretch of palisade can take
     stoneHp: 160, // ...and of stone wall
     gateShare: 0.6, // gates are weaker than walls

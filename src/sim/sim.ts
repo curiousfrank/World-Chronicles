@@ -11,6 +11,7 @@ import { WarSystem } from './war';
 import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
 import { AnimalSystem } from './animals';
+import { TechSystem, type TechId } from './tech';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
 export interface Point {
@@ -165,6 +166,7 @@ export type SimEvent =
   | { kind: 'tradeBegan'; tick: number; fromName: string; toName: string; ware: string; sameCiv: boolean }
   | { kind: 'caravanRobbed'; tick: number; victim: string; robber: string; tax: boolean; coins: number; ware: string | null; amount: number }
   | { kind: 'herdHuntedOut'; tick: number; villageName: string; animal: string }
+  | { kind: 'techLearned'; tick: number; civName: string; tech: TechId; chiefName: string; newAge: string | null }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
 
 export function snap(c: Character): CharSnap {
@@ -186,6 +188,7 @@ export class Sim {
   readonly resources: ResourceSystem;
   readonly trade: TradeSystem;
   readonly animals: AnimalSystem;
+  readonly tech: TechSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -213,6 +216,7 @@ export class Sim {
     this.resources = new ResourceSystem(this, seed);
     this.trade = new TradeSystem(this);
     this.animals = new AnimalSystem(this, seed);
+    this.tech = new TechSystem(this, seed);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -303,6 +307,7 @@ export class Sim {
       this.yearlyExpansion();
       this.resources.yearly();
       this.animals.yearly();
+      this.tech.yearly();
       this.trade.yearly();
       this.forts.yearly();
       this.war.yearly();
@@ -373,14 +378,34 @@ export class Sim {
     return civ ? this.char(civ.chiefId) : null;
   }
 
+  /**
+   * How fast a village grows and builds, relative to normal: the capital, with
+   * the nation's wealth behind it, grows fastest; a young village grows slowly
+   * at first and catches up as it becomes a town.
+   */
+  growthFactor(v: Village): number {
+    const g = CONFIG.growth;
+    if (this.civ(v.civId)?.capitalId === v.id) return g.capitalFactor;
+    const age = (this.tick - v.foundedTick) / CONFIG.time.ticksPerYear;
+    return g.newVillageFactor + (1 - g.newVillageFactor) * Math.min(1, age / g.villageCatchUpYears);
+  }
+
+  /** Years of food a village can keep: more once it has pots to keep it in. */
+  storedYears(v: Village): number {
+    return CONFIG.economy.maxStoredYears + (this.tech.knows(v.civId, 'pottery') ? CONFIG.tech.potteryStoredYears : 0);
+  }
+
   /** Food a village makes per year right now. */
   foodProduced(v: Village): number {
     const e = CONFIG.economy;
     const workers = v.population * e.workingShare;
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food;
-    // Fields and gathering, plus what the hunters bring in.
-    return Math.min(v.landFood * factor, workers * e.foodPerWorker * factor) + this.animals.hunt(v).food;
+    const t = CONFIG.tech;
+    const farming = this.tech.knows(v.civId, 'farming') ? 1 + t.farmingBonus : 1;
+    // Fields and gathering, plus what the hunters and fishers bring in.
+    const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, 2) ? v.population * t.fishersShare * t.fishPerFisher : 0;
+    return Math.min(v.landFood * factor * farming, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food + fish;
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */
@@ -395,7 +420,7 @@ export class Sim {
     const eaten = v.population * e.foodEatenPerPerson;
     v.surplus = produced - eaten;
     // Stores are capped, but a gift of food from the gods is never thrown away.
-    const cap = v.population * e.foodEatenPerPerson * e.maxStoredYears;
+    const cap = v.population * e.foodEatenPerPerson * this.storedYears(v);
     v.food = v.surplus > 0 ? Math.min(v.food + v.surplus / months, Math.max(cap, v.food)) : v.food + v.surplus / months;
 
     // Famine: when stores run out, some of the unfed die.
@@ -410,7 +435,7 @@ export class Sim {
 
     // Growth: only with food to spare and room in the huts.
     if (v.surplus > eaten * e.growthNeedsSurplusShare && v.food > 0 && v.population < this.housing(v)) {
-      v.birthProgress += (v.population * e.growthPerYear) / months;
+      v.birthProgress += (v.population * e.growthPerYear * this.growthFactor(v)) / months;
       const births = Math.min(Math.floor(v.birthProgress), this.housing(v) - v.population);
       if (births > 0) {
         v.population += births;
@@ -429,7 +454,7 @@ export class Sim {
     if (crowded || (nearlyFull && v.surplus > 0 && v.food > 0)) {
       // Without wood for beams, building goes at half speed.
       const wood = v.store.wood >= h.woodPerHut;
-      v.buildProgress += v.population * h.builderShare * (wood ? 1 : 0.5);
+      v.buildProgress += v.population * h.builderShare * (wood ? 1 : 0.5) * this.growthFactor(v);
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
         if (wood) v.store.wood -= h.woodPerHut;
