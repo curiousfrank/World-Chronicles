@@ -111,6 +111,48 @@ const SHINGLE = rgb('#8a5236');
 const SHINGLE_DARK = rgb('#6f3f2a');
 const HIT_RED = rgb('#ff2a1a');
 
+/** "King Orra" or "Queen Orra". */
+function ruler(c: { name: string; sex: string }): string {
+  return `${c.sex === 'f' ? 'Queen' : 'King'} ${c.name}`;
+}
+
+/** A five-pointed gold star, centred at (x, y), of radius r. */
+function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number): void {
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rr = i % 2 ? r * 0.45 : r;
+    ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+  ctx.stroke();
+  ctx.fillStyle = '#ffcc33';
+  ctx.fill();
+}
+
+/** A little three-pointed crown, centred at (x, y), w wide. */
+function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color: string): void {
+  const h = w * 0.8;
+  const l = x - w / 2;
+  const t = y - h / 2;
+  ctx.beginPath();
+  ctx.moveTo(l, t + h);
+  ctx.lineTo(l, t + h * 0.2);
+  ctx.lineTo(l + w * 0.25, t + h * 0.55);
+  ctx.lineTo(x, t);
+  ctx.lineTo(l + w * 0.75, t + h * 0.55);
+  ctx.lineTo(l + w, t + h * 0.2);
+  ctx.lineTo(l + w, t + h);
+  ctx.closePath();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+  ctx.stroke();
+  ctx.fillStyle = color;
+  ctx.fill();
+}
+
 export class Renderer3D {
   private overlay: CanvasRenderingContext2D;
   private gl: THREE.WebGLRenderer;
@@ -147,7 +189,7 @@ export class Renderer3D {
   /** Where each hero in the field was drawn, in world tiles, for clicking. */
   readonly heroSpots = new Map<number, { x: number; y: number }>();
   /** Chiefs and heroes in the field this frame, for name tags. */
-  private leaderTags: { x: number; y: number; h: number; text: string }[] = [];
+  private leaderTags: { x: number; y: number; h: number; text: string; crown?: 'gold' | 'silver' }[] = [];
   brush: { x: number; y: number; r: number; color: string } | null = null;
   tickFraction = 0;
   /** Month of the year (0-11) being drawn. */
@@ -1518,17 +1560,20 @@ export class Renderer3D {
   }
 
   private addChiefs(sim: Sim): void {
-    const add = (key: string, cx: number, cy: number, color: string, spread: number, chiefId: number) => {
+    const add = (key: string, cx: number, cy: number, color: string, spread: number, chiefId: number, tag: string, crown?: 'gold' | 'silver') => {
       const [w] = this.people.walkers(key, 1, spread);
       const x = cx + w.ox;
       const y = cy + w.oy;
       this.chiefSpots.set(chiefId, { x, y });
       if (!this.onScreen(x, y)) return;
       const g = this.groundAt(x, y);
-      const s = this.figSize('chief');
+      const heir = crown === 'silver';
+      const s = this.figSize('chief') * (heir ? 0.85 : 1);
+      this.leaderTags.push({ x, y, h: g + s * (heir ? 1.3 : 1.9), text: tag, crown });
       const yaw = this.yawFor(w, w.tx - w.ox, w.ty - w.oy);
       const cap = sim.villages.find((v) => v.x + 0.5 === cx && v.y + 0.5 === cy);
       addFigure(this.cubes, x, g, y, yaw, s, color, { role: 'chief', moving: this.walkSpeed > 0, phase: performance.now() / 160, face: this.moodFace(cap ? cap.mood : 50) });
+      if (heir) return;
       // A gold square at the chief's feet, to find them in a crowd.
       const r = s * 0.45;
       const t = s * 0.07;
@@ -1541,9 +1586,16 @@ export class Renderer3D {
     for (const civ of sim.livingCivs()) {
       if (inField.has(civ.chiefId)) continue; // drawn with the army
       const cap = sim.village(civ.capitalId);
-      if (cap) add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.45, civ.chiefId);
+      if (!cap) continue;
+      add('c' + civ.id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.45, civ.chiefId, ruler(sim.char(civ.chiefId)), 'gold');
+      // The royal children walk about the capital too.
+      for (const id of civ.heirIds) {
+        const h = sim.char(id);
+        if (!h.alive) continue;
+        add('h' + id, cap.x + 0.5, cap.y + 0.5, civ.color, 0.6, id, `${h.sex === 'f' ? 'Princess' : 'Prince'} ${h.name}`, 'silver');
+      }
     }
-    for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId);
+    for (const b of sim.bands) if (b.civId === null) add('bc' + b.id, b.x, b.y, BAND_COLOR, 0.3, b.chiefId, `Chief ${sim.char(b.chiefId).name}`);
   }
 
   /** Soldiers reeling from a blow: when it started (seconds) and which way they fly. */
@@ -1744,7 +1796,7 @@ export class Renderer3D {
         this.glow.box(x - r, g + 0.02, y, t, 0.03, r * 2, GOLD);
         this.glow.box(x + r, g + 0.02, y, t, 0.03, r * 2, GOLD);
         const ch = sim.char(so.charId);
-        this.leaderTags.push({ x, y, h: g + s * 1.5, text: so.leader === 'chief' ? `Chief ${ch.name}` : `${ch.name} the hero` });
+        this.leaderTags.push(so.leader === 'chief' ? { x, y, h: g + s * 1.5, text: ruler(ch), crown: 'gold' } : { x, y, h: g + s * 1.5, text: `${ch.name} the hero` });
       }
       if (flash > 0) {
         this.cubes.tint = HIT_RED;
@@ -1813,6 +1865,8 @@ export class Renderer3D {
       ctx.strokeText(text, c.x, c.y - 4);
       ctx.fillStyle = '#fff';
       ctx.fillText(text, c.x, c.y - 4);
+      // A gold star before the name of each capital.
+      if (isCapital) drawStar(ctx, c.x - ctx.measureText(text).width / 2 - fontPx * 0.65, c.y - 4 - fontPx * 0.45, fontPx * 0.5);
     }
 
     // Name tags over chiefs and heroes in the field.
@@ -1825,8 +1879,9 @@ export class Renderer3D {
         ctx.lineWidth = 3;
         ctx.strokeStyle = 'rgba(0,0,0,0.75)';
         ctx.strokeText(t.text, p.x, p.y);
-        ctx.fillStyle = '#ffd34d';
+        ctx.fillStyle = t.crown === 'silver' ? '#e4e8ee' : '#ffd34d';
         ctx.fillText(t.text, p.x, p.y);
+        if (t.crown) drawCrown(ctx, p.x - ctx.measureText(t.text).width / 2 - 11, p.y - 7, 8, t.crown === 'gold' ? '#ffcc33' : '#d6dbe3');
       }
     }
 

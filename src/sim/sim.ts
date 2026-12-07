@@ -7,10 +7,11 @@ import { generateWorld, tileAt, walkable, type World } from './world';
 import { TILE_NAMES } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
-import { WarSystem } from './war';
+import { WarSystem, pairKey } from './war';
 import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
 import { AnimalSystem } from './animals';
+import { LoyaltySystem } from './loyalty';
 import { GovernorSystem } from './governors';
 import { BuildingSystem } from './buildings';
 import { TechSystem, type TechId } from './tech';
@@ -41,6 +42,8 @@ export interface Character {
   kills?: number;
   /** Set for heroes: the people they are a hero of. */
   heroOf?: number;
+  /** Heirs: standing won with the villages and in war (0 to 100). */
+  renown?: number;
 }
 
 export interface Band {
@@ -172,6 +175,8 @@ export type SimEvent =
   | { kind: 'herdHuntedOut'; tick: number; villageName: string; animal: string }
   | { kind: 'techLearned'; tick: number; civName: string; tech: TechId; chiefName: string; newAge: string | null }
   | { kind: 'governorFell'; tick: number; villageName: string; governor: CharSnap; how: string }
+  | { kind: 'villageRevolted'; tick: number; villageName: string; oldCiv: string; newCiv: string; leader: CharSnap; wasGovernor: boolean }
+  | { kind: 'civilWar'; tick: number; oldCiv: string; newCiv: string; king: CharSnap; claimant: CharSnap; seat: string; villages: number }
   | { kind: 'buildingBuilt'; tick: number; villageName: string; building: string }
   | { kind: 'herdTamed'; tick: number; villageName: string; animal: string }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
@@ -197,6 +202,7 @@ export class Sim {
   readonly animals: AnimalSystem;
   readonly tech: TechSystem;
   readonly governors: GovernorSystem;
+  readonly loyalty: LoyaltySystem;
   readonly buildings: BuildingSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
@@ -227,6 +233,7 @@ export class Sim {
     this.animals = new AnimalSystem(this, seed);
     this.tech = new TechSystem(this, seed);
     this.governors = new GovernorSystem(this);
+    this.loyalty = new LoyaltySystem(this);
     this.buildings = new BuildingSystem(this);
   }
 
@@ -316,6 +323,7 @@ export class Sim {
       for (const v of this.villages) v.deathsThisYear = 0;
       this.yearlyCharacters();
       this.governors.yearly();
+      this.loyalty.yearly();
       this.migrate();
       this.buildings.yearly();
       this.yearlyExpansion();
@@ -563,6 +571,7 @@ export class Sim {
     this.trade.forgetVillage(v.id);
     this.animals.forgetVillage(v.id);
     this.governors.forgetVillage(v.id);
+    this.loyalty.forgetVillage(v.id);
     this.buildings.forgetVillage(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
@@ -674,6 +683,48 @@ export class Sim {
       relation,
       newDynasty,
     });
+    // A rival heir may not accept it.
+    if (adults.length > 1) this.loyalty.succession(civ, successor, adults.slice(1));
+  }
+
+  /** A village leaves its people and becomes the capital of a new one, under a leader of its own. */
+  breakAway(v: Village, from: Civ, leader: Character): Civ {
+    const colors = CONFIG.villages.colors;
+    leader.alive = true;
+    leader.renown = undefined;
+    const civ: Civ = {
+      id: this.nextId++,
+      name: v.name,
+      color: colors[this.colorIndex++ % colors.length],
+      capitalId: v.id,
+      chiefId: leader.id,
+      heirIds: [],
+      alive: true,
+      foundedTick: this.tick,
+      chiefCount: 1,
+      villagesFounded: 0,
+      heroIds: [],
+      treasury: 0,
+    };
+    this.civs.push(civ);
+    // They know the old kingdom well, and what it knows they know.
+    this.metPairs.add(pairKey(civ.id, from.id));
+    for (const k of [...this.metPairs]) {
+      const [a, b] = k.split('-').map(Number);
+      if (a === from.id && b !== civ.id) this.metPairs.add(pairKey(civ.id, b));
+      if (b === from.id && a !== civ.id) this.metPairs.add(pairKey(civ.id, a));
+    }
+    this.tech.inherit(civ.id, from.id);
+    this.changeHands(v, civ);
+    return civ;
+  }
+
+  /** A village now belongs to another people (by revolt or following a claimant). */
+  changeHands(v: Village, to: Civ): void {
+    v.civId = to.id;
+    v.color = to.color;
+    this.claimVersion++;
+    this.forts.refresh();
   }
 
   // ---------------------------------------------------------------- bands

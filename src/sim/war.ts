@@ -77,6 +77,8 @@ export interface War {
   assaultMonths: number;
   /** Siege engines already written in the Chronicle in this war. */
   told: string[];
+  /** The attackers gather at their capital until this tick, then march together. */
+  marchTick: number;
 }
 
 /** An arrow loosed this month, for drawing its flight. */
@@ -241,9 +243,18 @@ export class WarSystem {
     return { chance: Math.max(0, chance), cause };
   }
 
-  private declare(attacker: Civ, defender: Civ, cause: string): void {
+  /** War that doesn't wait on the usual reasons: a rebellion to put down, or a civil war. Any war either side is in ends first. */
+  declareWar(attacker: Civ, defender: Civ, cause: string, target: Village | null): void {
+    for (const war of this.wars) {
+      if (war.over) continue;
+      if ([war.attackerId, war.defenderId].some((id) => id === attacker.id || id === defender.id)) this.endWar(war, 'truce');
+    }
+    this.declare(attacker, defender, cause, target);
+  }
+
+  private declare(attacker: Civ, defender: Civ, cause: string, aim: Village | null = null): void {
     const sim = this.sim;
-    const target = this.pickTarget(attacker, defender);
+    const target = aim ?? this.pickTarget(attacker, defender);
     if (!target) return;
     const war: War = {
       id: this.nextId++,
@@ -260,6 +271,7 @@ export class WarSystem {
       breached: [],
       assaultMonths: 0,
       told: [],
+      marchTick: sim.tick + this.musterMonths(attacker),
     };
     this.wars.push(war);
     sim.emit({
@@ -276,6 +288,23 @@ export class WarSystem {
     this.raise(war, defender.id);
     this.callLeaders(war, attacker);
     this.callLeaders(war, defender);
+  }
+
+  /**
+   * Months the attackers spend gathering at the capital: long enough for the farthest
+   * village's men to walk there, though a brave or cruel chief sets out sooner.
+   */
+  private musterMonths(civ: Civ): number {
+    const w = CONFIG.war;
+    const capital = this.sim.village(civ.capitalId);
+    if (!capital) return 0;
+    let far = 0;
+    for (const v of this.sim.villagesOf(civ.id)) if (v.population >= w.minVillageToRaise) far = Math.max(far, Math.hypot(v.x - capital.x, v.y - capital.y));
+    const perMonth = w.moveTilesPerSubstep * w.marchPace * w.substepsPerTick;
+    let months = Math.ceil((far * 1.3) / perMonth);
+    const chief = this.sim.characters.get(civ.chiefId);
+    if (chief && (chief.trait === 'brave' || chief.trait === 'cruel')) months = Math.ceil(months / 2);
+    return Math.min(w.musterMaxMonths, months);
   }
 
   /** The enemy village closest to the attacker's own villages. */
@@ -303,7 +332,9 @@ export class WarSystem {
     for (const v of sim.villagesOf(civId)) {
       if (v.population < w.minVillageToRaise) continue;
       const already = this.soldiers.filter((s) => s.homeId === v.id).length;
-      let want = Math.floor(v.population * w.soldierShare) - already;
+      // A disloyal village sends fewer men, or none; and every man taken costs the crown some loyalty.
+      let want = Math.floor(v.population * w.soldierShare * sim.loyalty.compliance(v)) - already;
+      if (want > 0) sim.loyalty.conscripted(v, want);
       while (want-- > 0) {
         if (this.soldiersOf(civId).length >= w.maxSoldiersPerCiv) return;
         if (this.soldiers.length >= w.maxSoldiersInWorld) return;
@@ -617,6 +648,22 @@ export class WarSystem {
       }
       this.marchTo(s, home);
       return;
+    }
+
+    // Mustering: the attackers gather at their capital before setting out together.
+    if (war && s.civId === war.attackerId && sim.tick < war.marchTick) {
+      const seat = sim.village(sim.civ(s.civId)?.capitalId ?? -1);
+      if (seat) {
+        const d = Math.hypot(seat.x + 0.5 - s.x, seat.y + 0.5 - s.y);
+        if (d < 2.5) {
+          s.state = 'guard';
+          if (sim.rng.chance(0.1)) this.moveToward(s, seat.x + 0.5 + (sim.rng.next() - 0.5) * 3.5, seat.y + 0.5 + (sim.rng.next() - 0.5) * 3.5);
+        } else {
+          s.state = 'march';
+          this.marchTo(s, seat);
+        }
+        return;
+      }
     }
 
     const dGoal = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
@@ -1203,6 +1250,7 @@ export class WarSystem {
     // The village changes hands, and the walls are redrawn around both peoples' towns.
     v.civId = winner.id;
     v.color = winner.color;
+    sim.loyalty.captured(v);
     sim.claimVersion++;
     sim.forts.refresh();
     // Soldiers who called it home now belong to nowhere: send them to their nearest village.

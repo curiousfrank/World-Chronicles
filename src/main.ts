@@ -209,6 +209,10 @@ function showChief(id: number): void {
   ];
   if (!ch.alive) rows.unshift({ label: 'Status', value: 'Dead' });
   if (civ) rows.unshift({ label: isChief ? 'Chief of' : 'Heir of', value: civ.name });
+  if (civ && !isChief && ch.age >= CONFIG.chiefs.adultAge) {
+    const r = Math.round(ch.renown ?? 0);
+    rows.push({ label: 'Renown', value: `${r} of 100${r >= 50 ? ', a name in every village' : r >= 20 ? ', known in the villages' : ''}` });
+  }
   const governs = ch.alive ? sim.governors.villageOf(id) : null;
   if (governs) {
     const g = sim.governors.of(governs)!;
@@ -320,10 +324,22 @@ function storeRows(v: Village): { label: string; value: string }[] {
     { label: 'Store', value: parts.join(', ') },
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
     { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },
+    loyaltyRow(v),
     buildingsRow(v),
     pastureRow(v),
     huntRow(v),
   ];
+}
+
+/** How loyal the village is to its capital, and why. */
+function loyaltyRow(v: Village): { label: string; value: string } {
+  const civ = sim.civ(v.civId);
+  if (!civ || civ.capitalId === v.id) return { label: 'Loyalty', value: 'the seat of the crown' };
+  const l = Math.round(sim.loyalty.of(v));
+  const t = sim.loyalty.target(v);
+  const word = l >= 70 ? 'loyal' : l >= 45 ? 'content' : l >= 20 ? 'restless: holding back taxes and men' : 'on the brink of revolt';
+  const trend = t.value > l + 3 ? ', warming' : t.value < l - 3 ? ', cooling' : '';
+  return { label: 'Loyalty', value: `${l} of 100, ${word}${trend}${t.reasons.length ? ` (${t.reasons.join(', ')})` : ''}` };
 }
 
 /** The herds a village keeps, and whether its people have wool for clothes. */

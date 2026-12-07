@@ -109,7 +109,9 @@ export class Chronicle {
           this.add(year, e.kind, this.pick(BORDERS_MET, e));
           break;
         case 'warDeclared':
-          this.add(year, e.kind, this.pick(WAR_DECLARED, e));
+          if (e.cause === 'rebellion') this.add(year, e.kind, `${full(e.attackerChief)} of ${e.attacker} sent warriors to bring ${e.target} back under the crown.`);
+          else if (e.cause === 'civil war') this.add(year, e.kind, `${full(e.attackerChief)} marched on ${e.target} to take the throne of ${e.defender}.`);
+          else this.add(year, e.kind, this.pick(WAR_DECLARED, e));
           break;
         case 'battle':
           this.add(year, e.kind, this.pick(BATTLE, e));
@@ -159,6 +161,14 @@ export class Chronicle {
           break;
         case 'herdTamed':
           this.add(year, e.kind, `The people of ${e.villageName} fenced a pasture and tamed a herd of ${HERD_WORD[e.animal]}.`);
+          break;
+        case 'villageRevolted':
+          this.add(year, e.kind, e.wasGovernor
+            ? `${e.villageName} would bear ${e.oldCiv} no longer. Its governor ${full(e.leader)} threw off the crown and ruled it as a people of its own.`
+            : `${e.villageName} rose up against ${e.oldCiv}, and ${full(e.leader)} was chosen to lead it as a people of its own.`);
+          break;
+        case 'civilWar':
+          this.add(year, e.kind, `${full(e.claimant)} would not bow to ${full(e.king)}. ${e.villages === 1 ? `${e.seat} took the claimant's side` : `${e.villages} villages took the claimant's side, with ${e.seat} at their head`}, and civil war tore ${e.oldCiv} apart.`);
           break;
         case 'governorFell':
           this.add(year, e.kind, `When ${e.villageName} fell, its governor ${full(e.governor)} was ${e.how}.`);

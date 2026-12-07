@@ -127,7 +127,8 @@ export class TradeSystem {
       if (!capital) continue;
       const rate = this.taxRate(civ);
       for (const v of this.sim.villagesOf(civ.id)) {
-        const raised = v.coins * rate;
+        // A disloyal village holds back some or all of what it owes.
+        const raised = v.coins * rate * (v === capital ? 1 : this.sim.loyalty.compliance(v));
         if (raised < 1) continue;
         v.coins -= raised;
         // The governor takes a cut on the way.

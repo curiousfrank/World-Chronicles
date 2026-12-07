@@ -104,6 +104,12 @@ export class TechSystem {
     return r;
   }
 
+  /** A people that breaks away keeps all it knew. */
+  inherit(civId: number, fromId: number): void {
+    const from = this.of(fromId);
+    this.research.set(civId, { known: new Set(from.known), current: null, progress: 0, rate: 0 });
+  }
+
   knows(civId: number, id: TechId): boolean {
     return this.of(civId).known.has(id);
   }

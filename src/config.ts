@@ -79,6 +79,37 @@ export const CONFIG = {
   },
 
   // Governors of villages (the chief rules the capital in person).
+  loyalty: {
+    start: 65, // a new village's loyalty to its capital
+    base: 62, // what loyalty drifts toward before anything else counts
+    changePerYear: 0.15, // share of the gap to its target that loyalty closes each year
+    perTaxShare: 120, // loyalty lost for each whole share of taxes above the usual rate (gained below it)
+    perMoodPoint: 0.35, // a thriving village (mood above 50) is more loyal, a miserable one less
+    perLevyShare: 250, // loyalty lost for each whole share of the village's people taken as soldiers (fades)
+    levyMax: 35,
+    levyFadePerYear: 0.25,
+    governorByTrait: { kind: 6, cruel: -10, wise: 4, foolish: -4, brave: 1 } as Record<string, number>,
+    chiefByTrait: { kind: 5, cruel: -6, wise: 4, foolish: -3, brave: 1 } as Record<string, number>,
+    farFromTiles: 25, // villages further than this from the capital feel it less...
+    perFarTile: 0.3, // ...losing this much loyalty per tile beyond
+    farMax: 12,
+    afterCapture: 10, // a conquered village starts out this loyal to its new masters
+    assimilationYears: 40, // and feels foreign for this long, less each year
+    foreignPenalty: 30,
+    fullFrom: 45, // at or above this a village pays all its taxes and sends all its soldiers
+    refuseBelow: 20, // below this it sends nothing
+    revoltBelow: 22, // below this it is on the brink of revolt...
+    revoltAfterYears: 3, // ...and after this many years there...
+    revoltChancePerYear: 0.35, // ...may rise up each year
+    revoltMinPeople: 60,
+    // Heirs' renown, gained each year once grown.
+    renownByTrait: { kind: 3, cruel: 0.5, wise: 3, foolish: 0.5, brave: 1.5 } as Record<string, number>,
+    renownInWar: 0.5,
+    renownBraveInWar: 4,
+    claimRenownLead: 10, // a rival heir claims the throne with this much more renown than the new chief
+    backClaimantBelow: 50, // villages less loyal than this to the crown back the claimant...
+    backPerRenown: 0.3, // ...and more for a famous one
+  },
   governors: {
     startAge: [28, 50],
     chiefFamilyShare: 0.3, // chance a new governor is of the chief's own family
@@ -250,7 +281,7 @@ export const CONFIG = {
     settlers: 15, // people sent to found a new village
     surplusYearsNeeded: 3, // years in a row with spare food before sending settlers
     housingFullShare: 0.8, // and at least this full
-    minPopulationToSend: 40, // never send settlers from a village smaller than this
+    minPopulationToSend: 100, // never send settlers from a village smaller than this
     cooldownYears: 8, // a village waits this long between sending settlers
     minDistance: 16, // settlers look for land at least this far from any village, so towns have room to grow ...
     maxDistance: 28, // ... up to this far, on foot
@@ -282,6 +313,7 @@ export const CONFIG = {
     damage: [1, 3],
     substepsPerTick: 2, // soldiers act this many times per month
     moveTilesPerSubstep: 0.28,
+    musterMaxMonths: 8, // longest an army waits at the capital for the villages' men to come in
     marchPace: 2.5, // armies on the march between towns cover this many times the fighting pace (the world is big)
     sightTiles: 3, // soldiers charge enemies this close
     reachTiles: 0.45, // and strike when this close

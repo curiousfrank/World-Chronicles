@@ -79,6 +79,18 @@ export class GovernorSystem {
     }
   }
 
+  /** The village has gone over to another people, and its governor with it. */
+  transfer(v: Village, civId: number): void {
+    const g = this.byVillage.get(v.id);
+    if (!g) return;
+    const civ = this.sim.civ(civId);
+    if (civ && civ.capitalId === v.id) {
+      this.byVillage.delete(v.id);
+      return;
+    }
+    g.civId = civId;
+  }
+
   /** Take the governor's cut of a village's taxes; returns what is left for the capital. */
   skim(v: Village, due: number): number {
     const g = this.of(v);
@@ -88,9 +100,10 @@ export class GovernorSystem {
     return due - cut;
   }
 
-  forgetVillage(id: number): void {
+  /** The village is gone or lost; its governor with it, unless they live on (as a rebel leader, say). */
+  forgetVillage(id: number, keepAlive = false): void {
     const g = this.byVillage.get(id);
-    if (g) {
+    if (g && !keepAlive) {
       const p = this.sim.characters.get(g.charId);
       if (p) p.alive = false;
     }
