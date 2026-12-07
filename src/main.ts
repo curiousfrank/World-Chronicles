@@ -207,6 +207,13 @@ function showChief(id: number): void {
   ];
   if (!ch.alive) rows.unshift({ label: 'Status', value: 'Dead' });
   if (civ) rows.unshift({ label: isChief ? 'Chief of' : 'Heir of', value: civ.name });
+  const governs = ch.alive ? sim.governors.villageOf(id) : null;
+  if (governs) {
+    const g = sim.governors.of(governs)!;
+    rows.unshift({ label: 'Governor of', value: governs.name, onClick: () => (selection = { kind: 'village', id: governs.id }, updateInfo()) });
+    rows.push({ label: 'Rules by', value: GOVERNOR_WORD[ch.trait] });
+    if (g.purse >= 1) rows.push({ label: 'Own purse', value: `${Math.floor(g.purse)} coins` });
+  }
   if (isChief && ch.alive) {
     const leading = sim.war.soldiers.some((s) => s.charId === id && s.leader === 'chief');
     rows.push({ label: 'In battle', value: BATTLE_WORD[ch.trait] });
@@ -219,7 +226,7 @@ function showChief(id: number): void {
       rows.push({ label: i === 0 ? 'Heirs' : '', value: `${h.name} ${h.family}, ${h.age}`, onClick: () => (selection = { kind: 'chief', id: hid }, updateInfo()) });
     });
   }
-  info.show(`${isChief ? 'Chief ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
+  info.show(`${isChief ? 'Chief ' : governs ? 'Governor ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
 }
 
 const BATTLE_WORD: Record<string, string> = {
@@ -278,6 +285,7 @@ function updateInfo(): void {
     [
       { label: 'Civilization', value: civ ? `${civ.name}, ${sim.villagesOf(civ.id).length} village${sim.villagesOf(civ.id).length > 1 ? 's' : ''}` : '-' },
       chiefRow(v),
+      governorRow(v),
       { label: 'Population', value: String(v.population) },
       { label: 'Food', value: `${Math.floor(v.food)} (${v.surplus >= 0 ? '+' : ''}${v.surplus.toFixed(0)}/yr)` },
       { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
@@ -324,6 +332,22 @@ function knowledgeRows(v: Village): { label: string; value: string }[] {
     { label: 'Age', value: `${AGE_NAMES[sim.tech.age(civ.id)]}, ${r.known.size} of ${TECHS.length} technologies` },
     { label: 'Learning', value: learning },
   ];
+}
+
+const GOVERNOR_WORD: Record<string, string> = {
+  kind: 'Keeps the people content',
+  cruel: 'Works people hard, pockets taxes',
+  wise: 'Runs things well',
+  foolish: 'Wastes food and coin',
+  brave: 'Keeps good order',
+};
+
+function governorRow(v: Village): InfoRow {
+  const civ = sim.civ(v.civId);
+  if (civ?.capitalId === v.id) return { label: 'Ruled by', value: 'the chief in person' };
+  const p = sim.governors.person(v);
+  if (!p) return { label: 'Governor', value: 'none yet' };
+  return { label: 'Governor', value: `${p.name} the ${TRAIT_WORD[p.trait]}`, onClick: () => (selection = { kind: 'chief', id: p.id }, updateInfo()) };
 }
 
 function huntRow(v: Village): { label: string; value: string } {

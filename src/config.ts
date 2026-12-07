@@ -70,11 +70,25 @@ export const CONFIG = {
     drawnPerHerd: 8, // most animals drawn for one herd (drawing only)
   },
 
-  // Capitals and villages grow at different speeds.
-  growth: {
-    capitalFactor: 1.5, // the capital grows and builds this much faster
-    newVillageFactor: 0.5, // a new village starts at this speed...
-    villageCatchUpYears: 60, // ...and reaches normal speed after this many years
+  // Governors of villages (the chief rules the capital in person).
+  governors: {
+    startAge: [28, 50],
+    chiefFamilyShare: 0.3, // chance a new governor is of the chief's own family
+    // mood: added to the village's mood; food: added to its food factor; skim: share of taxes kept back.
+    byTrait: {
+      kind: { mood: 6, food: 0, skim: 0 },
+      cruel: { mood: -6, food: 0.06, skim: 0.15 },
+      wise: { mood: 2, food: 0.05, skim: 0 },
+      foolish: { mood: -2, food: -0.06, skim: 0.05 },
+      brave: { mood: 2, food: 0, skim: 0.02 },
+    } as Record<string, { mood: number; food: number; skim: number }>,
+  },
+
+  // People moving between villages of one nation.
+  migration: {
+    moodGap: 5, // people leave a village whose mood is this much below a better one nearby
+    sharePerYear: 0.03, // at most this share of its people move in a year
+    maxTiles: 40, // to a village of their own people at most this far away
   },
 
   // Technology.
@@ -143,12 +157,18 @@ export const CONFIG = {
     startingFoodPerPerson: 0.5, // food a new village starts with, per settler
     maxStoredYears: 2, // villages can store at most this many years of food
     growthPerYear: 0.03, // population growth with food and room to spare
+    birthsFullAtSurplus: 0.3, // births reach that rate when spare food is this share of what is eaten...
+    birthsMinFactor: 0.4, // ...are this share of it with just a little to spare...
+    birthsMaxFactor: 1.5, // ...and up to this much more when food is plentiful
     growthNeedsSurplusShare: 0.05, // grow only when food made beats food eaten by this share
     famineDeathShare: 0.5, // share of the unfed who die each month of famine
   },
 
   huts: {
     woodPerHut: 2, // wood a new hut uses; without it, huts go up at half speed
+    wagePerMonth: 0.5, // coins a hired builder is paid a month
+    spendSharePerMonth: 0.03, // a village spends at most this share of its purse a month on hired builders
+    maxHiredShare: 0.2, // and hires at most this share of its people again in builders
     peoplePerHut: 5,
     builderShare: 0.25, // share of people who build
     workMonthsPerHut: 10, // builder-months to put up one hut
@@ -162,6 +182,8 @@ export const CONFIG = {
     shortageMax: 40, // most mood hunger can take away
     deathPenaltyPerShare: 200, // mood lost per (deaths / population) this year
     changePerMonth: 0.15, // how quickly mood drifts toward its target (0-1)
+    wealthMoodPerCoin: 1.5, // mood gained per coin per person in the village (and the treasury, in the capital)
+    wealthMoodMax: 12,
   },
 
   chiefs: {

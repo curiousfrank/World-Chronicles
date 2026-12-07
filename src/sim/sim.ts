@@ -11,6 +11,7 @@ import { WarSystem } from './war';
 import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
 import { AnimalSystem } from './animals';
+import { GovernorSystem } from './governors';
 import { TechSystem, type TechId } from './tech';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
@@ -167,6 +168,7 @@ export type SimEvent =
   | { kind: 'caravanRobbed'; tick: number; victim: string; robber: string; tax: boolean; coins: number; ware: string | null; amount: number }
   | { kind: 'herdHuntedOut'; tick: number; villageName: string; animal: string }
   | { kind: 'techLearned'; tick: number; civName: string; tech: TechId; chiefName: string; newAge: string | null }
+  | { kind: 'governorFell'; tick: number; villageName: string; governor: CharSnap; how: string }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
 
 export function snap(c: Character): CharSnap {
@@ -189,6 +191,7 @@ export class Sim {
   readonly trade: TradeSystem;
   readonly animals: AnimalSystem;
   readonly tech: TechSystem;
+  readonly governors: GovernorSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -217,6 +220,7 @@ export class Sim {
     this.trade = new TradeSystem(this);
     this.animals = new AnimalSystem(this, seed);
     this.tech = new TechSystem(this, seed);
+    this.governors = new GovernorSystem(this);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -304,6 +308,8 @@ export class Sim {
       this.chronicle.endOfYear(this.year - 1, (id) => this.village(id)?.population ?? null);
       for (const v of this.villages) v.deathsThisYear = 0;
       this.yearlyCharacters();
+      this.governors.yearly();
+      this.migrate();
       this.yearlyExpansion();
       this.resources.yearly();
       this.animals.yearly();
@@ -362,6 +368,41 @@ export class Sim {
     return h;
   }
 
+  /**
+   * Once a year: people leave villages where life is worse for a better-off
+   * village of their own people with empty homes. Nobody is pushed: they go
+   * where there is food, room and a happier crowd, which is usually the
+   * capital, since the nation's treasury pays for its building.
+   */
+  private migrate(): void {
+    const m = CONFIG.migration;
+    for (const v of [...this.villages]) {
+      if (v.population < CONFIG.war.minVillageToRaise) continue;
+      let best: Village | null = null;
+      let bestGap = m.moodGap;
+      for (const o of this.villages) {
+        if (o === v || o.civId !== v.civId || o.surplus <= 0) continue;
+        if (this.housing(o) - o.population <= 0) continue;
+        if (Math.hypot(o.x - v.x, o.y - v.y) > m.maxTiles) continue;
+        const gap = o.mood - v.mood;
+        if (gap >= bestGap) {
+          bestGap = gap;
+          best = o;
+        }
+      }
+      if (!best) continue;
+      const n = Math.min(Math.floor(v.population * m.sharePerYear), this.housing(best) - best.population);
+      if (n <= 0) continue;
+      v.population -= n;
+      best.population += n;
+    }
+  }
+
+  /** A fresh family name, not yet used by anyone. */
+  newFamily(): string {
+    return makeFamilyName(this.rng, this.takenFamilies());
+  }
+
   takenFamilies(): Set<string> {
     const s = new Set<string>();
     for (const c of this.characters.values()) s.add(c.family);
@@ -378,18 +419,6 @@ export class Sim {
     return civ ? this.char(civ.chiefId) : null;
   }
 
-  /**
-   * How fast a village grows and builds, relative to normal: the capital, with
-   * the nation's wealth behind it, grows fastest; a young village grows slowly
-   * at first and catches up as it becomes a town.
-   */
-  growthFactor(v: Village): number {
-    const g = CONFIG.growth;
-    if (this.civ(v.civId)?.capitalId === v.id) return g.capitalFactor;
-    const age = (this.tick - v.foundedTick) / CONFIG.time.ticksPerYear;
-    return g.newVillageFactor + (1 - g.newVillageFactor) * Math.min(1, age / g.villageCatchUpYears);
-  }
-
   /** Years of food a village can keep: more once it has pots to keep it in. */
   storedYears(v: Village): number {
     return CONFIG.economy.maxStoredYears + (this.tech.knows(v.civId, 'pottery') ? CONFIG.tech.potteryStoredYears : 0);
@@ -400,7 +429,7 @@ export class Sim {
     const e = CONFIG.economy;
     const workers = v.population * e.workingShare;
     const chief = this.chiefOf(v);
-    const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food;
+    const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food;
     const t = CONFIG.tech;
     const farming = this.tech.knows(v.civId, 'farming') ? 1 + t.farmingBonus : 1;
     // Fields and gathering, plus what the hunters and fishers bring in.
@@ -435,7 +464,10 @@ export class Sim {
 
     // Growth: only with food to spare and room in the huts.
     if (v.surplus > eaten * e.growthNeedsSurplusShare && v.food > 0 && v.population < this.housing(v)) {
-      v.birthProgress += (v.population * e.growthPerYear * this.growthFactor(v)) / months;
+      // Better fed, more children: births follow the food to spare per person.
+      const spare = v.surplus / Math.max(1, eaten);
+      const fed = Math.max(e.birthsMinFactor, Math.min(e.birthsMaxFactor, spare / e.birthsFullAtSurplus));
+      v.birthProgress += (v.population * e.growthPerYear * fed) / months;
       const births = Math.min(Math.floor(v.birthProgress), this.housing(v) - v.population);
       if (births > 0) {
         v.population += births;
@@ -454,7 +486,18 @@ export class Sim {
     if (crowded || (nearlyFull && v.surplus > 0 && v.food > 0)) {
       // Without wood for beams, building goes at half speed.
       const wood = v.store.wood >= h.woodPerHut;
-      v.buildProgress += v.population * h.builderShare * (wood ? 1 : 0.5) * this.growthFactor(v);
+      // Coins hire extra builders: the village purse, and for the capital the nation's treasury too.
+      const civ = this.civ(v.civId);
+      const purse = civ?.capitalId === v.id ? v.coins + civ.treasury : v.coins;
+      const hired = Math.min(Math.floor(v.population * h.maxHiredShare), Math.floor((purse * h.spendSharePerMonth) / h.wagePerMonth));
+      if (hired > 0) {
+        let pay = hired * h.wagePerMonth;
+        const fromPurse = Math.min(v.coins, pay);
+        v.coins -= fromPurse;
+        pay -= fromPurse;
+        if (pay > 0 && civ) civ.treasury = Math.max(0, civ.treasury - pay);
+      }
+      v.buildProgress += (v.population * h.builderShare + hired) * (wood ? 1 : 0.5);
       if (v.buildProgress >= h.workMonthsPerHut) {
         v.buildProgress -= h.workMonthsPerHut;
         if (wood) v.store.wood -= h.woodPerHut;
@@ -475,6 +518,11 @@ export class Sim {
     const chief = this.chiefOf(v);
     if (chief) target += CONFIG.traits[chief.trait].moodBonus;
     target += this.heroEffects(v.civId).mood;
+    target += this.governors.effect(v).mood;
+    // Money in hand makes for good times: coins per person (the capital also has the treasury).
+    const civOf = this.civ(v.civId);
+    const wealth = v.coins + (civOf?.capitalId === v.id ? civOf.treasury : 0);
+    target += Math.min(m.wealthMoodMax, (wealth / Math.max(1, v.population)) * m.wealthMoodPerCoin);
     // Heavy taxes sour people; light ones please them a little.
     const civ = this.civ(v.civId);
     if (civ) target -= (this.trade.taxRate(civ) - CONFIG.trade.taxRate) * CONFIG.trade.taxMoodPerShare;
@@ -497,6 +545,7 @@ export class Sim {
     this.resources.forgetVillage(v.id);
     this.trade.forgetVillage(v.id);
     this.animals.forgetVillage(v.id);
+    this.governors.forgetVillage(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;

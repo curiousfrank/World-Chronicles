@@ -125,9 +125,11 @@ export class TradeSystem {
       if (!capital) continue;
       const rate = this.taxRate(civ);
       for (const v of this.sim.villagesOf(civ.id)) {
-        const due = v.coins * rate;
-        if (due < 1) continue;
-        v.coins -= due;
+        const raised = v.coins * rate;
+        if (raised < 1) continue;
+        v.coins -= raised;
+        // The governor takes a cut on the way.
+        const due = this.sim.governors.skim(v, raised);
         if (v === capital) {
           civ.treasury += due;
           continue;

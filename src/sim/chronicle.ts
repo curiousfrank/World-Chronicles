@@ -154,6 +154,9 @@ export class Chronicle {
         case 'depositSpent':
           if (e.ore !== 'stone') this.add(year, e.kind, this.pick(DEPOSIT_SPENT, e));
           break;
+        case 'governorFell':
+          this.add(year, e.kind, `When ${e.villageName} fell, its governor ${full(e.governor)} was ${e.how}.`);
+          break;
         case 'techLearned':
           this.add(year, e.kind, this.pick(TECH_LEARNED, e) + (e.newAge ? ` With it, ${e.civName} entered the ${e.newAge}.` : ''));
           break;
