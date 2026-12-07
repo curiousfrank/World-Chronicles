@@ -91,6 +91,83 @@ export function storeSpot(sim: Sim, v: Village): [number, number] {
   return [v.x + 0.5, v.y + 0.5];
 }
 
+/** Nearest grass tile (or, failing that, dry open ground) a little way out of town; -1 if none. */
+function nearGrass(sim: Sim, v: Village, beyond: number, skip: Set<number>, orDesert = false): number {
+  const W = sim.world.width;
+  let best = -1;
+  let bestD = Infinity;
+  for (const i of sim.claims.get(v.id) ?? []) {
+    const t = sim.world.tiles[i];
+    if (skip.has(i) || !(t === Tile.Grassland || (orDesert && t === Tile.Desert))) continue;
+    const d = Math.hypot((i % W) - v.x, Math.floor(i / W) - v.y);
+    if (d < beyond) continue;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  return best;
+}
+
+const fieldCache = new Map<number, { key: string; tiles: number[] }>();
+
+/** Farm field tiles: grass just outside town, more of them for a bigger village. */
+export function fieldTiles(sim: Sim, v: Village): number[] {
+  const spread = townSpread(sim, v);
+  const n = Math.min(12, 2 + Math.floor(v.population / 60));
+  const key = `${sim.claimVersion}|${Math.round(spread)}|${n}`;
+  const c = fieldCache.get(v.id);
+  if (c && c.key === key) return c.tiles;
+  const tiles: number[] = [];
+  const skip = new Set<number>();
+  // Keep the pasture's tile clear.
+  const p = pastureTile(sim, v);
+  if (p >= 0) skip.add(p);
+  for (let k = 0; k < n; k++) {
+    const i = nearGrass(sim, v, spread + 0.8, skip);
+    if (i < 0) break;
+    tiles.push(i);
+    skip.add(i);
+  }
+  fieldCache.set(v.id, { key, tiles });
+  return tiles;
+}
+
+function pastureTile(sim: Sim, v: Village): number {
+  // A little way past the houses; closer in, or on dry ground, if the land runs out.
+  const spread = townSpread(sim, v);
+  for (const beyond of [Math.max(spread + 2.5, 4), spread + 1.2]) {
+    const g = nearGrass(sim, v, beyond, new Set());
+    if (g >= 0) return g;
+    const d = nearGrass(sim, v, beyond, new Set(), true);
+    if (d >= 0) return d;
+  }
+  return -1;
+}
+
+/** Where a village pens its tamed herd. */
+export function pastureSpot(sim: Sim, v: Village): [number, number] | null {
+  const W = sim.world.width;
+  const i = pastureTile(sim, v);
+  return i >= 0 ? [(i % W) + 0.5, Math.floor(i / W) + 0.5] : null;
+}
+
 export function resetSites(): void {
+  fieldCache.clear();
   campCache.clear();
+}
+
+/** Spots by the square for the granary and the market: the street tiles next to it that the store yard doesn't use. */
+export function civicSpots(sim: Sim, v: Village): [number, number][] {
+  const [sx, sy] = storeSpot(sim, v);
+  const out: [number, number][] = [];
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+    const x = v.x + dx + 0.5;
+    const y = v.y + dy + 0.5;
+    if (x === sx && y === sy) continue;
+    if (!walkable(sim.world, v.x + dx, v.y + dy)) continue;
+    out.push([x, y]);
+    if (out.length === 2) break;
+  }
+  return out;
 }

@@ -12,6 +12,7 @@ import { CONFIG } from '../config';
 import { Rng } from './rng';
 import { Tile, isWalkable } from './tiles';
 import type { Sim, Village } from './sim';
+import { pastureSpot } from './sites';
 
 export type AnimalKind = 'deer' | 'boar' | 'cattle' | 'horse' | 'sheep';
 export const ANIMALS: AnimalKind[] = ['deer', 'boar', 'cattle', 'horse', 'sheep'];
@@ -28,6 +29,8 @@ export interface Herd {
   homeX: number;
   homeY: number;
   count: number;
+  /** The village whose pasture this herd lives in, or 0 for a wild herd. */
+  tamedBy: number;
 }
 
 export interface Hunt {
@@ -103,7 +106,7 @@ export class AnimalSystem {
   }
 
   private add(kind: AnimalKind, x: number, y: number, count: number): Herd {
-    const h: Herd = { id: this.nextId++, kind, x: x + 0.5, y: y + 0.5, prevX: x + 0.5, prevY: y + 0.5, homeX: x + 0.5, homeY: y + 0.5, count };
+    const h: Herd = { id: this.nextId++, kind, x: x + 0.5, y: y + 0.5, prevX: x + 0.5, prevY: y + 0.5, homeX: x + 0.5, homeY: y + 0.5, count, tamedBy: 0 };
     this.herds.push(h);
     return h;
   }
@@ -115,7 +118,7 @@ export class AnimalSystem {
   /** Herds within a village's hunting grounds. */
   herdsNear(v: Village): Herd[] {
     const r = v.claimRadius + CONFIG.animals.huntBeyondClaimTiles;
-    return this.herds.filter((h) => Math.hypot(h.x - v.x - 0.5, h.y - v.y - 0.5) <= r);
+    return this.herds.filter((h) => !h.tamedBy && Math.hypot(h.x - v.x - 0.5, h.y - v.y - 0.5) <= r);
   }
 
   /** Each month: herds drift about, and every village hunts. */
@@ -125,6 +128,20 @@ export class AnimalSystem {
       h.prevX = h.x;
       h.prevY = h.y;
       // Far from home (a young herd moving to new ground): walk straight there.
+      // Tamed herds stay in their pasture.
+      if (h.tamedBy) {
+        // The pasture moves out as the town grows; the herd goes with it.
+        const owner = this.sim.village(h.tamedBy);
+        const spot = owner ? pastureSpot(this.sim, owner) : null;
+        if (spot) {
+          h.homeX = spot[0];
+          h.homeY = spot[1];
+        }
+        const a2 = this.rng.next() * Math.PI * 2;
+        h.x = h.homeX + Math.cos(a2) * 0.25;
+        h.y = h.homeY + Math.sin(a2) * 0.25;
+        continue;
+      }
       const fx = h.homeX - h.x;
       const fy = h.homeY - h.y;
       const far = Math.hypot(fx, fy);
@@ -161,7 +178,8 @@ export class AnimalSystem {
       if (hunters === 0) continue;
       // Hunters go after the biggest herds first.
       near.sort((p, q) => q.count - p.count || p.id - q.id);
-      let catchLeft = (hunters * a.killsPerHunterPerYear) / months;
+      const lodge = this.sim.buildings.has(v, 'lodge') ? 1 + CONFIG.buildings.lodgeBonus : 1;
+      let catchLeft = (hunters * a.killsPerHunterPerYear * lodge) / months;
       const chief = this.sim.chiefOf(v);
       const careful = chief?.trait === 'wise';
       for (const h of near) {
@@ -194,6 +212,10 @@ export class AnimalSystem {
     const a = CONFIG.animals;
     const born: Herd[] = [];
     for (const h of this.herds) {
+      if (h.tamedBy) {
+        h.count = Math.min(CONFIG.buildings.pastureCapacity, h.count * (1 + CONFIG.buildings.tameGrowthPerYear));
+        continue;
+      }
       const max = a.herdSize[h.kind][1] * a.maxOverStart;
       h.count = Math.min(max, h.count * (1 + a.growthPerYear[h.kind]));
       if (h.count < max * 0.9 || this.herds.length + born.length >= a.maxHerds) continue;
@@ -208,7 +230,7 @@ export class AnimalSystem {
         if (v && Math.hypot(v.x - x, v.y - y) < a.wildTilesFromVillage) continue;
         const half = Math.floor(h.count / 2);
         h.count -= half;
-        born.push({ id: this.nextId++, kind: h.kind, x: h.x, y: h.y, prevX: h.x, prevY: h.y, homeX: x + 0.5, homeY: y + 0.5, count: half });
+        born.push({ id: this.nextId++, kind: h.kind, x: h.x, y: h.y, prevX: h.x, prevY: h.y, homeX: x + 0.5, homeY: y + 0.5, count: half, tamedBy: 0 });
         break;
       }
     }
@@ -217,5 +239,47 @@ export class AnimalSystem {
 
   forgetVillage(id: number): void {
     this.hunts.delete(id);
+    // Its tamed herds go wild again.
+    for (const h of this.herds) if (h.tamedBy === id) h.tamedBy = 0;
+  }
+
+  /** A wild herd near the village that could be penned and tamed (deer can't be). */
+  tameable(v: Village): Herd | null {
+    let best: Herd | null = null;
+    for (const h of this.herdsNear(v)) {
+      if (h.kind === 'deer' || h.count < CONFIG.animals.minTameHerd) continue;
+      // Cattle give the most; horses are kept for riding once a nation can.
+      const score = CONFIG.animals.foodPerAnimal[h.kind] * h.count;
+      if (!best || score > CONFIG.animals.foodPerAnimal[best.kind] * best.count) best = h;
+    }
+    return best;
+  }
+
+  /** Pen the best nearby herd in the village's new pasture. */
+  tame(v: Village): void {
+    const h = this.tameable(v);
+    const spot = pastureSpot(this.sim, v);
+    if (!h || !spot) return;
+    const [px, py] = spot;
+    h.tamedBy = v.id;
+    h.homeX = px;
+    h.homeY = py;
+    h.x = px;
+    h.y = py;
+    h.prevX = px;
+    h.prevY = py;
+    this.sim.emit({ kind: 'herdTamed', tick: this.sim.tick, villageName: v.name, animal: h.kind });
+  }
+
+  /** Herds living in a village's pastures. */
+  tamedOf(v: Village): Herd[] {
+    return this.herds.filter((h) => h.tamedBy === v.id);
+  }
+
+  /** Food a year from a village's tamed herds. */
+  tameFood(v: Village): number {
+    let n = 0;
+    for (const h of this.herds) if (h.tamedBy === v.id) n += h.count * CONFIG.buildings.tameFoodPerAnimal;
+    return n;
   }
 }

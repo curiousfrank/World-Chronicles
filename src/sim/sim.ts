@@ -12,6 +12,7 @@ import { FortSystem } from './forts';
 import { TradeSystem } from './trade';
 import { AnimalSystem } from './animals';
 import { GovernorSystem } from './governors';
+import { BuildingSystem } from './buildings';
 import { TechSystem, type TechId } from './tech';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
@@ -169,6 +170,8 @@ export type SimEvent =
   | { kind: 'herdHuntedOut'; tick: number; villageName: string; animal: string }
   | { kind: 'techLearned'; tick: number; civName: string; tech: TechId; chiefName: string; newAge: string | null }
   | { kind: 'governorFell'; tick: number; villageName: string; governor: CharSnap; how: string }
+  | { kind: 'buildingBuilt'; tick: number; villageName: string; building: string }
+  | { kind: 'herdTamed'; tick: number; villageName: string; animal: string }
   | { kind: 'heroDied'; tick: number; civName: string; hero: CharSnap; kills: number };
 
 export function snap(c: Character): CharSnap {
@@ -192,6 +195,7 @@ export class Sim {
   readonly animals: AnimalSystem;
   readonly tech: TechSystem;
   readonly governors: GovernorSystem;
+  readonly buildings: BuildingSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -221,6 +225,7 @@ export class Sim {
     this.animals = new AnimalSystem(this, seed);
     this.tech = new TechSystem(this, seed);
     this.governors = new GovernorSystem(this);
+    this.buildings = new BuildingSystem(this);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
@@ -310,6 +315,7 @@ export class Sim {
       this.yearlyCharacters();
       this.governors.yearly();
       this.migrate();
+      this.buildings.yearly();
       this.yearlyExpansion();
       this.resources.yearly();
       this.animals.yearly();
@@ -421,7 +427,7 @@ export class Sim {
 
   /** Years of food a village can keep: more once it has pots to keep it in. */
   storedYears(v: Village): number {
-    return CONFIG.economy.maxStoredYears + (this.tech.knows(v.civId, 'pottery') ? CONFIG.tech.potteryStoredYears : 0);
+    return CONFIG.economy.maxStoredYears + (this.buildings.has(v, 'granary') ? CONFIG.tech.potteryStoredYears : 0);
   }
 
   /** Food a village makes per year right now. */
@@ -431,10 +437,12 @@ export class Sim {
     const chief = this.chiefOf(v);
     const factor = (chief ? CONFIG.traits[chief.trait].foodFactor : 1) + this.heroEffects(v.civId).food + this.governors.effect(v).food;
     const t = CONFIG.tech;
-    const farming = this.tech.knows(v.civId, 'farming') ? 1 + t.farmingBonus : 1;
+    const b = CONFIG.buildings;
+    // Fields (Farming) and a windmill (Milling) get more out of the land.
+    const farming = (this.buildings.has(v, 'fields') ? 1 + t.farmingBonus : 1) + (this.buildings.has(v, 'windmill') ? b.windmillBonus : 0);
     // Fields and gathering, plus what the hunters and fishers bring in.
     const fish = this.tech.knows(v.civId, 'fishing') && this.tech.coastal(v.x, v.y, 2) ? v.population * t.fishersShare * t.fishPerFisher : 0;
-    return Math.min(v.landFood * factor * farming, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food + fish;
+    return Math.min(v.landFood * factor * farming, workers * e.foodPerWorker * factor * farming) + this.animals.hunt(v).food + this.animals.tameFood(v) + fish;
   }
 
   /** One month of life in a village: eat, store, grow or starve, build, feel. */
@@ -443,6 +451,7 @@ export class Sim {
     const months = CONFIG.time.ticksPerYear;
 
     this.resources.monthly(v);
+    this.buildings.monthly(v);
 
     // Food.
     const produced = this.foodProduced(v);
@@ -546,6 +555,7 @@ export class Sim {
     this.trade.forgetVillage(v.id);
     this.animals.forgetVillage(v.id);
     this.governors.forgetVillage(v.id);
+    this.buildings.forgetVillage(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;

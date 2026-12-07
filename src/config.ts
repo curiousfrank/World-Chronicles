@@ -67,6 +67,7 @@ export const CONFIG = {
     migrateTilesPerMonth: 1.5, // a young herd walks to its new ground this fast
     splitTiles: [6, 14], // a split-off herd settles this far away...
     wildTilesFromVillage: 10, // ...and at least this far from any village
+    minTameHerd: 4, // a herd must be at least this big to be worth penning
     drawnPerHerd: 8, // most animals drawn for one herd (drawing only)
   },
 
@@ -89,6 +90,18 @@ export const CONFIG = {
     moodGap: 5, // people leave a village whose mood is this much below a better one nearby
     sharePerYear: 0.03, // at most this share of its people move in a year
     maxTiles: 40, // to a village of their own people at most this far away
+  },
+
+  // Everyday buildings.
+  buildings: {
+    minPeople: 25, // villages smaller than this build nothing but huts
+    builderShareOnWorks: 0.5, // while a building goes up, this share of the builders work on it (as well as on huts)
+    campBonus: 0.5, // woodcutters' camp: this much more wood
+    lodgeBonus: 0.4, // hunting lodge: hunters catch this much more
+    windmillBonus: 0.15, // windmill: this much more food from the fields
+    pastureCapacity: 30, // a pasture holds at most this many tamed animals
+    tameFoodPerAnimal: 0.6, // food a year from each tamed animal (milk, wool, the odd one eaten)
+    tameGrowthPerYear: 0.1,
   },
 
   // Technology.

@@ -94,7 +94,7 @@ export class TradeSystem {
     const months = CONFIG.time.ticksPerYear;
     for (const v of this.sim.villages) {
       // Crafts and small trades in town.
-      const coined = this.sim.tech.knows(v.civId, 'currency') ? 1 + CONFIG.tech.currencyBonus : 1;
+      const coined = this.sim.buildings.has(v, 'market') ? 1 + CONFIG.tech.currencyBonus : 1;
       v.coins += (v.population * t.coinsPerPersonPerYear * coined) / months;
       // Gold and silver go to the mint a little at a time.
       for (const m of ['gold', 'silver'] as const) {

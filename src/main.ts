@@ -5,6 +5,8 @@ import { CONFIG } from './config';
 import { Sim, type Village } from './sim/sim';
 import { AGE_NAMES, TECHS, tech } from './sim/tech';
 import { townSpread } from './sim/town';
+import { BUILDINGS, buildingType } from './sim/buildings';
+import { civicSpots, fieldTiles, pastureSpot } from './sim/sites';
 import { Camera3D } from './render3d/camera3d';
 import { Renderer3D } from './render3d/renderer3d';
 import { Toolbar, type Speed, type Tool } from './ui/toolbar';
@@ -318,8 +320,26 @@ function storeRows(v: Village): { label: string; value: string }[] {
     { label: 'Store', value: parts.join(', ') },
     { label: 'Gathering', value: `${crew.wood} woodcutters, ${diggers} in quarries and mines` },
     { label: 'Deposits', value: deps.length > 0 ? deps.join(', ') : 'none known' },
+    buildingsRow(v),
     huntRow(v),
   ];
+}
+
+/** What the village has built, and what it is building now. */
+function buildingsRow(v: Village): { label: string; value: string } {
+  const w = sim.buildings.of(v);
+  const names = BUILDINGS.filter((b) => w.built.has(b.id)).map((b) => b.name);
+  let quarries = 0;
+  let mines = 0;
+  for (const id of w.pits) (sim.resources.deposit(id)?.kind === 'stone' ? quarries++ : mines++);
+  if (quarries) names.push(quarries === 1 ? 'a quarry' : `${quarries} quarries`);
+  if (mines) names.push(mines === 1 ? 'a mine' : `${mines} mines`);
+  let text = names.length ? names.join(', ') : 'none yet';
+  if (w.project) {
+    const t = buildingType(w.project.id);
+    text += `; building a ${t.name} (${Math.min(99, Math.floor((w.project.progress / t.work) * 100))}%)`;
+  }
+  return { label: 'Buildings', value: text };
 }
 
 /** What the nation knows and is learning. */
@@ -510,4 +530,4 @@ function frame(now: number): void {
 requestAnimationFrame(frame);
 
 // Handy for testing from the browser console.
-(window as unknown as { game: unknown }).game = { get sim() { return sim; }, camera, renderer };
+(window as unknown as { game: unknown }).game = { get sim() { return sim; }, camera, renderer, sites: { fieldTiles, pastureSpot, civicSpots } };

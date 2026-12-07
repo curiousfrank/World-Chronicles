@@ -17,7 +17,8 @@ import { BattleTracker, paintSwordsBadge, type Battle } from '../render/battles'
 import { Camera3D } from './camera3d';
 import { CubeBatch, rgb } from './cubes';
 import { addAnimal, addFigure, addMule, figureScale, ORE_COLOR, type Mood3D, type Role3D } from './figures3d';
-import { resetSites, storeSpot, workSites } from '../sim/sites';
+import { civicSpots, fieldTiles, pastureSpot, resetSites, storeSpot, workSites } from '../sim/sites';
+import { buildingType, type BuildingId } from '../sim/buildings';
 import type { Carrier } from '../render/actors';
 
 const BAND_COLOR = '#f4efe2';
@@ -82,6 +83,15 @@ const PLANK_DARK = rgb('#7f552c');
 const LOG_END = rgb('#d9b27a');
 const ROPE = rgb('#d8c79a');
 const FOOTING = rgb('#8d877c');
+const CROP_GREEN = rgb('#7fae46');
+const CROP_GOLD = rgb('#d9b84a');
+const FURROW = rgb('#8a6a42');
+const SAIL = rgb('#efe6cf');
+const MILL_WALL = rgb('#e3d6b8');
+const CLAY = rgb('#b9714a');
+const AWNING_A = rgb('#c8553d');
+const AWNING_B = rgb('#e8d9a8');
+const ANTLER = rgb('#e6d7b8');
 const ANIMAL_SIZE: Record<string, number> = { deer: 0.95, boar: 0.85, cattle: 1.05, horse: 1.1, sheep: 0.8 };
 const WARE_COLOR: Record<string, [number, number, number]> = {
   food: rgb('#e8c34e'),
@@ -136,6 +146,8 @@ export class Renderer3D {
   private leaderTags: { x: number; y: number; h: number; text: string }[] = [];
   brush: { x: number; y: number; r: number; color: string } | null = null;
   tickFraction = 0;
+  /** Month of the year (0-11) being drawn. */
+  private month = 0;
   private roadVersion = -1;
   private roadSim: Sim | null = null;
   private roadTiles: number[] = [];
@@ -570,6 +582,7 @@ export class Renderer3D {
     this.actors.update(sim, dtSeconds * this.walkSpeed, perCircle, (vil) => visibleSet.has(vil));
 
     const night = this.actors.darkness;
+    this.month = sim.tick % 12;
     this.cubes.begin();
     this.glow.begin();
     this.fortsDrawn.clear();
@@ -578,7 +591,9 @@ export class Renderer3D {
     this.addCaravans(sim);
     this.addAnimals(sim);
     for (const vil of visibleVillages) this.addHuts(sim, vil, night);
-    for (const vil of visibleVillages) this.addWorkSites(sim, vil);
+    // Work sites, fields and pastures reach well past the town, so look further out for their villages.
+    const reach = Math.max(120, 14 * this.camera.tilePx);
+    for (const vil of sim.villages) if (this.onScreen(vil.x + 0.5, vil.y + 0.5, reach)) this.addWorkSites(sim, vil);
     for (const vil of visibleVillages) this.addVillagers(vil);
     for (const b of sim.bands) {
       if (!this.onScreen(b.x, b.y)) continue;
@@ -1088,11 +1103,228 @@ export class Renderer3D {
         b.box(px, this.groundAt(px, pz) + 0.012, pz, 0.34, 0.02, 0.34, TRACK, Math.atan2(s.x - hx, s.y - hz));
       }
       const g = this.groundAt(s.x, s.y);
-      if (s.kind === 'wood') this.addCamp(s.x + 0.25, g, s.y - 0.25);
+      if (s.kind === 'wood') {
+        if (sim.buildings.has(vil, 'camp')) this.addCamp(s.x + 0.25, g, s.y - 0.25);
+      }
       else if (s.kind === 'stone') this.addQuarry(s.x - 0.3, g, s.y + 0.28);
       else this.addMine(s.x - 0.3, g, s.y + 0.28, s.kind);
     }
     this.addStoreYard(hx, this.groundAt(hx, hz), hz, vil);
+    this.addBuildings(sim, vil, sites);
+  }
+
+  /** Where a building of this village stands (null if there is no room for it). */
+  private buildingSpot(sim: Sim, vil: Village, id: BuildingId, sites: ReturnType<typeof workSites>): [number, number] | null {
+    const W = sim.world.width;
+    if (id === 'fields' || id === 'windmill') {
+      const f = fieldTiles(sim, vil);
+      if (f.length === 0) return null;
+      const t = id === 'windmill' ? f[Math.min(1, f.length - 1)] : f[0];
+      return id === 'windmill' ? [(t % W) + 0.78, Math.floor(t / W) + 0.22] : [(t % W) + 0.5, Math.floor(t / W) + 0.5];
+    }
+    if (id === 'pasture') return pastureSpot(sim, vil);
+    if (id === 'camp' || id === 'lodge') {
+      const w = sites.find((s) => s.kind === 'wood');
+      if (!w) return null;
+      return id === 'camp' ? [w.x + 0.25, w.y - 0.25] : [w.x - 0.55, w.y + 0.5];
+    }
+    if (id === 'granary' || id === 'market') {
+      const c = civicSpots(sim, vil);
+      const spot = c[id === 'granary' ? 0 : 1];
+      return spot ?? null;
+    }
+    return null;
+  }
+
+  /** Farm fields, windmill, hunting lodge, pasture, granary and market, and scaffolding on whatever is going up. */
+  private addBuildings(sim: Sim, vil: Village, sites: ReturnType<typeof workSites>): void {
+    const works = sim.buildings.of(vil);
+    const W = sim.world.width;
+    if (works.built.has('fields')) {
+      fieldTiles(sim, vil).forEach((t, i) => this.addField((t % W) + 0.5, Math.floor(t / W) + 0.5, i));
+    }
+    for (const id of ['windmill', 'lodge', 'pasture', 'granary', 'market'] as BuildingId[]) {
+      if (!works.built.has(id)) continue;
+      const spot = this.buildingSpot(sim, vil, id, sites);
+      if (!spot) continue;
+      const [x, z] = spot;
+      const g = this.groundAt(x, z);
+      if (id === 'windmill') this.addWindmill(x, g, z);
+      else if (id === 'lodge') this.addLodge(x, g, z);
+      else if (id === 'pasture') this.addPasture(x, g, z);
+      else if (id === 'granary') this.addGranary(x, g, z);
+      else this.addMarket(x, g, z, vil);
+    }
+    // Something under construction: a timber frame and a heap of materials.
+    const p = works.project;
+    if (p) {
+      let spot: [number, number] | null = null;
+      if (p.id === 'quarry' || p.id === 'mine') {
+        const d = sim.resources.deposit(p.depositId);
+        if (d) spot = [d.x + 0.2, d.y + 0.78];
+      } else spot = this.buildingSpot(sim, vil, p.id, sites);
+      if (spot) this.addScaffold(spot[0], this.groundAt(spot[0], spot[1]), spot[1], p.progress / Math.max(1, buildingType(p.id).work));
+    }
+  }
+
+  /** A farm field: furrowed earth with rows of crop, green early in the year and gold by harvest. */
+  private addField(x: number, z: number, i: number): void {
+    const b = this.cubes;
+    const g = this.groundAt(x, z);
+    const month = this.month;
+    const ripe = month >= 6 && month <= 9;
+    const bare = month <= 1 || month >= 11;
+    const crop = ripe ? CROP_GOLD : CROP_GREEN;
+    const across = i % 2 === 0;
+    b.box(x, g + 0.008, z, 0.94, 0.016, 0.94, FURROW);
+    for (let r = 0; r < 6; r++) {
+      const o = -0.39 + r * 0.156;
+      if (bare) {
+        b.box(across ? x + o : x, g + 0.022, across ? z : z + o, across ? 0.05 : 0.86, 0.014, across ? 0.86 : 0.05, LOG_DARK);
+        continue;
+      }
+      const h = ripe ? 0.09 : 0.05 + (month % 6) * 0.006;
+      b.box(across ? x + o : x, g + 0.016 + h / 2, across ? z : z + o, across ? 0.08 : 0.86, h, across ? 0.86 : 0.08, crop);
+    }
+    // A post at one corner marks the field.
+    b.box(x - 0.45, g + 0.08, z - 0.45, 0.03, 0.16, 0.03, POLE);
+  }
+
+  /** A post mill: a round stone base, a timber body, and four sails that turn. */
+  private addWindmill(x: number, g: number, z: number): void {
+    const b = this.cubes;
+    // Base: a stepped stone drum.
+    b.box(x, g + 0.08, z, 0.34, 0.16, 0.34, STONE);
+    b.box(x, g + 0.08, z, 0.26, 0.16, 0.4, STONE);
+    b.box(x, g + 0.08, z, 0.4, 0.16, 0.26, STONE);
+    // Body: a tall plastered tower with a door and a window.
+    b.box(x, g + 0.42, z, 0.28, 0.52, 0.28, MILL_WALL);
+    b.box(x, g + 0.42, z, 0.3, 0.04, 0.3, TIMBER);
+    b.box(x + 0.141, g + 0.24, z, 0.01, 0.16, 0.09, DOOR);
+    b.box(x + 0.141, g + 0.52, z, 0.01, 0.07, 0.06, WINDOW);
+    // Cap: a pointed roof.
+    b.box(x, g + 0.72, z, 0.32, 0.08, 0.32, SHINGLE);
+    b.box(x, g + 0.79, z, 0.22, 0.07, 0.22, SHINGLE_DARK);
+    b.box(x, g + 0.85, z, 0.1, 0.05, 0.1, SHINGLE);
+    // Sails turn about an axle that points out of the front (local x).
+    const spin = this.walkSpeed > 0 ? performance.now() / 900 : 0.4;
+    const hubY = 0.62;
+    b.box(x + 0.18, g + hubY, z, 0.1, 0.04, 0.04, LOG_DARK);
+    b.part(x, g, z, 0, 1, 0.23, hubY, 0, 0, hubY, 0, 0, 0.04, 0.06, 0.06, LOG_DARK);
+    for (let k = 0; k < 4; k++) {
+      const a = spin + (k * Math.PI) / 2;
+      // The arm, then the cloth beside it.
+      b.part(x, g, z, 0, 1, 0.24, hubY + 0.27, 0, a, hubY, 0, 0, 0.02, 0.52, 0.025, LOG_DARK);
+      b.part(x, g, z, 0, 1, 0.245, hubY + 0.3, 0.07, a, hubY, 0, 0, 0.012, 0.42, 0.12, SAIL);
+    }
+  }
+
+  /** A hunting lodge: a log hut with antlers over the door and hides on a drying rack. */
+  private addLodge(x: number, g: number, z: number): void {
+    const b = this.cubes;
+    for (let r = 0; r < 3; r++) {
+      const y = g + 0.04 + r * 0.07;
+      const c = r % 2 ? LOG : LOG_DARK;
+      b.box(x, y, z - 0.13, 0.36, 0.07, 0.06, c);
+      b.box(x, y, z + 0.13, 0.36, 0.07, 0.06, c);
+      b.box(x - 0.15, y, z, 0.06, 0.07, 0.3, c);
+      b.box(x + 0.15, y, z, 0.06, 0.07, 0.3, c);
+    }
+    // A steep thatched roof.
+    b.box(x, g + 0.28, z - 0.07, 0.42, 0.05, 0.2, THATCH, 0);
+    b.box(x, g + 0.28, z + 0.07, 0.42, 0.05, 0.2, THATCH_DARK, 0);
+    b.box(x, g + 0.33, z, 0.44, 0.05, 0.08, THATCH);
+    b.box(x, g + 0.1, z + 0.161, 0.08, 0.14, 0.01, DOOR);
+    // Antlers over the door.
+    b.box(x, g + 0.22, z + 0.17, 0.05, 0.04, 0.02, ANTLER);
+    b.box(x - 0.05, g + 0.25, z + 0.17, 0.02, 0.07, 0.015, ANTLER);
+    b.box(x + 0.05, g + 0.25, z + 0.17, 0.02, 0.07, 0.015, ANTLER);
+    // Drying rack with two hides.
+    const rx = x + 0.34;
+    b.box(rx - 0.12, g + 0.12, z, 0.025, 0.24, 0.025, POLE);
+    b.box(rx + 0.12, g + 0.12, z, 0.025, 0.24, 0.025, POLE);
+    b.box(rx, g + 0.235, z, 0.28, 0.02, 0.02, POLE);
+    b.box(rx - 0.06, g + 0.16, z, 0.1, 0.13, 0.01, PLANK);
+    b.box(rx + 0.06, g + 0.17, z, 0.09, 0.11, 0.01, LOG_END);
+  }
+
+  /** A fenced pasture with a trough and a shelter; the tamed herd grazes in it. */
+  private addPasture(x: number, g: number, z: number): void {
+    const b = this.cubes;
+    const R = 0.95;
+    const posts = 10;
+    for (let side = 0; side < 4; side++) {
+      for (let i = 0; i <= posts; i++) {
+        const f = -R + (2 * R * i) / posts;
+        const [px, pz] = side === 0 ? [x + f, z - R] : side === 1 ? [x + f, z + R] : side === 2 ? [x - R, z + f] : [x + R, z + f];
+        if (side === 1 && Math.abs(f) < 0.2) continue; // the gate
+        b.box(px, this.groundAt(px, pz) + 0.07, pz, 0.03, 0.14, 0.03, POLE);
+      }
+      // Two rails along each side.
+      const horiz = side < 2;
+      const [cx, cz] = side === 0 ? [x, z - R] : side === 1 ? [x, z + R] : side === 2 ? [x - R, z] : [x + R, z];
+      for (const h of [0.06, 0.12]) {
+        if (side === 1) {
+          b.box(x - R / 2 - 0.1, g + h, cz, R - 0.2, 0.015, 0.015, LOG);
+          b.box(x + R / 2 + 0.1, g + h, cz, R - 0.2, 0.015, 0.015, LOG);
+        } else b.box(cx, g + h, cz, horiz ? 2 * R : 0.015, 0.015, horiz ? 0.015 : 2 * R, LOG);
+      }
+    }
+    // Water trough and a lean-to shelter.
+    b.box(x - 0.5, g + 0.04, z + 0.55, 0.3, 0.08, 0.1, PLANK_DARK);
+    b.box(x - 0.5, g + 0.075, z + 0.55, 0.24, 0.01, 0.06, rgb('#4a7fa8'));
+    b.box(x + 0.55, g + 0.1, z - 0.62, 0.03, 0.2, 0.03, POLE);
+    b.box(x + 0.75, g + 0.1, z - 0.62, 0.03, 0.2, 0.03, POLE);
+    b.box(x + 0.65, g + 0.21, z - 0.74, 0.3, 0.03, 0.3, THATCH);
+  }
+
+  /** A granary on stone stilts, so rats can't get at the grain. */
+  private addGranary(x: number, g: number, z: number): void {
+    const b = this.cubes;
+    for (const [ox, oz] of [[-0.13, -0.13], [0.13, -0.13], [-0.13, 0.13], [0.13, 0.13]]) {
+      b.box(x + ox, g + 0.05, z + oz, 0.06, 0.1, 0.06, STONE);
+      b.box(x + ox, g + 0.105, z + oz, 0.1, 0.02, 0.1, STONE_LIGHT);
+    }
+    b.box(x, g + 0.125, z, 0.38, 0.03, 0.38, PLANK_DARK);
+    b.box(x, g + 0.26, z, 0.32, 0.24, 0.32, CLAY);
+    for (const oy of [0.18, 0.34]) b.box(x, g + oy, z, 0.33, 0.02, 0.33, TIMBER);
+    b.box(x, g + 0.25, z + 0.161, 0.08, 0.12, 0.01, DOOR);
+    b.box(x, g + 0.42, z, 0.4, 0.07, 0.4, THATCH);
+    b.box(x, g + 0.48, z, 0.28, 0.06, 0.28, THATCH_DARK);
+    b.box(x, g + 0.53, z, 0.14, 0.05, 0.14, THATCH);
+    // Sacks waiting by the steps.
+    b.box(x + 0.12, g + 0.04, z + 0.26, 0.08, 0.08, 0.07, ROPE);
+    b.box(x + 0.02, g + 0.035, z + 0.28, 0.07, 0.07, 0.07, LOG_END);
+  }
+
+  /** Market stalls round the square: striped awnings over tables of goods. */
+  private addMarket(x: number, g: number, z: number, vil: Village): void {
+    const b = this.cubes;
+    const goods = [CROP_GOLD, rgb('#c0392b'), LOG_END, STONE_LIGHT, rgb('#5d8a3a'), CLAY];
+    const stalls = vil.population > 300 ? 3 : 2;
+    for (let k = 0; k < stalls; k++) {
+      const sx = x - 0.28 + k * (0.56 / Math.max(1, stalls - 1));
+      const sz = z + (k % 2 ? 0.12 : -0.12);
+      for (const [ox, oz] of [[-0.09, -0.07], [0.09, -0.07], [-0.09, 0.07], [0.09, 0.07]]) b.box(sx + ox, g + 0.11, sz + oz, 0.02, 0.22, 0.02, POLE);
+      b.box(sx, g + 0.09, sz, 0.2, 0.025, 0.16, PLANK);
+      for (let j = 0; j < 3; j++) b.box(sx - 0.06 + j * 0.06, g + 0.12, sz, 0.045, 0.035, 0.05, goods[(k * 3 + j + vil.id) % goods.length]);
+      for (let j = 0; j < 4; j++) b.box(sx - 0.075 + j * 0.05, g + 0.235, sz, 0.05, 0.02, 0.2, j % 2 ? AWNING_B : AWNING_A);
+    }
+  }
+
+  /** A building going up: a timber frame that rises with the work done, and a heap of materials. */
+  private addScaffold(x: number, g: number, z: number, done: number): void {
+    const b = this.cubes;
+    const h = 0.1 + Math.min(1, done) * 0.35;
+    for (const [ox, oz] of [[-0.15, -0.15], [0.15, -0.15], [-0.15, 0.15], [0.15, 0.15]]) b.box(x + ox, g + h / 2, z + oz, 0.03, h, 0.03, POLE);
+    b.box(x, g + h, z - 0.15, 0.34, 0.025, 0.025, POLE);
+    b.box(x, g + h, z + 0.15, 0.34, 0.025, 0.025, POLE);
+    b.box(x - 0.15, g + h, z, 0.025, 0.025, 0.34, POLE);
+    b.box(x + 0.15, g + h, z, 0.025, 0.025, 0.34, POLE);
+    if (done > 0.5) b.box(x, g + h * 0.5, z - 0.15, 0.3, 0.02, 0.02, POLE, 0.6);
+    b.box(x + 0.3, g + 0.03, z + 0.22, 0.16, 0.06, 0.1, LOG);
+    b.box(x + 0.3, g + 0.08, z + 0.22, 0.12, 0.04, 0.08, LOG_DARK);
+    b.box(x + 0.26, g + 0.04, z + 0.34, 0.1, 0.08, 0.1, STONE_LIGHT);
   }
 
   /** A log cabin, a stack of logs and a chopping block. */

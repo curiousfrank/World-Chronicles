@@ -154,6 +154,12 @@ export class Chronicle {
         case 'depositSpent':
           if (e.ore !== 'stone') this.add(year, e.kind, this.pick(DEPOSIT_SPENT, e));
           break;
+        case 'buildingBuilt':
+          this.add(year, e.kind, this.pick(BUILDING_BUILT, e));
+          break;
+        case 'herdTamed':
+          this.add(year, e.kind, `The people of ${e.villageName} fenced a pasture and tamed a herd of ${HERD_WORD[e.animal]}.`);
+          break;
         case 'governorFell':
           this.add(year, e.kind, `When ${e.villageName} fell, its governor ${full(e.governor)} was ${e.how}.`);
           break;
@@ -358,6 +364,10 @@ const DEPOSIT_SPENT: Template<Ev<'depositSpent'>>[] = [
   (e) => `The miners of ${e.villageName} dug out the last of their ${e.ore}.`,
 ];
 
+const BUILDING_BUILT: Template<Ev<'buildingBuilt'>>[] = [
+  (e) => `${e.villageName} built its first ${e.building}.`,
+  (e) => `The builders of ${e.villageName} finished a ${e.building}.`,
+];
 const TECH_LEARNED: Template<Ev<'techLearned'>>[] = [
   (e) => `The people of ${e.civName} learned ${tech(e.tech).name}: ${tech(e.tech).gives}.`,
   (e) => `Under ${e.chiefName}, ${e.civName} mastered ${tech(e.tech).name}.`,
