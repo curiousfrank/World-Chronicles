@@ -617,7 +617,19 @@ export const CONFIG = {
     camp: {
       minSoldiers: 8, // an army this big digs in for a siege
       offsetTiles: 6, // camp this far beyond the town's edge, out of bowshot
-      radius: 2.5,
+      radius: 2.5, // a small army's camp; a bigger one pitches a bigger camp...
+      radiusPerRootSoldier: 0.35, // ...growing with the square root of its soldiers...
+      radiusMax: 5, // ...up to this
+      shiftMonths: 4, // the rota between camp and lines turns this often
+      linesInTen: 4, // of every ten soldiers besieging a walled town, this many walk the siege lines; the rest rest in camp
+      openInTen: 7, // ...and this many press an open town
+      patrolArc: 0.18, // how far (radians) a patrol walks back and forth along its stretch of the lines
+      countryEveryMonths: 3, // a party goes out to the countryside this often when there is no village to make pay
+      countryTiles: [6, 11] as [number, number], // this far from camp
+      countryPartyShare: 0.1,
+      countryPartyMax: 6,
+      countryFood: 2, // months of one soldier's food each forager brings back from the countryside
+      tentSoldiers: 3, // soldiers to a tent
       buildPerSoldierMonth: 0.01, // palisade built a month, for each soldier
       cover: 0.3, // blows and arrows at soldiers behind the camp palisade miss this much more often
       feedTiles: 6, // soldiers this close draw on the camp's stores
@@ -1002,6 +1014,7 @@ export const CONFIG = {
     stoneAgeYears: 50,
     keepHuts: 140, // a capital this big builds a stone keep
     palisadeWoodPerTile: 4.8, // wood for each stretch of palisade (a ring of 3 round a town is 24 stretches)
+    palisadeDownShare: 0.25, // share of a palisade's timber needed before work starts; the rest is paid as each stretch rises
     stoneWallPerTile: 8, // stone for each stretch when stone walls move out round a growing town
     expandMinOutside: 15, // a town thinks of moving its walls out once this many houses stand outside them...
     expandOutsideShare: 0.4, // ...and they are this share of the houses inside

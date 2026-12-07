@@ -152,10 +152,12 @@ export class FortSystem {
         // Battle damage waits until the fighting is well over.
         if (!t.rising && sim.tick - lastHit < f.repairAfterMonths) continue;
         let add = Math.min(work, t.maxHp - t.hp, f.maxHpPerTileMonth);
-        if (!t.rising) {
-          add = Math.min(add, store[good] / perHp);
+        // Mending takes fresh timber or stone; a palisade still going up takes the rest of its timber as it rises.
+        const pay = !t.rising ? perHp : stone ? 0 : perHp * (1 - f.palisadeDownShare);
+        if (pay > 0) {
+          add = Math.min(add, store[good] / pay);
           if (add <= 0) continue;
-          store[good] = Math.max(0, store[good] - add * perHp);
+          store[good] = Math.max(0, store[good] - add * pay);
         }
         const was = t.hp;
         t.hp += add;
@@ -249,7 +251,8 @@ export class FortSystem {
       let houses = old ? (wantOut ? drawn : walled) : drawn;
       const length = 8 * ring;
       const hadWall = (old?.level ?? 0) >= 1;
-      const canPalisade = hadWall || (tech.knows(v.civId, 'palisades') && v.store.wood >= length * f.palisadeWoodPerTile);
+      // A palisade starts once the first timber is in; the rest is paid stretch by stretch as it goes up.
+      const canPalisade = hadWall || (tech.knows(v.civId, 'palisades') && v.store.wood >= length * f.palisadeWoodPerTile * f.palisadeDownShare);
       let level: WallLevel = v.huts >= f.stoneHuts && age >= f.stoneAgeYears && canStone ? 2 : v.huts >= f.palisadeHuts && canPalisade ? 1 : 0;
       if (old && level < old.level) level = old.level; // walls once built stay up
       const towerCost = level === 2 ? { stone: f.towerStone } : { wood: f.towerWood };
@@ -258,7 +261,7 @@ export class FortSystem {
       // A longer wall round a bigger town costs more: wood for a palisade, stone for stone walls.
       let grow = old && old.level === level ? Math.max(0, ring - old.ring) * 8 : 0;
       const growGood = level === 2 ? 'stone' : 'wood';
-      const growCost = grow * (level === 2 ? f.stoneWallPerTile : f.palisadeWoodPerTile);
+      const growCost = grow * (level === 2 ? f.stoneWallPerTile : f.palisadeWoodPerTile * f.palisadeDownShare);
       // Raising stone walls is done on the old line: moving out is a separate decision.
       if (old && old.level !== level) {
         ring = old.ring;
@@ -305,7 +308,7 @@ export class FortSystem {
       this.works.set(v.id, now);
       changed = true;
       // Pay for the new works out of the store.
-      if (now.level === 1 && !hadWall) v.store.wood -= length * f.palisadeWoodPerTile;
+      if (now.level === 1 && !hadWall) v.store.wood -= length * f.palisadeWoodPerTile * f.palisadeDownShare;
       else if (old && grow > 0) v.store[growGood] -= growCost + extra;
       if (now.towers && !old?.towers) for (const [g, n] of Object.entries(towerCost)) (v.store as Record<string, number>)[g] -= n;
       if (now.level === 2 && !hadStone) v.store.stone -= f.stoneWallStone;

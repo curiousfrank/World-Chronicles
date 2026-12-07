@@ -9,6 +9,7 @@ import { CONFIG } from '../config';
 import type { Civ, Sim, Village } from './sim';
 import { snap } from './sim';
 import { elevationAt, walkable } from './world';
+import { sameLand } from './land';
 import { Tile } from './tiles';
 import type { Fort, WallTile } from './forts';
 import { NavySystem } from './navy';
@@ -96,6 +97,8 @@ export interface Soldier {
   fought?: boolean;
   /** Out with a foraging party, to this village. */
   forageId?: number;
+  /** Out foraging in the countryside: to this spot, then (back) home to camp. */
+  forageSpot?: { x: number; y: number; back: boolean };
   /** Marching with a second army (a column) rather than the main host. */
   columnId?: number;
 }
@@ -134,7 +137,7 @@ export interface War {
   /** Months the besieged town has been out of food. */
   starving?: number;
   /** The besiegers' camp: where it stands, and how far its palisade is built (0 to 1). */
-  camp?: { x: number; y: number; built: number } | null;
+  camp?: { x: number; y: number; built: number; r?: number } | null;
   /** Food the besiegers' camp has gathered from foraging and from villages made to pay. */
   campFood?: number;
   /** No new foraging party before this tick. */
@@ -835,7 +838,7 @@ export class WarSystem {
     }
     // Behind the stakes of the besiegers' camp, blows and arrows find their mark less often.
     const war = this.wars.find((x) => x.id === foe.warId);
-    if (war?.camp && war.camp.built >= 1 && foe.civId === war.attackerId && Math.hypot(war.camp.x - foe.x, war.camp.y - foe.y) <= CONFIG.war.camp.radius) p *= 1 - CONFIG.war.camp.cover;
+    if (war?.camp && war.camp.built >= 1 && foe.civId === war.attackerId && Math.hypot(war.camp.x - foe.x, war.camp.y - foe.y) <= this.campRadius(war)) p *= 1 - CONFIG.war.camp.cover;
     return Math.max(0.05, Math.min(0.95, p));
   }
 
@@ -1069,29 +1072,56 @@ export class WarSystem {
       const from = plan ? { x: plan.landX, y: plan.landY } : home ?? { x: target.x + 10, y: target.y };
       const dx = from.x - target.x;
       const dy = from.y - target.y;
-      const d = Math.hypot(dx, dy) || 1;
       const walls = this.standingFort(target);
-      const r = walls ? this.wallRadius(walls, target) + CONFIG.siege.safeTiles + c.radius + 0.5 : CONFIG.town.maxRadius * 0.6 + c.offsetTiles;
-      let x = target.x + 0.5 + (dx / d) * r;
-      let y = target.y + 0.5 + (dy / d) * r;
-      // Nudge onto dry, open land.
-      for (let k = 0; k < 12 && (!walkable(sim.world, Math.floor(x), Math.floor(y)) || sim.forts.at(Math.floor(x), Math.floor(y))); k++) {
-        x += (dx / d) * 1;
-        y += (dy / d) * 1;
+      // A bigger army pitches a bigger camp.
+      const R = Math.max(c.radius, Math.min(c.radiusMax, c.radius + Math.sqrt(ringers) * c.radiusPerRootSoldier - 1));
+      const r = walls ? this.wallRadius(walls, target) + CONFIG.siege.safeTiles + R + 0.5 : CONFIG.town.maxRadius * 0.6 + c.offsetTiles + R - c.radius;
+      // Toward home if the ground allows; otherwise round the town to the nearest dry, open stretch.
+      const base = Math.atan2(dy, dx);
+      const open = (px: number, py: number) => {
+        for (const [ox, oy] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const tx = Math.floor(px + ox * R * 0.7);
+          const ty = Math.floor(py + oy * R * 0.7);
+          if (!walkable(sim.world, tx, ty) || sim.forts.at(tx, ty)) return false;
+          // Not on another town's land.
+          const own = sim.owner[ty * sim.world.width + tx];
+          if (own && own !== target.id) return false;
+        }
+        return sameLand(sim.world, target.x, target.y, Math.floor(px), Math.floor(py));
+      };
+      let x = NaN;
+      let y = NaN;
+      search: for (let out = 0; out <= 6; out += 2) {
+        for (let k = 0; k < 16; k++) {
+          const a = base + Math.ceil(k / 2) * 0.35 * (k % 2 ? 1 : -1);
+          const px = target.x + 0.5 + Math.cos(a) * (r + out);
+          const py = target.y + 0.5 + Math.sin(a) * (r + out);
+          if (open(px, py)) {
+            x = px;
+            y = py;
+            break search;
+          }
+        }
       }
-      if (!walkable(sim.world, Math.floor(x), Math.floor(y))) return;
-      war.camp = { x, y, built: 0 };
+      if (Number.isNaN(x)) return;
+      war.camp = { x, y, built: 0, r: R };
       war.campFood = 0;
       sim.emit({ kind: 'siegeCamp', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', villageName: target.name });
     }
+    // More soldiers come up: the camp spreads to hold their tents.
+    war.camp.r = Math.max(war.camp.r ?? c.radius, Math.min(c.radiusMax, c.radius + Math.sqrt(ringers) * c.radiusPerRootSoldier - 1));
     // The soldiers cut stakes and raise the palisade, a little each month.
     war.camp.built = Math.min(1, war.camp.built + ringers * c.buildPerSoldierMonth);
     // Hungry: send out a foraging party to the nearest village that can't hold them off.
     if ((war.forageReady ?? 0) > sim.tick) return;
-    const mine = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && !s.leader && s.aboard === undefined && s.forageId === undefined && !s.routed);
+    const mine = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && !s.leader && s.aboard === undefined && s.forageId === undefined && s.forageSpot === undefined && !s.routed);
     if (mine.length < c.minSoldiers) return;
     const hungry = mine.reduce((n, s) => n + (s.food ?? 0), 0) / mine.length < CONFIG.war.supply.maxMonths * c.forageBelowShare;
-    if (!hungry) return;
+    if (!hungry) {
+      // Fed for now: still, small parties go out hunting and gathering to keep the stores up.
+      this.forageOut(war, mine);
+      return;
+    }
     let best: Village | null = null;
     let bestD = c.forageTiles;
     for (const v of sim.villages) {
@@ -1106,12 +1136,45 @@ export class WarSystem {
         best = v;
       }
     }
-    if (!best) return;
+    if (!best) {
+      // Nobody near to make pay: a party goes out into the countryside to hunt, gather and cut fodder.
+      this.forageOut(war, mine);
+      return;
+    }
     const n = Math.max(c.partyMin, Math.min(c.partyMax, Math.floor(mine.length * c.partyShare)));
     // The ones nearest the camp go.
     mine.sort((a, b) => Math.hypot(a.x - war.camp!.x, a.y - war.camp!.y) - Math.hypot(b.x - war.camp!.x, b.y - war.camp!.y));
     for (const s of mine.slice(0, n)) s.forageId = best.id;
     war.forageReady = sim.tick + c.forageEveryMonths;
+  }
+
+  /** How far the besiegers' camp reaches from its middle. */
+  campRadius(war: War): number {
+    return war.camp?.r ?? CONFIG.war.camp.radius;
+  }
+
+  /** A small party leaves camp for the woods and fields round about, and comes back with what it finds. */
+  private forageOut(war: War, mine: Soldier[]): void {
+    const sim = this.sim;
+    const c = CONFIG.war.camp;
+    const camp = war.camp;
+    const target = sim.village(war.targetId);
+    if (!camp || !target) return;
+    // Away from the town, out past the camp.
+    const away = Math.atan2(camp.y - target.y - 0.5, camp.x - target.x - 0.5);
+    for (let k = 0; k < 8; k++) {
+      const a = away + (sim.rng.next() - 0.5) * 2.4;
+      const d = sim.rng.int(c.countryTiles[0], c.countryTiles[1]);
+      const x = camp.x + Math.cos(a) * d;
+      const y = camp.y + Math.sin(a) * d;
+      if (!walkable(sim.world, Math.floor(x), Math.floor(y)) || !sameLand(sim.world, Math.floor(camp.x), Math.floor(camp.y), Math.floor(x), Math.floor(y))) continue;
+      const n = Math.max(2, Math.min(c.countryPartyMax, Math.floor(mine.length * c.countryPartyShare)));
+      const free = mine.filter((s) => s.foeId === null && s.forageSpot === undefined);
+      free.sort((p, q) => Math.hypot(p.x - camp.x, p.y - camp.y) - Math.hypot(q.x - camp.x, q.y - camp.y));
+      for (const s of free.slice(0, n)) s.forageSpot = { x: x + (sim.rng.next() - 0.5) * 1.5, y: y + (sim.rng.next() - 0.5) * 1.5, back: false };
+      war.forageReady = sim.tick + c.countryEveryMonths;
+      return;
+    }
   }
 
   /** A foraging party reaches a village: the people hand over food (or it is taken), and the party heads back to camp. */
@@ -1676,6 +1739,24 @@ export class WarSystem {
       }
     }
     // Out with a foraging party: to the village, take what they can, and back to camp.
+    // Out in the countryside: hunt and gather at the spot, then carry it home to camp.
+    if (war && s.forageSpot && (!war.camp || war.over || s.foeId !== null)) s.forageSpot = undefined;
+    if (war && s.forageSpot && war.camp) {
+      const f = s.forageSpot;
+      const tx = f.back ? war.camp.x : f.x;
+      const ty = f.back ? war.camp.y : f.y;
+      if (Math.hypot(tx - s.x, ty - s.y) < (f.back ? this.campRadius(war) * 0.7 : 0.8)) {
+        if (f.back) s.forageSpot = undefined;
+        else {
+          f.back = true;
+          war.campFood = (war.campFood ?? 0) + CONFIG.war.camp.countryFood * CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+        }
+      } else {
+        s.state = 'march';
+        if (!this.moveToward(s, tx, ty)) s.forageSpot = undefined;
+        return;
+      }
+    }
     if (war && s.forageId !== undefined) {
       const fv = sim.village(s.forageId);
       if (!fv || fv.civId === s.civId) s.forageId = undefined;
@@ -1687,7 +1768,9 @@ export class WarSystem {
       }
     }
     const dGoal = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
-    if (war && s.civId === war.attackerId && this.holdRing(s, war, goal)) {
+    if (war && s.civId === war.attackerId && this.campDuty(s, war, goal)) {
+      // Resting in the besiegers' camp, or walking a patrol along the lines.
+    } else if (war && s.civId === war.attackerId && this.holdRing(s, war, goal)) {
       // Holding a post in the ring round the town, cutting it off.
     } else if (war && s.civId === war.attackerId) {
       if (dGoal < 2.0) {
@@ -1726,6 +1809,44 @@ export class WarSystem {
   }
 
   /**
+   * While a walled town is invested, the army keeps to a rota: about four in
+   * ten walk the siege lines on patrol, back and forth along their stretch, and
+   * the rest rest in camp among the tents. The rota turns every few months, so
+   * there are always soldiers walking between the camp and the lines. False
+   * when this soldier is not in camp (it then holds the ring as before).
+   */
+  private campDuty(s: Soldier, war: War, goal: Village): boolean {
+    const camp = war.camp;
+    if (!camp || goal.id !== war.targetId || war.over || war.storm || war.raid) return false;
+    // Walled towns while they are invested; open towns all through the siege.
+    if (this.standingFort(goal) && !this.investing(war)) return false;
+    const c = CONFIG.war.camp;
+    const shift = Math.floor(this.sim.tick / c.shiftMonths);
+    // An open town is pressed hard, so fewer rest; a walled one is starved out from the lines.
+    const walled = !!this.standingFort(goal);
+    const onLines = !s.leader && (s.id * 7 + shift * 3) % 10 < (walled ? c.linesInTen : c.openInTen);
+    if (onLines) return false;
+    const R = this.campRadius(war);
+    // Only once the army has arrived: not while still on the road.
+    if (Math.hypot(camp.x - s.x, camp.y - s.y) > R + 14 && Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y) > R * 2 + 14) return false;
+    // A spot among the tents, changed every couple of months: they walk about the camp.
+    const k = s.id * 1.618 + Math.floor((this.sim.tick + s.id) / 2) * 0.37;
+    const a = (k * 2.39996) % (Math.PI * 2);
+    const d = (0.25 + 0.6 * (k % 1)) * (R - 0.3);
+    const px = camp.x + Math.cos(a) * d;
+    const py = camp.y + Math.sin(a) * d;
+    if (Math.hypot(px - s.x, py - s.y) < 0.4) {
+      s.state = 'siege';
+      return true;
+    }
+    s.state = Math.hypot(camp.x - s.x, camp.y - s.y) < R ? 'siege' : 'march';
+    if (!this.moveToward(s, px, py)) {
+      if (!this.march(s, goal)) return false;
+    }
+    return true;
+  }
+
+  /**
    * Part of a besieging army (one soldier in three) spreads out in a ring round
    * a walled town, just out of bowshot of the walls, to box it in: no food or
    * traders get through. The rest assault the walls. False for the others.
@@ -1740,9 +1861,10 @@ export class WarSystem {
     const cy = goal.y + 0.5;
     // Only once the army has arrived: not while still on the road.
     if (Math.hypot(cx - s.x, cy - s.y) > this.wallRadius(fort, goal) + CONFIG.siege.safeTiles + 8) return false;
-    // Out of bowshot of the walls and their towers.
+    // Out of bowshot of the walls and their towers. Those walking the lines patrol back and forth along their stretch.
     const r = this.wallRadius(fort, goal) + CONFIG.siege.safeTiles;
-    const a = (s.id * 2.39996) % (Math.PI * 2);
+    const patrol = investing && war.camp ? Math.sin(this.sim.tick * 0.8 + s.id) * CONFIG.war.camp.patrolArc : 0;
+    const a = ((s.id * 2.39996) % (Math.PI * 2)) + patrol;
     let px = cx + Math.cos(a) * r;
     let py = cy + Math.sin(a) * r;
     // A post on water or rock moves round to the nearest dry ground.
@@ -1754,6 +1876,11 @@ export class WarSystem {
     if (Math.hypot(px - s.x, py - s.y) < 0.8) {
       s.state = 'siege';
       return true;
+    }
+    if (patrol !== 0 && Math.hypot(px - s.x, py - s.y) < 4) {
+      // Walking the patrol: still on the lines.
+      s.state = 'siege';
+      if (this.moveToward(s, px, py)) return true;
     }
     s.state = 'march';
     if (!this.moveToward(s, px, py)) {
@@ -1911,7 +2038,7 @@ export class WarSystem {
   /** How far out from a town a siege reaches: past its walls, the besiegers' lines and their camp. */
   private siegeReach(v: Village): number {
     const fort = this.standingFort(v);
-    return fort ? this.wallRadius(fort, v) + CONFIG.siege.safeTiles + CONFIG.war.camp.radius + 4 : CONFIG.town.maxRadius + 12;
+    return fort ? this.wallRadius(fort, v) + CONFIG.siege.safeTiles + CONFIG.war.camp.radiusMax + 4 : CONFIG.town.maxRadius + 12;
   }
 
   /** How far a town's walls reach from its square. */
@@ -2634,7 +2761,7 @@ export class WarSystem {
       const fort = this.standingFort(target);
       const investing = this.investing(war);
       const reach = fort ? Math.max(CONFIG.town.maxRadius + 6, this.wallRadius(fort, target) + CONFIG.siege.safeTiles + 3) : CONFIG.town.maxRadius + 6;
-      const inReach = (s: Soldier) => s.hp > 0 && s.forageId === undefined && Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < reach;
+      const inReach = (s: Soldier) => s.hp > 0 && s.forageId === undefined && s.forageSpot === undefined && (Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < reach || (!!war.camp && Math.hypot(war.camp.x - s.x, war.camp.y - s.y) < this.campRadius(war) + 1));
       const ringers = this.soldiers.filter((s) => s.civId === war.attackerId && inReach(s)).length;
       const garrison = this.soldiers.filter((s) => s.civId === war.defenderId && inReach(s)).length;
       // A walled town is only truly cut off once the siege lines round it are closed.

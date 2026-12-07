@@ -1192,24 +1192,62 @@ export class Renderer3D {
       if (war.over || !c || !this.onScreen(c.x, c.y)) continue;
       const color = rgb(sim.civ(war.attackerId)?.color ?? '#888888');
       const g = this.groundAt(c.x, c.y);
-      for (let k = 0; k < 7; k++) {
-        const a = k * 0.9 + 0.4;
-        const r = 0.7 + (k % 3) * 0.45;
-        const x = c.x + Math.cos(a) * r;
-        const z = c.y + Math.sin(a) * r;
-        const tg = this.groundAt(x, z);
-        this.cubes.box(x, tg + 0.12, z, 0.38, 0.24, 0.3, k % 2 ? TENT : TENT_DARK, a);
-        this.cubes.box(x, tg + 0.27, z, 0.08, 0.06, 0.32, k % 3 === 0 ? color : TENT_DARK, a);
+      const R = sim.war.campRadius(war);
+      // One tent for every few soldiers in the army, in rows facing the lanes, round the cook fires.
+      const army = sim.war.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && s.aboard === undefined).length;
+      const tents = Math.max(2, Math.ceil(army / CONFIG.war.camp.tentSoldiers));
+      const away = Math.atan2(c.y - (sim.village(war.targetId)?.y ?? c.y), c.x - (sim.village(war.targetId)?.x ?? c.x));
+      const ca = Math.cos(away);
+      const sa = Math.sin(away);
+      let placed = 0;
+      // Rows 0.75 apart, tents 0.55 apart along a row, filling outward from the middle and leaving lanes.
+      for (let ring = 0; placed < tents && ring < 12; ring++) {
+        for (let row = -ring; row <= ring && placed < tents; row++) {
+          for (let col = -ring; col <= ring && placed < tents; col++) {
+            if (Math.max(Math.abs(row), Math.abs(col)) !== ring) continue;
+            if (col === 0 || row === 0) continue; // the lanes, and the fires at the crossing
+            const u = col * 0.62;
+            const w = row * 0.85;
+            if (Math.hypot(u, w) > R - 0.45) continue;
+            const x = c.x + u * ca - w * sa;
+            const z = c.y + u * sa + w * ca;
+            const tg = this.groundAt(x, z);
+            const yaw = away + Math.PI / 2;
+            // A ridge tent: walls, a sloping roof in two steps, and a pennant in the army's colour on every few.
+            this.cubes.box(x, tg + 0.1, z, 0.48, 0.2, 0.36, placed % 2 ? TENT : TENT_DARK, yaw);
+            this.cubes.box(x, tg + 0.24, z, 0.32, 0.1, 0.38, placed % 2 ? TENT : TENT_DARK, yaw);
+            this.cubes.box(x, tg + 0.32, z, 0.12, 0.07, 0.4, TENT_DARK, yaw);
+            if (placed % 3 === 0) {
+              this.cubes.box(x, tg + 0.45, z, 0.02, 0.26, 0.02, LOG_DARK);
+              this.cubes.box(x + 0.06, tg + 0.53, z, 0.1, 0.07, 0.01, color);
+            }
+            placed++;
+          }
+        }
       }
-      this.addFire(c.x, g + 0.05, c.y, 0.5, t, war.id);
+      // Cook fires down the middle lane: more for a bigger army.
+      const fires = Math.max(1, Math.min(4, Math.round(army / 25)));
+      for (let k = 0; k < fires; k++) {
+        const off = (k - (fires - 1) / 2) * 1.1;
+        const fx = c.x - off * sa;
+        const fz = c.y + off * ca;
+        this.addFire(fx, this.groundAt(fx, fz) + 0.05, fz, 0.5, t, war.id * 7 + k);
+      }
+      // Supplies piled by the gate: sacks and barrels, more as the foragers bring them in.
+      const piles = Math.min(6, Math.ceil((war.campFood ?? 0) / 4));
+      for (let k = 0; k < piles; k++) {
+        const px = c.x + ca * (R - 0.6) + (k - 2.5) * 0.18 * -sa;
+        const pz = c.y + sa * (R - 0.6) + (k - 2.5) * 0.18 * ca;
+        this.cubes.box(px, this.groundAt(px, pz) + 0.08, pz, 0.15, 0.16, 0.15, k % 2 ? LOG : TENT_DARK);
+      }
       this.cubes.box(c.x + 0.4, g + 0.5, c.y - 0.3, 0.03, 1.0, 0.03, LOG_DARK);
       this.cubes.box(c.x + 0.52, g + 0.88, c.y - 0.3, 0.22, 0.16, 0.015, color);
       // The palisade goes up stake by stake.
-      const R = CONFIG.war.camp.radius;
-      const stakes = Math.floor(28 * c.built);
+      const n = Math.round(28 * (R / CONFIG.war.camp.radius));
+      const stakes = Math.floor(n * c.built);
       for (let k = 0; k < stakes; k++) {
-        if (k === 7) continue; // the way out
-        const a = (k / 28) * Math.PI * 2;
+        if (k === Math.round(n / 4)) continue; // the way out
+        const a = (k / n) * Math.PI * 2;
         const x = c.x + Math.cos(a) * R;
         const z = c.y + Math.sin(a) * R;
         this.cubes.box(x, this.groundAt(x, z) + 0.25, z, 0.13, 0.5 + (k % 3) * 0.05, 0.13, k % 2 ? LOG : LOG_DARK);
@@ -2976,7 +3014,11 @@ export class Renderer3D {
         this.cubes.part(x, g + lift, y, yaw, hs, 0, so.kind === 'knight' ? 0.5 : 0.66, 0, 0, 0, 0, 0, 0.26, so.kind === 'knight' ? 0.3 : 0.06, so.kind === 'knight' ? 0.6 : 0.3, rgb(civColor));
         lift += hs * 0.5;
       }
-      addFigure(this.cubes, x, g + lift, y, yaw, s, sim.civ(so.civId)?.color ?? '#888888', {
+      // Resting in the besiegers' camp: most sit about the fires, a few stand.
+      const camp = so.state === 'siege' && !moving && !riding && !so.leader ? ws.wars.find((w) => w.id === so.warId && w.camp && w.attackerId === so.civId)?.camp : undefined;
+      const sitting = !!camp && so.id % 3 !== 0 && Math.hypot(camp.x - x, camp.y - y) < ws.campRadius(ws.wars.find((w) => w.id === so.warId)!);
+      if (sitting) lift -= 0.07;
+      addFigure(this.cubes, x, g + lift, y, yaw, s * (sitting ? 0.82 : 1), sim.civ(so.civId)?.color ?? '#888888', {
         role,
         moving: moving && this.walkSpeed > 0 && !riding,
         phase: performance.now() / 110 + so.id,
