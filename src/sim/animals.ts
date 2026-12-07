@@ -233,7 +233,9 @@ export class AnimalSystem {
     for (const h of this.herds) {
       if (h.tamedBy) {
         const owner = this.sim.village(h.tamedBy);
-        const cap = owner ? this.sim.buildings.pastureCap(owner) : CONFIG.buildings.pastureCapacity;
+        // All the town's tamed animals share its pens: each herd grows only into the room the others leave.
+        const others = owner ? this.tamedOf(owner).reduce((n, o) => n + (o === h ? 0 : o.count), 0) : 0;
+        const cap = Math.max(CONFIG.animals.minTameHerd, (owner ? this.sim.buildings.pastureCap(owner) : CONFIG.buildings.pastureCapacity) - others);
         // Fed herds breed; a hungry village slaughters or loses its stock.
         if (owner && owner.food <= 0 && owner.surplus < 0) h.count = Math.max(CONFIG.animals.minTameHerd, h.count * (1 - CONFIG.buildings.hungryHerdLossPerYear));
         else h.count = Math.min(cap, h.count * (1 + CONFIG.buildings.tameGrowthPerYear));
@@ -312,6 +314,14 @@ export class AnimalSystem {
     const h = this.tameable(v);
     const spot = pastureSpot(this.sim, v);
     if (!h || !spot) return;
+    // The pens hold only so many: a herd bigger than the room left is split, and the rest stay wild.
+    const room = this.sim.buildings.pastureCap(v) - this.tamedOf(v).reduce((n, o) => n + o.count, 0);
+    if (room < CONFIG.animals.minTameHerd) return;
+    if (h.count > room) {
+      const rest = h.count - room;
+      h.count = room;
+      this.herds.push({ ...h, id: this.nextId++, count: rest });
+    }
     const [ox, oy] = PEN_OFFSET[h.kind] ?? [0, 0];
     const px = spot[0] + ox;
     const py = spot[1] + oy;

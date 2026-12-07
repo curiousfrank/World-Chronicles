@@ -243,7 +243,8 @@ export const CONFIG = {
     campBonus: 0.5, // woodcutters' camp: this much more wood
     lodgeBonus: 0.4, // hunting lodge: hunters catch this much more
     windmillBonus: 0.15, // windmill: this much more food from the fields
-    pastureCapacity: 30, // a pasture holds at most this many tamed animals of each kind (times its level)
+    pastureCapacity: 25, // each pen holds at most this many tamed animals, of every kind together; more animals need more pens
+    pastureMaxPens: 8, // a town can fence this many pens (the pasture's level)
     maxLevel: 3, // buildings can be enlarged twice (stores further: see storage)
     peopleForLevel: [0, 0, 250, 600], // a village needs this many people to enlarge a building to level 2, 3
     extraPerLevel: 0.25, // each level above the first gives half as much again of the building's bonus
@@ -309,6 +310,7 @@ export const CONFIG = {
     fillGap: 0.15, // ...to a village whose store is emptier by at least this much
     keepShare: 0.15, // and always keeps this share of a full store for itself
     keepFoodYears: 0.6, // ...or this many years of food
+    siegeKeepYears: 1, // a town that fears war keeps this much more back, against a siege
     minMarkup: 1.1, // only worth it if the buyer pays this much more
     costPerTile: 0.05, // coins of trouble per tile walked
     // Most one cart (with a horse) carries; a ship carries shipLoad times as much. One load never fills a town's needs.
@@ -596,6 +598,7 @@ export const CONFIG = {
     claimRadiusStart: 3, // tiles claimed around a new village
     claimRadiusPerPeople: 100, // +1 tile of radius per this many people
     claimRadiusMax: 60, // a safety limit only: borders keep growing with the town (they stop where a neighbour's begin)
+    foreignBufferTiles: 12, // nothing new is founded, built or claimed this close to another nation's border
     borderTiles: 3, // a town's border reaches this far from anything it has built (and shrinks when it is lost)
     metalReachTiles: 9, // settlers count unclaimed metal this close to a site
     settlers: 15, // people sent to found a new village
@@ -701,6 +704,7 @@ export const CONFIG = {
       wagonGuards: 2, // soldiers who walk beside each wagon
       reliefSightTiles: 18, // the plunderers hear of an enemy army this close...
       reliefFear: 0.8, // ...and leave early if it is this big against them (bigger the sooner they arrived)
+      penTaken: 0.6, // looters drive off this share of each penned herd: horses kept as horses, cattle and sheep slaughtered for meat
       packMen: 4, // with no wagon, this many soldiers carry the plunder home on their backs...
       carryEach: 5, // ...this much each
       wagonTilesPerMonth: 2.5,
@@ -1151,6 +1155,7 @@ export const CONFIG = {
     foodPeoplePerLevel: 150, // ...and each granary level for this many more
     maxLevel: 10, // storehouses and granaries can be enlarged this far
     fullAt: 0.85, // a town this close to what its stores serve builds more
+    siegeYears: 1, // a town that fears war (or has walls to hold) fills its granaries this many years deeper against a siege
     bonusLevels: 3, // only the first levels make goods keep longer or hold more each; past them they only add room
   },
   nav: {
@@ -1158,8 +1163,8 @@ export const CONFIG = {
     roadCost: 0.7, // a worn track is easier going...
     pavedCost: 0.55, // ...and a paved road easiest
     foreignLandCost: 4, // an army on the march keeps off the land of towns not in the fight...
-    underWallsCost: 25, // ...and well clear of their walls
-    wallKeepTiles: 5, // how far from walls an army keeps, if it can
+    underWallsCost: 40, // ...and well clear of their walls
+    wallKeepTiles: 6, // how far from walls an army keeps, if it can: past bowshot (archers and towers reach 4.5, crossbows 3.5)
     laneTiles: 0.2, // walkers keep this far to the right of the way, so people pass each other
     maxNodes: 40000,
     cacheSize: 3000,

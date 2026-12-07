@@ -106,6 +106,9 @@ const reservedOf = (sim: Sim) => {
 const freeCache = new Map<number, { key: string; lots: [number, number][] }>();
 let freeSim: Sim | null = null;
 
+/** Lots a house has ever stood on, per village: these stay buildable even near a foreign border. */
+let builtLots = new Map<number, Set<string>>();
+
 const lotKey = (p: [number, number]) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
 
 /** All the lots of a village free for houses, nearest the square first. */
@@ -118,12 +121,17 @@ export function townLots(sim: Sim, v: Village): [number, number][] {
   }
   const taken = reservedOf(sim).get(v.id);
   // Lots under a wall, a building or a pit are no use for houses either.
-  const key = `${signature.length}|${all.length}|${taken?.size ?? 0}|${structuresKey(sim)}`;
+  const built = builtLots.get(v.id);
+  const key = `${signature.length}|${all.length}|${taken?.size ?? 0}|${structuresKey(sim)}|${sim.claimVersion}|${built?.size ?? 0}`;
   const c = freeCache.get(v.id);
   if (c && c.key === key) return c.lots;
   const st = structures(sim);
   const W = sim.world.width;
-  const free = all.filter((p) => !taken?.has(lotKey(p)) && !st.has(Math.floor(p[1]) * W + Math.floor(p[0])));
+  // No new house goes up near another nation's border (where one already stood, it may be rebuilt).
+  const free = all.filter((p) => {
+    const i = Math.floor(p[1]) * W + Math.floor(p[0]);
+    return !taken?.has(lotKey(p)) && !st.has(i) && (!sim.nearForeign(v.civId, i) || !!built?.has(lotKey(p)));
+  });
   freeCache.set(v.id, { key, lots: free });
   return free;
 }
@@ -181,7 +189,12 @@ export function houseTiles(sim: Sim, v: Village): Set<number> {
   if (c && c.lots === lots && c.n === n) return c.tiles;
   const W = sim.world.width;
   const tiles = new Set<number>();
-  for (let i = 0; i < n; i++) tiles.add(Math.floor(lots[i][1]) * W + Math.floor(lots[i][0]));
+  let built = builtLots.get(v.id);
+  if (!built) builtLots.set(v.id, (built = new Set()));
+  for (let i = 0; i < n; i++) {
+    tiles.add(Math.floor(lots[i][1]) * W + Math.floor(lots[i][0]));
+    built.add(lotKey(lots[i]));
+  }
   houseTileCache.set(v, { lots, n, tiles });
   return tiles;
 }
@@ -205,6 +218,7 @@ export function townStreets(sim: Sim, v: Village, within: number): [number, numb
 /** Forget everything (a new world). */
 export function resetTowns(): void {
   reservedAll = new WeakMap();
+  builtLots = new Map();
   freeCache.clear();
   lots.clear();
   streets.clear();

@@ -704,7 +704,8 @@ export class BuildingSystem {
       case 'storehouse':
         return v.population > this.goodsRoom(v) * CONFIG.storage.fullAt || (['wood', 'stone', 'iron', 'wool', 'leather'] as Good[]).some((g) => v.store[g] >= sim.resources.cap(v, g) * 0.9);
       case 'pasture':
-        return sim.animals.tamedOf(v).some((h) => h.count >= this.pastureCap(v) * 0.95);
+        // The pens are full: another is fenced for the herds to grow into.
+        return sim.animals.tamedOf(v).reduce((n, h) => n + h.count, 0) >= this.pastureCap(v) * 0.9;
       default:
         // Fields, mills, lodges, camps and markets: worth enlarging for a bigger town.
         return true;
@@ -732,6 +733,8 @@ export class BuildingSystem {
     // A deposit with nothing on it yet: dig it.
     for (const d of sim.resources.depositsOf(v)) {
       if (w.pits.has(d.id) || w.projects.some((p) => p.depositId === d.id)) continue;
+      // Nothing new goes up near another nation's border.
+      if (sim.nearForeign(v.civId, d.y * sim.world.width + d.x)) continue;
       // Not where a house, building or wall already stands (fields and pens make way).
       const on = claimed(sim).get(d.y * sim.world.width + d.x);
       if (on && on !== 'field' && on !== 'pen' && on !== 'camp') continue;
@@ -783,8 +786,9 @@ export class BuildingSystem {
       const l = this.level(v, id);
       // Stores grow as long as the town does; the rest stop at the usual size.
       const store = id === 'granary' || id === 'storehouse';
-      if (l === 0 || l >= (store ? CONFIG.storage.maxLevel : b.maxLevel) || going(id)) continue;
-      if (!store && v.population < b.peopleForLevel[l + 1]) continue;
+      const pens = id === 'pasture';
+      if (l === 0 || l >= (store ? CONFIG.storage.maxLevel : pens ? b.pastureMaxPens : b.maxLevel) || going(id)) continue;
+      if (!store && !pens && v.population < b.peopleForLevel[l + 1]) continue;
       if (!this.stretched(v, id) || !this.affordable(v, id, l + 1)) continue;
       return { id, depositId: 0, level: l + 1 };
     }

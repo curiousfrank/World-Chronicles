@@ -313,6 +313,63 @@ export class Sim {
   readonly claims = new Map<number, number[]>();
   /** Goes up whenever claims change, so drawing knows to refresh. */
   claimVersion = 0;
+  private buffers = new Map<number, { ver: number; near: Uint8Array }>();
+
+  /**
+   * Per tile, 1 where it lies within CONFIG.expansion.foreignBufferTiles of land another nation
+   * holds: a nation founds no town, raises no building and claims no new land there.
+   * civId -1 (a band with no nation) counts every nation's land as foreign.
+   */
+  foreignBuffer(civId: number): Uint8Array {
+    const c = this.buffers.get(civId);
+    if (c && c.ver === this.claimVersion) return c.near;
+    const W = this.world.width;
+    const H = this.world.height;
+    const N = W * H;
+    const civOf = new Map<number, number>();
+    for (const v of this.villages) civOf.set(v.id, v.civId);
+    // Chamfer distance in thirds of a tile (3 straight, 4 diagonal), out to the buffer.
+    const R = CONFIG.expansion.foreignBufferTiles * 3;
+    const d = new Uint16Array(N).fill(R + 1);
+    for (let i = 0; i < N; i++) {
+      const o = this.owner[i];
+      if (o !== 0 && civOf.get(o) !== civId) d[i] = 0;
+    }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      let m = d[i];
+      if (m === 0) continue;
+      if (x > 0) m = Math.min(m, d[i - 1] + 3);
+      if (y > 0) {
+        m = Math.min(m, d[i - W] + 3);
+        if (x > 0) m = Math.min(m, d[i - W - 1] + 4);
+        if (x < W - 1) m = Math.min(m, d[i - W + 1] + 4);
+      }
+      d[i] = m;
+    }
+    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+      const i = y * W + x;
+      let m = d[i];
+      if (m === 0) continue;
+      if (x < W - 1) m = Math.min(m, d[i + 1] + 3);
+      if (y < H - 1) {
+        m = Math.min(m, d[i + W] + 3);
+        if (x < W - 1) m = Math.min(m, d[i + W + 1] + 4);
+        if (x > 0) m = Math.min(m, d[i + W - 1] + 4);
+      }
+      d[i] = m;
+    }
+    const near = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (d[i] <= R) near[i] = 1;
+    this.buffers.set(civId, { ver: this.claimVersion, near });
+    return near;
+  }
+
+  /** Is this tile too close to a foreign border for this nation to found, build or claim on? */
+  nearForeign(civId: number | null, i: number): boolean {
+    return this.foreignBuffer(civId ?? -1)[i] === 1;
+  }
+
   /** Pairs of civilizations whose borders have met (for the Chronicle). */
   readonly metPairs = new Set<string>();
   /** Nation id -> the foreign towns its people have seen. Nobody knows of a town until someone has been near it. */
@@ -813,7 +870,9 @@ export class Sim {
 
   /** Years of food a village can keep: more once it has pots to keep it in. */
   storedYears(v: Village): number {
-    return CONFIG.economy.maxStoredYears + CONFIG.tech.potteryStoredYears * Math.min(CONFIG.storage.bonusLevels, this.buildings.level(v, 'granary')) + CONFIG.works.smokehouse * this.buildings.gain(v, 'smokehouse');
+    // A town that fears war, or has walls to hold, lays in more against a siege.
+    const siege = this.planner.threatened(v) || !!this.forts.fortOf(v) ? CONFIG.storage.siegeYears : 0;
+    return CONFIG.economy.maxStoredYears + siege + CONFIG.tech.potteryStoredYears * Math.min(CONFIG.storage.bonusLevels, this.buildings.level(v, 'granary')) + CONFIG.works.smokehouse * this.buildings.gain(v, 'smokehouse');
   }
 
   /** Food a village makes per year right now. */
@@ -1656,9 +1715,11 @@ export class Sim {
         if (x < 0 || y < 0 || x >= W || y >= sim.world.height || !walkable(sim.world, x, y)) continue;
         const i = y * W + x;
         const o = sim.owner[i];
-        if (o === 0 || o === v.id) want.add(i);
+        // Land already held is kept; open land near another nation's border is not taken.
+        if (o === v.id || (o === 0 && !buffer[i])) want.add(i);
       }
     };
+    const buffer = this.foreignBuffer(v.civId);
     add(v.x, v.y, r0);
     const maxR = CONFIG.expansion.claimRadiusMax - B;
     const near = (a: number) => (a % W - v.x) ** 2 + (Math.floor(a / W) - v.y) ** 2 <= maxR * maxR;
@@ -1834,7 +1895,7 @@ export class Sim {
         // An empty town is worth settling even close to others: its houses, halls, walls and fields are already there.
         const ruin = this.ruins.at(n.x, n.y);
         const minD = ruin ? e.minDistance * CONFIG.ruins.settleNearShare : e.minDistance;
-        if (straight < minD || this.owner[key] !== 0) continue;
+        if (straight < minD || this.owner[key] !== 0 || this.nearForeign(v.civId, key)) continue;
         const near = this.nearestVillage(n.x, n.y);
         if (near && dist(near, n) < minD) continue;
         let ore = 0;
@@ -1886,7 +1947,7 @@ export class Sim {
     const tx = Math.floor(band.x);
     const ty = Math.floor(band.y);
     const home = (band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined) ?? this.villages.find((v) => v.civId === band.civId);
-    const free = this.owner[ty * this.world.width + tx] === 0;
+    const free = this.owner[ty * this.world.width + tx] === 0 && !this.nearForeign(band.civId, ty * this.world.width + tx);
     const near = this.nearestVillage(tx, ty);
     const tooClose = near && dist(near, { x: tx, y: ty }) < CONFIG.expansion.minDistance / 2;
     if (!civ || !civ.alive || !arrived || !free || tooClose || this.villages.length >= CONFIG.expansion.maxVillagesInWorld) {
@@ -2183,7 +2244,7 @@ export class Sim {
   }
 
   private siteScore(p: Point, start: Point): number {
-    if (this.owner[p.y * this.world.width + p.x] !== 0) return -Infinity;
+    if (this.owner[p.y * this.world.width + p.x] !== 0 || this.nearForeign(null, p.y * this.world.width + p.x)) return -Infinity;
     const near = this.nearestVillage(p.x, p.y);
     if (near && dist(near, p) <= CONFIG.bands.joinVillageRadius * 2) return -Infinity;
     // Mostly food, with a small preference for not walking too far.

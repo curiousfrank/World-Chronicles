@@ -253,7 +253,7 @@ export class OutpostSystem {
       const x = i % W;
       const y = (i - x) / W;
       const d = steps.get(i)!;
-      if (i !== start && sim.owner[i] === 0 && !this.outposts.some((p) => p.y * W + p.x === i)) {
+      if (i !== start && sim.owner[i] === 0 && !sim.nearForeign(v.civId, i) && !this.outposts.some((p) => p.y * W + p.x === i)) {
         const hit = kind === 'wood' ? sim.world.tiles[i] === Tile.Forest : ore!.has(i);
         if (hit) {
           const path: Point[] = [];

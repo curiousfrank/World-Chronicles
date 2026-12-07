@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import type { World } from '../sim/world';
+import { walkable } from '../sim/world';
 import type { Sim, Village } from '../sim/sim';
 import { CONFIG } from '../config';
 import { Tile } from '../sim/tiles';
@@ -140,6 +141,7 @@ const WARE_COLOR: Record<string, [number, number, number]> = {
 const TIMBER = rgb('#5b3a20');
 const SHUTTER = rgb('#4f6b3a');
 const SHINGLE = rgb('#8a5236');
+const TILE_RED = rgb('#a8452f');
 const SHINGLE_DARK = rgb('#6f3f2a');
 const HIT_RED = rgb('#ff2a1a');
 const TROOP_ROLE: Record<TroopClass, Role3D> = { spear: 'soldier', archer: 'archer', sword: 'swordsman', pike: 'pikeman', crossbow: 'crossbowman', horse: 'horseman', knight: 'knight', militia: 'militia' };
@@ -1882,7 +1884,16 @@ export class Renderer3D {
       const g = this.groundAt(x, z);
       if (id === 'windmill') this.addWindmill(x, g, z);
       else if (id === 'lodge') this.addLodge(x, g, z);
-      else if (id === 'pasture') this.addPasture(x, g, z);
+      else if (id === 'pasture') {
+        // One fenced pen for each the town has built, laid out side by side.
+        const n = sim.buildings.level(vil, 'pasture');
+        const at = [[0, 0], [2, 0], [0, 2], [2, 2], [-2, 0], [-2, 2], [0, -2], [2, -2]];
+        for (let k = 0; k < Math.min(n, at.length); k++) {
+          const px = x + at[k][0], pz = z + at[k][1];
+          if (k > 0 && !walkable(sim.world, Math.floor(px), Math.floor(pz))) continue;
+          this.addPasture(px, this.groundAt(px, pz), pz);
+        }
+      }
       else if (id === 'granary') {
         // One granary for each size, side by side.
         const n = sim.buildings.level(vil, 'granary');
@@ -1946,14 +1957,20 @@ export class Renderer3D {
       b.box(tx, g + h + 0.06, tz, 0.18, 0.14, 0.18, leaf);
     };
     switch (id) {
-      case 'bakery':
-        house(x, z, 0.5, 0.42, 0.28, WALL, THATCH);
-        b.box(x - 0.18, g + 0.5, z - 0.1, 0.08, 0.2, 0.08, STONE_DARK);
-        smoke(x - 0.18, g + 0.62, z - 0.1);
-        // The oven: a clay dome by the door, glowing.
-        b.box(x + 0.32, g + 0.07, z + 0.12, 0.16, 0.14, 0.16, CLAY);
-        b.box(x + 0.32, g + 0.07, z + 0.205, 0.06, 0.06, 0.01, FIRE_ORANGE);
+      case 'bakery': {
+        // Two great domed clay ovens in front of a small thatched bakehouse, a woodpile and flour sacks.
+        house(x, z - 0.2, 0.44, 0.24, 0.22, WALL, THATCH);
+        for (const ox of [-0.16, 0.16]) {
+          b.box(x + ox, g + 0.07, z + 0.14, 0.24, 0.14, 0.22, CLAY);
+          b.box(x + ox, g + 0.17, z + 0.14, 0.16, 0.07, 0.15, CLAY);
+          b.box(x + ox, g + 0.22, z + 0.14, 0.08, 0.04, 0.08, CLAY);
+          this.glow.box(x + ox, g + 0.07, z + 0.255, 0.08, 0.07, 0.01, FIRE_ORANGE);
+          smoke(x + ox, g + 0.26, z + 0.14, 2);
+        }
+        for (let k = 0; k < 3; k++) b.box(x + 0.4, g + 0.03 + k * 0.05, z - 0.05, 0.08, 0.05, 0.3, k % 2 ? LOG : LOG_DARK);
+        for (let k = 0; k < 3; k++) b.box(x - 0.38, g + 0.05, z - 0.1 + k * 0.11, 0.09, 0.1, 0.08, rgb('#e8dcc0'));
         break;
+      }
       case 'brewery':
         house(x, z, 0.56, 0.42, 0.3, WALL, SHINGLE);
         // The malt kiln: a square tower with a pointed cowl, venting steam.
@@ -1964,13 +1981,20 @@ export class Renderer3D {
         for (let k = 0; k < 3; k++) b.box(x - 0.18 + k * 0.14, g + 0.06, z + 0.32, 0.1, 0.12, 0.1, BARREL);
         b.box(x - 0.11, g + 0.17, z + 0.32, 0.1, 0.1, 0.1, BARREL);
         break;
-      case 'smokehouse':
-        house(x, z, 0.34, 0.34, 0.26, LOG_DARK, SHINGLE_DARK);
-        // A raised louvre along the ridge, and hams hung under the eaves.
-        b.box(x, g + 0.5, z, 0.12, 0.08, 0.3, LOG_DARK);
-        for (let k = 0; k < 3; k++) b.box(x - 0.1 + k * 0.1, g + 0.2, z + 0.2, 0.05, 0.08, 0.04, rgb('#8a3a2a'));
-        smoke(x, g + 0.56, z, 4);
+      case 'smokehouse': {
+        // A squat round hut of stacked logs under a tall cone of a roof, smoke pouring from its vent, fish and hams on racks.
+        for (let k = 0; k < 4; k++) {
+          const w = 0.34 - (k % 2) * 0.02;
+          b.box(x - 0.08, g + 0.04 + k * 0.06, z, w, 0.06, 0.34 - ((k + 1) % 2) * 0.02, k % 2 ? LOG : LOG_DARK);
+        }
+        for (let k = 0; k < 4; k++) b.box(x - 0.08, g + 0.3 + k * 0.07, z, 0.4 - k * 0.1, 0.07, 0.4 - k * 0.1, SHINGLE_DARK);
+        smoke(x - 0.08, g + 0.6, z, 5);
+        b.box(x - 0.08, g + 0.12, z + 0.175, 0.08, 0.16, 0.005, DOOR);
+        b.box(x + 0.26, g + 0.26, z, 0.02, 0.02, 0.36, POLE);
+        for (const pz of [-0.16, 0.16]) b.box(x + 0.26, g + 0.13, z + pz, 0.02, 0.26, 0.02, POLE);
+        for (let k = 0; k < 5; k++) b.box(x + 0.26, g + 0.2, z - 0.12 + k * 0.06, 0.03, 0.09, 0.03, k % 2 ? rgb('#8a3a2a') : STONE_LIGHT);
         break;
+      }
       case 'fishery':
         // Drying racks hung with fish, and a pile of nets.
         for (let k = 0; k < 2; k++) {
@@ -2039,100 +2063,180 @@ export class Renderer3D {
         smoke(x + 0.12, g + 0.72, z - 0.06, 3);
         for (let k = 0; k < 3; k++) b.box(x + 0.3, g + 0.03 + k * 0.035, z + 0.12, 0.14, 0.03, 0.05, rgb('#c9d1d8'));
         break;
-      case 'smithy':
-      case 'armourer':
-      case 'weaponsmith': {
-        house(x - 0.08, z - 0.06, 0.44, 0.34, 0.26, STONE, SHINGLE_DARK, true);
-        // The forge out front under a lean-to, the anvil, and what this smith makes.
-        b.box(x + 0.22, g + 0.08, z + 0.2, 0.14, 0.16, 0.14, STONE_DARK);
-        this.glow.box(x + 0.22, g + 0.17, z + 0.2, 0.08, 0.02, 0.08, FIRE_ORANGE);
-        b.box(x + 0.02, g + 0.07, z + 0.24, 0.1, 0.06, 0.05, IRON);
-        b.box(x + 0.02, g + 0.03, z + 0.24, 0.05, 0.06, 0.04, LOG_DARK);
-        smoke(x + 0.22, g + 0.26, z + 0.2, 2);
-        // A lean-to roof over the forge, and a quenching tub.
-        b.box(x + 0.22, g + 0.34, z + 0.2, 0.26, 0.03, 0.26, SHINGLE_DARK);
-        b.box(x + 0.34, g + 0.17, z + 0.32, 0.02, 0.34, 0.02, POLE);
-        b.box(x + 0.38, g + 0.05, z + 0.06, 0.1, 0.1, 0.1, BARREL);
-        if (id === 'armourer') {
-          // A suit of mail on a stand.
-          b.box(x - 0.3, g + 0.14, z + 0.22, 0.02, 0.28, 0.02, POLE);
-          b.box(x - 0.3, g + 0.22, z + 0.22, 0.12, 0.12, 0.06, IRON);
-          b.box(x - 0.3, g + 0.32, z + 0.22, 0.07, 0.07, 0.07, IRON);
-        } else if (id === 'weaponsmith') {
-          // A rack of swords and spears.
-          b.box(x - 0.3, g + 0.18, z + 0.22, 0.2, 0.02, 0.02, POLE);
-          for (let k = 0; k < 4; k++) b.box(x - 0.38 + k * 0.055, g + 0.13, z + 0.23, 0.015, 0.24, 0.015, IRON);
+      case 'smithy': {
+        // An open-sided forge shed: four posts and a roof, no walls, a great hearth and its chimney through the roof.
+        for (const [px, pz] of [[-0.3, -0.24], [0.3, -0.24], [-0.3, 0.24], [0.3, 0.24]]) b.box(x + px, g + 0.17, z + pz, 0.04, 0.34, 0.04, LOG_DARK);
+        b.box(x, g + 0.36, z, 0.7, 0.04, 0.56, SHINGLE_DARK);
+        b.box(x - 0.14, g + 0.1, z - 0.1, 0.22, 0.2, 0.2, STONE_DARK);
+        this.glow.box(x - 0.14, g + 0.21, z - 0.1, 0.14, 0.02, 0.14, FIRE_ORANGE);
+        b.box(x - 0.14, g + 0.42, z - 0.1, 0.1, 0.5, 0.1, STONE_DARK);
+        smoke(x - 0.14, g + 0.7, z - 0.1, 3);
+        // Anvil on its block, a grindstone wheel, a quenching tub, a heap of iron.
+        b.box(x + 0.12, g + 0.04, z + 0.06, 0.06, 0.08, 0.06, LOG_DARK);
+        b.box(x + 0.12, g + 0.1, z + 0.06, 0.14, 0.05, 0.06, IRON);
+        b.box(x + 0.2, g + 0.1, z - 0.14, 0.02, 0.16, 0.16, STONE_LIGHT);
+        b.box(x - 0.2, g + 0.05, z + 0.16, 0.1, 0.1, 0.1, BARREL);
+        for (let k = 0; k < 3; k++) b.box(x + 0.42, g + 0.02 + k * 0.03, z + 0.1, 0.12, 0.03, 0.05, IRON);
+        break;
+      }
+      case 'armourer': {
+        // A flat-roofed stone workshop under a red-tiled front awning, a row of suits of mail on stands, shields on the wall.
+        b.box(x, g + 0.02, z - 0.08, 0.62, 0.04, 0.4, STONE_DARK);
+        b.box(x, g + 0.18, z - 0.08, 0.58, 0.32, 0.36, STONE);
+        b.box(x, g + 0.35, z - 0.08, 0.62, 0.03, 0.4, STONE_DARK);
+        b.box(x, g + 0.3, z + 0.16, 0.62, 0.03, 0.14, TILE_RED);
+        for (const px of [-0.28, 0.28]) b.box(x + px, g + 0.15, z + 0.22, 0.03, 0.3, 0.03, POLE);
+        for (let k = 0; k < 3; k++) b.box(x - 0.18 + k * 0.18, g + 0.22, z + 0.105, 0.1, 0.12, 0.01, k === 1 ? flag : IRON);
+        b.box(x + 0.2, g + 0.42, z - 0.18, 0.08, 0.14, 0.08, STONE_DARK);
+        smoke(x + 0.2, g + 0.5, z - 0.18, 2);
+        for (let k = 0; k < 3; k++) {
+          const sx = x - 0.24 + k * 0.24;
+          b.box(sx, g + 0.12, z + 0.36, 0.02, 0.24, 0.02, POLE);
+          b.box(sx, g + 0.2, z + 0.36, 0.12, 0.13, 0.06, IRON);
+          b.box(sx, g + 0.3, z + 0.36, 0.07, 0.07, 0.07, IRON);
         }
         break;
       }
-      case 'fletcher':
-        house(x - 0.08, z - 0.06, 0.38, 0.3, 0.22, WALL, THATCH);
-        // A rack of arrow shafts drying, and bundles of feathers.
-        b.box(x - 0.08, g + 0.2, z + 0.24, 0.36, 0.02, 0.02, POLE);
-        for (let k = 0; k < 7; k++) b.box(x - 0.24 + k * 0.053, g + 0.12, z + 0.25, 0.012, 0.22, 0.012, ARROW_SHAFT);
-        b.box(x + 0.28, g + 0.16, z + 0.2, 0.02, 0.2, 0.14, rgb('#e8dcc0'));
-        b.box(x + 0.29, g + 0.17, z + 0.2, 0.01, 0.06, 0.06, rgb('#b8322a'));
+      case 'weaponsmith': {
+        // A walled yard: a small forge hut in the back corner, a tall rack of spears and swords, a straw dummy to try the edge on.
+        for (const [ox, oz, w, d] of [[0, -0.36, 0.76, 0.05], [-0.36, 0, 0.05, 0.76], [0.36, 0, 0.05, 0.76], [-0.24, 0.36, 0.28, 0.05], [0.24, 0.36, 0.28, 0.05]] as [number, number, number, number][]) b.box(x + ox, g + 0.07, z + oz, w, 0.14, d, STONE);
+        house(x - 0.17, z - 0.18, 0.3, 0.26, 0.24, STONE, SHINGLE_DARK, true);
+        b.box(x - 0.26, g + 0.42, z - 0.26, 0.08, 0.16, 0.08, STONE_DARK);
+        smoke(x - 0.26, g + 0.52, z - 0.26, 2);
+        b.box(x + 0.2, g + 0.3, z - 0.2, 0.24, 0.02, 0.02, POLE);
+        b.box(x + 0.2, g + 0.06, z - 0.2, 0.24, 0.02, 0.02, POLE);
+        for (let k = 0; k < 6; k++) b.box(x + 0.1 + k * 0.04, g + 0.2, z - 0.19, 0.012, 0.4, 0.012, k % 2 ? IRON : LOG);
+        for (let k = 0; k < 3; k++) b.box(x + 0.12 + k * 0.08, g + 0.43, z - 0.19, 0.02, 0.05, 0.02, IRON);
+        // The dummy: a post, a sack body, a crossbar.
+        b.box(x + 0.16, g + 0.14, z + 0.16, 0.03, 0.28, 0.03, POLE);
+        b.box(x + 0.16, g + 0.22, z + 0.16, 0.1, 0.12, 0.08, rgb('#cdb98a'));
+        b.box(x + 0.16, g + 0.24, z + 0.16, 0.24, 0.02, 0.02, POLE);
         break;
-      case 'weaver':
-        house(x, z - 0.06, 0.46, 0.32, 0.26, WALL, THATCH);
-        // A line of dyed cloth hung out to dry.
-        b.box(x - 0.34, g + 0.18, z + 0.36, 0.02, 0.36, 0.02, POLE);
-        b.box(x + 0.34, g + 0.18, z + 0.36, 0.02, 0.36, 0.02, POLE);
-        b.box(x, g + 0.35, z + 0.36, 0.68, 0.01, 0.01, ROPE);
-        for (let k = 0; k < 4; k++) b.box(x - 0.24 + k * 0.16, g + 0.26, z + 0.36, 0.12, 0.16, 0.005, k % 2 ? flag : [rgb('#c9a23a'), rgb('#6f8fc9')][k / 2]);
-        // Bolts of cloth in the doorway, in the town's colour.
-        for (let k = 0; k < 3; k++) b.box(x - 0.14 + k * 0.1, g + 0.04, z + 0.28, 0.08, 0.08, 0.16, k === 1 ? flag : rgb('#e8e2d6'));
-        break;
-      case 'tannery':
-        for (let k = 0; k < 3; k++) {
-          const rx = x - 0.24 + k * 0.24;
-          b.box(rx, g + 0.15, z - 0.15, 0.03, 0.3, 0.03, POLE);
-          b.box(rx, g + 0.18, z - 0.1, 0.18, 0.16, 0.01, rgb('#8a5a35'));
+      }
+      case 'fletcher': {
+        // An open drying shed full of racked shafts, and an archery butt to try the arrows.
+        for (const [px, pz] of [[-0.3, -0.2], [0.1, -0.2], [-0.3, 0.12], [0.1, 0.12]]) b.box(x + px, g + 0.14, z + pz, 0.03, 0.28, 0.03, POLE);
+        b.box(x - 0.1, g + 0.3, z - 0.04, 0.48, 0.03, 0.4, THATCH);
+        for (let r = 0; r < 2; r++) {
+          b.box(x - 0.1, g + 0.2 - r * 0.08, z - 0.12 + r * 0.14, 0.38, 0.015, 0.015, POLE);
+          for (let k = 0; k < 9; k++) b.box(x - 0.27 + k * 0.042, g + 0.12 - r * 0.08, z - 0.11 + r * 0.14, 0.01, 0.18, 0.01, ARROW_SHAFT);
         }
-        b.box(x - 0.1, g + 0.05, z + 0.2, 0.18, 0.1, 0.18, BARREL);
-        b.box(x + 0.15, g + 0.05, z + 0.2, 0.18, 0.1, 0.18, BARREL);
+        b.box(x + 0.34, g + 0.06, z + 0.2, 0.06, 0.12, 0.06, rgb('#e8dcc0'));
+        // The butt: a straw boss on legs with its painted rings.
+        b.box(x + 0.32, g + 0.18, z - 0.18, 0.04, 0.32, 0.24, rgb('#d8bf6a'));
+        b.box(x + 0.3, g + 0.2, z - 0.18, 0.01, 0.16, 0.16, rgb('#f4efe2'));
+        b.box(x + 0.295, g + 0.2, z - 0.18, 0.01, 0.1, 0.1, rgb('#b8322a'));
+        b.box(x + 0.29, g + 0.2, z - 0.18, 0.01, 0.04, 0.04, GOLD);
         break;
-      case 'warehouse':
-        house(x, z, 0.74, 0.5, 0.44, TIMBER, SHINGLE);
-        // Great double doors, a hoist beam over a loft door, crates and sacks waiting.
-        b.box(x - 0.12, g + 0.16, z + 0.255, 0.24, 0.3, 0.01, PLANK_DARK);
-        b.box(x + 0.2, g + 0.36, z + 0.255, 0.1, 0.1, 0.01, PLANK_DARK);
-        b.box(x + 0.2, g + 0.47, z + 0.3, 0.03, 0.03, 0.12, LOG_DARK);
-        b.box(x + 0.2, g + 0.36, z + 0.35, 0.005, 0.2, 0.005, ROPE);
-        for (let k = 0; k < 3; k++) b.box(x - 0.26 + k * 0.13, g + 0.06, z + 0.36, 0.1, 0.12, 0.1, PLANK);
-        for (let k = 0; k < 2; k++) b.box(x + 0.14 + k * 0.12, g + 0.05, z + 0.38, 0.1, 0.1, 0.08, rgb('#cdb98a'));
+      }
+      case 'weaver': {
+        // A long, low cottage and, out front, a great standing loom strung in colours, and dye vats in a row.
+        house(x, z - 0.2, 0.66, 0.22, 0.18, WALL, THATCH_DARK);
+        b.box(x - 0.06, g + 0.17, z + 0.1, 0.03, 0.34, 0.03, LOG_DARK);
+        b.box(x + 0.3, g + 0.17, z + 0.1, 0.03, 0.34, 0.03, LOG_DARK);
+        b.box(x + 0.12, g + 0.33, z + 0.1, 0.4, 0.03, 0.03, LOG_DARK);
+        b.box(x + 0.12, g + 0.06, z + 0.1, 0.4, 0.03, 0.03, LOG_DARK);
+        for (let k = 0; k < 8; k++) b.box(x - 0.03 + k * 0.042, g + 0.2, z + 0.1, 0.03, 0.24, 0.005, [flag, rgb('#c9a23a'), rgb('#6f8fc9'), rgb('#e8e2d6')][k % 4]);
+        for (let k = 0; k < 3; k++) {
+          b.box(x - 0.3 + k * 0.1, g + 0.05, z + 0.28, 0.08, 0.1, 0.08, BARREL);
+          b.box(x - 0.3 + k * 0.1, g + 0.101, z + 0.28, 0.06, 0.005, 0.06, [rgb('#b8322a'), rgb('#3a5fa8'), rgb('#d8b23a')][k]);
+        }
         break;
-      case 'inn':
-        house(x, z, 0.56, 0.44, 0.44, WALL, SHINGLE);
-        // The upper floor jutting out over the street, half-timbered, with a row of windows.
-        b.box(x, g + 0.36, z + 0.25, 0.6, 0.16, 0.06, WALL);
-        for (let k = 0; k < 4; k++) b.box(x - 0.22 + k * 0.147, g + 0.36, z + 0.281, 0.02, 0.16, 0.005, TIMBER);
-        for (let k = 0; k < 3; k++) b.box(x - 0.15 + k * 0.15, g + 0.37, z + 0.282, 0.06, 0.06, 0.005, WINDOW);
-        b.box(x - 0.18, g + 0.62, z - 0.1, 0.08, 0.2, 0.08, STONE_DARK);
-        smoke(x - 0.18, g + 0.74, z - 0.1, 2);
-        // A water trough for the travellers' horses.
-        b.box(x + 0.36, g + 0.04, z - 0.05, 0.08, 0.08, 0.24, PLANK_DARK);
-        // A hanging sign and a lantern.
-        b.box(x + 0.32, g + 0.34, z + 0.22, 0.12, 0.02, 0.02, POLE);
-        b.box(x + 0.36, g + 0.28, z + 0.22, 0.08, 0.1, 0.01, flag);
-        b.box(x - 0.2, g + 0.2, z + 0.23, 0.04, 0.05, 0.04, FIRE_YELLOW);
+      }
+      case 'tannery': {
+        // A field of soaking pits, each a different brew, hides stretched on frames, and a reeking shed.
+        house(x - 0.26, z - 0.26, 0.24, 0.2, 0.18, LOG_DARK, THATCH_DARK);
+        const brews = [rgb('#6b4a2a'), rgb('#a8893a'), rgb('#8a6a4a'), rgb('#5a6a3a'), rgb('#9a7a50'), rgb('#6b4a2a')];
+        for (let k = 0; k < 6; k++) {
+          const px = x - 0.1 + (k % 3) * 0.17;
+          const pz = z + 0.02 + Math.floor(k / 3) * 0.17;
+          b.box(px, g + 0.02, pz, 0.14, 0.04, 0.14, STONE_DARK);
+          b.box(px, g + 0.041, pz, 0.1, 0.005, 0.1, brews[k]);
+        }
+        for (let k = 0; k < 2; k++) {
+          const fx = x + 0.06 + k * 0.24;
+          b.box(fx - 0.09, g + 0.14, z - 0.26, 0.02, 0.28, 0.02, POLE);
+          b.box(fx + 0.09, g + 0.14, z - 0.26, 0.02, 0.28, 0.02, POLE);
+          b.box(fx, g + 0.17, z - 0.26, 0.16, 0.18, 0.01, rgb('#8a5a35'));
+        }
+        b.box(x - 0.34, g + 0.06, z + 0.2, 0.1, 0.12, 0.1, BARREL);
         break;
-      case 'mint':
-        house(x, z, 0.5, 0.42, 0.34, STONE_LIGHT, STONE_DARK, true);
-        b.box(x, g + 0.3, z + 0.215, 0.5, 0.03, 0.01, GOLD);
-        // A squat strong-tower at the corner, topped in gold, and a stamped coin over the door.
-        b.box(x + 0.24, g + 0.3, z - 0.16, 0.16, 0.6, 0.16, STONE_LIGHT);
-        b.box(x + 0.24, g + 0.64, z - 0.16, 0.12, 0.08, 0.12, GOLD);
-        b.box(x, g + 0.25, z + 0.222, 0.08, 0.08, 0.01, GOLD);
-        b.box(x - 0.08, g + 0.1, z + 0.22, 0.04, 0.2, 0.01, IRON);
+      }
+      case 'warehouse': {
+        // A great long barn on a stone plinth with a hipped roof, a loft hoist over wide doors, crates, sacks and a cart at the dock.
+        b.box(x, g + 0.05, z, 0.84, 0.1, 0.56, STONE_DARK);
+        b.box(x, g + 0.25, z, 0.8, 0.3, 0.52, TIMBER);
+        for (let k = 0; k < 6; k++) b.box(x - 0.35 + k * 0.14, g + 0.25, z + 0.261, 0.02, 0.3, 0.005, LOG_DARK);
+        for (let k = 0; k < 3; k++) b.box(x, g + 0.44 + k * 0.07, z, 0.86 - k * 0.2, 0.07, 0.58 - k * 0.18, k % 2 ? SHINGLE_DARK : SHINGLE);
+        b.box(x - 0.14, g + 0.22, z + 0.264, 0.26, 0.24, 0.005, rgb('#cdb98a'));
+        b.box(x - 0.14, g + 0.22, z + 0.266, 0.01, 0.24, 0.005, PLANK_DARK);
+        b.box(x + 0.22, g + 0.36, z + 0.264, 0.1, 0.08, 0.005, PLANK_DARK);
+        b.box(x + 0.22, g + 0.47, z + 0.33, 0.03, 0.03, 0.16, LOG_DARK);
+        b.box(x + 0.22, g + 0.32, z + 0.4, 0.005, 0.28, 0.005, ROPE);
+        b.box(x + 0.22, g + 0.18, z + 0.4, 0.06, 0.06, 0.06, PLANK);
+        for (let k = 0; k < 4; k++) b.box(x - 0.34 + k * 0.1, g + 0.05 + (k === 1 ? 0.09 : 0), z + 0.36, 0.09, 0.09, 0.09, PLANK);
+        // The cart, backed up to the doors.
+        b.box(x + 0.02, g + 0.08, z + 0.42, 0.16, 0.04, 0.2, PLANK_DARK);
+        for (const ox of [-0.09, 0.11]) b.box(x + ox, g + 0.05, z + 0.42, 0.02, 0.1, 0.1, LOG_DARK);
+        b.box(x + 0.02, g + 0.13, z + 0.42, 0.1, 0.06, 0.12, rgb('#cdb98a'));
         break;
-      case 'library':
-        // A tall stone hall with a blue-slate roof, arched windows, and a reading bench out front.
-        house(x, z, 0.56, 0.44, 0.4, STONE_LIGHT, rgb('#4a5a7a'), true);
-        for (let k = 0; k < 3; k++) b.box(x - 0.18 + k * 0.18, g + 0.3, z + 0.225, 0.06, 0.14, 0.01, rgb('#e8c870'));
-        b.box(x, g + 0.06, z + 0.34, 0.3, 0.03, 0.08, PLANK);
-        b.box(x - 0.08, g + 0.09, z + 0.34, 0.08, 0.02, 0.06, rgb('#e8dcc0'));
+      }
+      case 'inn': {
+        // Two full storeys, the upper one jutting out on every side, half-timbered, a stable lean-to and a hanging sign.
+        b.box(x, g + 0.02, z, 0.58, 0.04, 0.44, FOOTING);
+        b.box(x, g + 0.17, z, 0.54, 0.3, 0.4, STONE_LIGHT);
+        b.box(x, g + 0.44, z, 0.64, 0.24, 0.5, WALL);
+        for (let k = 0; k < 5; k++) b.box(x - 0.28 + k * 0.14, g + 0.44, z + 0.251, 0.02, 0.24, 0.005, TIMBER);
+        b.box(x, g + 0.44, z + 0.252, 0.64, 0.02, 0.005, TIMBER);
+        for (let k = 0; k < 4; k++) b.box(x - 0.21 + k * 0.14, g + 0.47, z + 0.253, 0.06, 0.06, 0.005, WINDOW);
+        for (let k = 0; k < 2; k++) b.box(x - 0.15 + k * 0.3, g + 0.2, z + 0.201, 0.08, 0.08, 0.005, WINDOW);
+        b.box(x, g + 0.12, z + 0.201, 0.1, 0.18, 0.005, LIT_DOOR);
+        b.box(x, g + 0.6, z - 0.13, 0.68, 0.08, 0.27, SHINGLE);
+        b.box(x, g + 0.6, z + 0.13, 0.68, 0.08, 0.27, SHINGLE);
+        b.box(x, g + 0.68, z, 0.68, 0.08, 0.26, SHINGLE);
+        b.box(x, g + 0.74, z, 0.7, 0.04, 0.08, SHINGLE_DARK);
+        b.box(x - 0.2, g + 0.78, z - 0.1, 0.08, 0.2, 0.08, STONE_DARK);
+        smoke(x - 0.2, g + 0.9, z - 0.1, 2);
+        // The stable lean-to on the side, a trough, the sign on its bracket, a lantern.
+        b.box(x + 0.4, g + 0.24, z, 0.16, 0.03, 0.4, THATCH);
+        for (const pz of [-0.18, 0.18]) b.box(x + 0.46, g + 0.11, z + pz, 0.03, 0.22, 0.03, POLE);
+        b.box(x + 0.4, g + 0.04, z + 0.1, 0.08, 0.06, 0.16, PLANK_DARK);
+        b.box(x - 0.36, g + 0.38, z + 0.28, 0.14, 0.02, 0.02, POLE);
+        b.box(x - 0.4, g + 0.31, z + 0.28, 0.1, 0.12, 0.01, flag);
+        b.box(x + 0.12, g + 0.22, z + 0.21, 0.04, 0.05, 0.04, FIRE_YELLOW);
+        // Benches and a table out front.
+        b.box(x - 0.12, g + 0.07, z + 0.36, 0.22, 0.02, 0.1, PLANK);
+        b.box(x - 0.12, g + 0.035, z + 0.36, 0.04, 0.07, 0.04, PLANK_DARK);
         break;
+      }
+      case 'mint': {
+        // A windowless strong-house of pale stone behind a low wall, battlemented, a gilded dome at its heart, a guard at the iron door.
+        for (const [ox, oz, w, d] of [[0, -0.38, 0.8, 0.04], [-0.38, 0, 0.04, 0.8], [0.38, 0, 0.04, 0.8], [-0.24, 0.38, 0.32, 0.04], [0.24, 0.38, 0.32, 0.04]] as [number, number, number, number][]) b.box(x + ox, g + 0.06, z + oz, w, 0.12, d, STONE_LIGHT);
+        b.box(x, g + 0.2, z - 0.06, 0.5, 0.4, 0.44, STONE_LIGHT);
+        for (let k = 0; k < 5; k++) for (const oz of [-0.27, 0.15]) b.box(x - 0.22 + k * 0.11, g + 0.43, z + oz, 0.06, 0.06, 0.04, STONE_LIGHT);
+        b.box(x, g + 0.44, z - 0.06, 0.24, 0.08, 0.24, GOLD);
+        b.box(x, g + 0.51, z - 0.06, 0.16, 0.06, 0.16, GOLD);
+        b.box(x, g + 0.56, z - 0.06, 0.06, 0.06, 0.06, GOLD);
+        b.box(x, g + 0.12, z + 0.161, 0.1, 0.2, 0.005, IRON);
+        b.box(x, g + 0.3, z + 0.162, 0.08, 0.08, 0.005, GOLD);
+        b.box(x + 0.32, g + 0.3, z + 0.32, 0.02, 0.6, 0.02, POLE);
+        b.box(x + 0.25, g + 0.53, z + 0.32, 0.12, 0.08, 0.01, flag);
+        break;
+      }
+      case 'library': {
+        // A long scholars' hall with tall arched windows, and a round reading tower with a blue cone of a roof.
+        house(x - 0.1, z, 0.5, 0.36, 0.34, STONE_LIGHT, rgb('#4a5a7a'), true);
+        for (let k = 0; k < 3; k++) {
+          b.box(x - 0.26 + k * 0.16, g + 0.22, z + 0.185, 0.06, 0.18, 0.01, rgb('#e8c870'));
+          b.box(x - 0.26 + k * 0.16, g + 0.32, z + 0.185, 0.04, 0.03, 0.01, rgb('#e8c870'));
+        }
+        b.box(x + 0.27, g + 0.36, z - 0.06, 0.22, 0.72, 0.22, STONE_LIGHT);
+        for (let k = 0; k < 4; k++) b.box(x + 0.27, g + 0.76 + k * 0.07, z - 0.06, 0.28 - k * 0.07, 0.07, 0.28 - k * 0.07, rgb('#4a5a7a'));
+        b.box(x + 0.27, g + 0.55, z + 0.055, 0.05, 0.1, 0.01, rgb('#e8c870'));
+        b.box(x - 0.1, g + 0.06, z + 0.32, 0.3, 0.03, 0.08, PLANK);
+        b.box(x - 0.18, g + 0.09, z + 0.32, 0.08, 0.02, 0.06, rgb('#e8dcc0'));
+        break;
+      }
       case 'chapel':
       case 'church': {
         const big = id === 'church';
@@ -2185,13 +2289,25 @@ export class Renderer3D {
         b.box(x, g + 0.075, z + 0.24, 0.42, 0.01, 0.14, rgb('#4a8ac0'));
         smoke(x + 0.2, g + 0.44, z - 0.12, 2);
         break;
-      case 'apothecary':
-        house(x - 0.1, z - 0.08, 0.36, 0.3, 0.28, WALL, THATCH);
-        for (let k = 0; k < 3; k++) b.box(x - 0.22 + k * 0.12, g + 0.24, z + 0.08, 0.04, 0.08, 0.02, CROP_GREEN);
-        // Raised herb beds in rows, each a different green.
-        for (let k = 0; k < 3; k++) b.box(x + 0.3, g + 0.04, z - 0.24 + k * 0.2, 0.18, 0.08, 0.12, [rgb('#6e9a4a'), rgb('#9ab85a'), rgb('#4f7a3a')][k]);
-        b.box(x + 0.26, g + 0.05, z + 0.18, 0.14, 0.1, 0.14, rgb('#6e9a4a'));
+      case 'apothecary': {
+        // A tall, narrow three-storey house with a green door and a mortar-and-pestle sign, herbs drying from a rail, a walled herb garden.
+        b.box(x - 0.18, g + 0.02, z - 0.1, 0.3, 0.04, 0.3, FOOTING);
+        b.box(x - 0.18, g + 0.34, z - 0.1, 0.26, 0.66, 0.26, WALL);
+        for (let f = 0; f < 3; f++) b.box(x - 0.18, g + 0.14 + f * 0.22, z + 0.031, 0.27, 0.015, 0.005, TIMBER);
+        for (let f = 1; f < 3; f++) b.box(x - 0.18, g + 0.24 + f * 0.2, z + 0.032, 0.07, 0.07, 0.005, WINDOW);
+        b.box(x - 0.18, g + 0.1, z + 0.032, 0.08, 0.16, 0.005, rgb('#3f7a4a'));
+        b.box(x - 0.18, g + 0.71, z - 0.1, 0.3, 0.08, 0.3, SHINGLE_DARK);
+        b.box(x - 0.18, g + 0.79, z - 0.1, 0.18, 0.08, 0.18, SHINGLE_DARK);
+        b.box(x - 0.18, g + 0.86, z - 0.1, 0.08, 0.06, 0.08, SHINGLE_DARK);
+        b.box(x - 0.02, g + 0.36, z + 0.06, 0.1, 0.02, 0.02, POLE);
+        b.box(x + 0.01, g + 0.3, z + 0.06, 0.07, 0.06, 0.06, rgb('#e8e2d6'));
+        b.box(x + 0.01, g + 0.34, z + 0.06, 0.015, 0.08, 0.015, LOG_DARK);
+        for (let k = 0; k < 3; k++) b.box(x - 0.28 + k * 0.1, g + 0.2, z + 0.05, 0.04, 0.07, 0.02, CROP_GREEN);
+        // The herb garden behind a low wall, in beds of different greens.
+        for (const [ox, oz, w, d] of [[0.2, -0.28, 0.36, 0.03], [0.2, 0.32, 0.36, 0.03], [0.38, 0.02, 0.03, 0.6]] as [number, number, number, number][]) b.box(x + ox, g + 0.04, z + oz, w, 0.08, d, STONE_LIGHT);
+        for (let k = 0; k < 4; k++) b.box(x + 0.2, g + 0.03, z - 0.2 + k * 0.14, 0.26, 0.06, 0.09, [rgb('#6e9a4a'), rgb('#9ab85a'), rgb('#4f7a3a'), rgb('#8a6aa8')][k]);
         break;
+      }
       case 'hospital':
         house(x, z - 0.14, 0.74, 0.3, 0.34, STONE_LIGHT, SHINGLE_DARK, true);
         // Two wings round a cloister garden with a well of fresh water.

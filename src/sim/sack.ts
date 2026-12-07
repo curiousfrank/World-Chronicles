@@ -72,6 +72,7 @@ const WORKS_GOODS: Record<string, (Good | 'food' | 'coins' | 'kits')[]> = {
   market: ['coins', 'wool', 'leather'],
   mint: ['coins', 'gold', 'silver'],
   stable: ['horses'],
+  pasture: [],
   tannery: ['leather'],
   weaver: ['wool'],
 };
@@ -260,6 +261,20 @@ export class SackSystem {
 
   /** A workshop stripped of what it makes and keeps: kit from the smithies, grain from the mill, and so on. */
   private stripWorks(sack: Sack, v: Village, work: string): void {
+    if (work === 'pasture') {
+      // The pens are broken open and the herds driven off: horses to ride home, the rest butchered for the march.
+      const A = this.sim.animals;
+      for (const h of A.tamedOf(v)) {
+        const n = Math.floor(h.count * S().penTaken);
+        if (n <= 0) continue;
+        h.count -= n;
+        if (h.kind === 'horse') sack.pile.horses = (sack.pile.horses ?? 0) + n;
+        else sack.pile.food = (sack.pile.food ?? 0) + n * (CONFIG.animals.foodPerAnimal[h.kind] ?? 0);
+        sack.taken += n;
+      }
+      A.herds = A.herds.filter((h) => h.tamedBy !== v.id || h.count > 0);
+      return;
+    }
     for (const g of WORKS_GOODS[work] ?? []) {
       if (g === 'kits') {
         const kit = this.sim.war.kit(v);

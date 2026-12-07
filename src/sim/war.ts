@@ -1133,10 +1133,13 @@ export class WarSystem {
       if (Number.isNaN(x)) return;
       war.camp = { x, y, built: 0, r: R };
       war.campFood = 0;
+      this.campOutOfRange(war, target);
       sim.emit({ kind: 'siegeCamp', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', villageName: target.name });
     }
     // More soldiers come up: the camp spreads to hold their tents.
     war.camp.r = Math.max(war.camp.r ?? c.radius, Math.min(c.radiusMax, c.radius + Math.sqrt(ringers) * c.radiusPerRootSoldier - 1));
+    // Never within bowshot of the walls or towers: if it has spread too close, it is moved back.
+    this.campOutOfRange(war, target);
     // The soldiers cut stakes and raise the palisade, a little each month.
     war.camp.built = Math.min(1, war.camp.built + ringers * c.buildPerSoldierMonth);
     // Hungry: send out a foraging party to the nearest village that can't hold them off.
@@ -2050,6 +2053,28 @@ export class WarSystem {
     if (foe.onWall === undefined) this.tryMove(foe, foe.x + (dx / d) * w.knockbackTiles, foe.y + (dy / d) * w.knockbackTiles);
     foe.stunUntil = this.substep + w.stunSubsteps;
     if (foe.hp <= 0 && shooter) this.felled(shooter, foe);
+  }
+
+  /** Move a siege camp back until no part of it is within bowshot of the town's walls and towers. */
+  private campOutOfRange(war: War, v: Village): void {
+    const camp = war.camp;
+    const fort = this.sim.forts.fortOf(v);
+    if (!camp || !fort) return;
+    const W = CONFIG.war;
+    const reach = Math.max(W.archerRange, W.towerRange, CONFIG.troops.classes.crossbow.ranged ?? 0) + 1;
+    const need = (camp.r ?? CONFIG.war.camp.radius) + reach;
+    let near = Infinity;
+    for (const t of fort.tiles) if (t.hp > 0) near = Math.min(near, Math.hypot(t.x + 0.5 - camp.x, t.y + 0.5 - camp.y));
+    if (near >= need) return;
+    const dx = camp.x - (v.x + 0.5);
+    const dy = camp.y - (v.y + 0.5);
+    const d = Math.hypot(dx, dy) || 1;
+    const push = need - near + 0.5;
+    const nx = camp.x + (dx / d) * push;
+    const ny = camp.y + (dy / d) * push;
+    if (!walkable(this.sim.world, Math.floor(nx), Math.floor(ny))) return;
+    camp.x = nx;
+    camp.y = ny;
   }
 
   /** The walls round a town that still stand, if any. */
