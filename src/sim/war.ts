@@ -548,6 +548,8 @@ export class WarSystem {
       let foe = s.foeId !== null ? this.soldiers.find((o) => o.id === s.foeId && o.hp > 0) ?? null : null;
       if (foe && Math.hypot(foe.x - s.x, foe.y - s.y) > sight) foe = null;
       if (!foe) foe = this.nearestEnemy(s, grid, sight);
+      // Arrows fly over a wooden palisade, but not through stone walls.
+      if (foe && s.kind === 'archer' && Math.hypot(foe.x - s.x, foe.y - s.y) >= w.archerMinRange && !this.clearShot(s.x, s.y, foe.x, foe.y)) foe = null;
       s.foeId = foe ? foe.id : null;
       if (foe) {
         const d = Math.hypot(foe.x - s.x, foe.y - s.y);
@@ -745,6 +747,25 @@ export class WarSystem {
     if (!v || war.breached.includes(v.id)) return;
     war.breached.push(v.id);
     sim.emit({ kind: 'wallBreached', tick: sim.tick, villageName: v.name, attacker: sim.civ(war.attackerId)?.name ?? '?', gate, stone });
+  }
+
+  /** No standing stone wall (or shut stone gate) between two points? */
+  private clearShot(x0: number, y0: number, x1: number, y1: number): boolean {
+    const forts = this.sim.forts;
+    const d = Math.hypot(x1 - x0, y1 - y0);
+    const n = Math.ceil(d / 0.25);
+    const sx = Math.floor(x0);
+    const sy = Math.floor(y0);
+    const ex = Math.floor(x1);
+    const ey = Math.floor(y1);
+    for (let i = 1; i < n; i++) {
+      const tx = Math.floor(x0 + ((x1 - x0) * i) / n);
+      const ty = Math.floor(y0 + ((y1 - y0) * i) / n);
+      if ((tx === sx && ty === sy) || (tx === ex && ty === ey)) continue;
+      const w = forts.at(tx, ty);
+      if (w && w.fort.level === 2 && w.tile.hp > 0 && !(w.tile.gate && w.tile.open >= 1)) return false;
+    }
+    return true;
   }
 
   /** Towers on a besieged town's walls shoot at enemies in range. */
