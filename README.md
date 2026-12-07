@@ -2,8 +2,15 @@
 
 A browser sandbox god game. An island is generated at random. Drop bands of
 people on it and watch them settle, build huts, grow into villages led by
-chiefs, send out settlers, and push their coloured borders outward, while the
-Chronicle writes the history down. Bless or punish them with three god powers.
+chiefs, send out settlers, push their coloured borders outward and go to war
+with their neighbours, while the Chronicle writes the history down. Bless or
+punish them with three god powers.
+
+Every person is drawn as a little figurine with a look for their role
+(farmers in straw hats, gatherers in green hoods, builders, children, chiefs
+with crowns and capes, soldiers with helmets, spears and shields). Everyday
+people act out their village's numbers; soldiers are fully simulated
+individuals who march, fight one on one, besiege villages and die.
 
 Build plan: `docs/first-playable.md`.
 Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
@@ -36,7 +43,8 @@ Long-term vision (background only): `docs/god-sim-design-doc-v2.md`.
 ## Layout
 
 - `src/sim/` — simulation only (no drawing, no browser code): world
-  generation, villages, chiefs, expansion, god powers, the Chronicle.
+  generation, villages, chiefs, expansion, war (`war.ts`), god powers, the
+  Chronicle.
 - `src/render/` — drawing only; reads the sim, never changes it.
 - `src/ui/` — buttons and panels.
 - `src/config.ts` — every tuning number.

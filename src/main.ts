@@ -192,9 +192,17 @@ function updateInfo(): void {
       { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
       { label: 'Mood', value: `${Math.round(v.mood)} / 100` },
       { label: 'Land', value: `${sim.claims.get(v.id)?.length ?? 0} tiles` },
+      warRow(v),
     ],
     v.color,
   );
+}
+
+function warRow(v: Village): InfoRow {
+  const enemy = sim.war.enemyOf(v.civId);
+  const soldiers = sim.war.soldiers.filter((s) => s.civId === v.civId).length;
+  if (enemy === null) return { label: 'War', value: 'at peace' };
+  return { label: 'War', value: `with ${sim.civ(enemy)?.name ?? '?'} (${soldiers} soldiers)` };
 }
 
 function chiefRow(v: Village): InfoRow {
@@ -276,6 +284,7 @@ function frame(now: number): void {
     tickAccumulator -= 1;
   }
   toolbar.setYear(sim.year);
+  renderer.tickFraction = ticksPerSecond > 0 ? Math.min(1, tickAccumulator) : 1;
   renderer.draw(sim, dt);
   chroniclePanel.update(sim.chronicle.entries);
   infoTimer += dt;

@@ -7,6 +7,7 @@ import { generateWorld, tileAt, walkable, type World } from './world';
 import { TILE_NAMES } from './tiles';
 import { makeFamilyName, makeGivenName, makePlaceName } from './names';
 import { Chronicle } from './chronicle';
+import { WarSystem } from './war';
 
 export interface Point {
   x: number;
@@ -126,7 +127,11 @@ export type SimEvent =
   | { kind: 'settlersLeft'; tick: number; fromName: string; civName: string; chiefName: string; population: number }
   | { kind: 'colonyFounded'; tick: number; villageId: number; villageName: string; fromName: string; civName: string; distance: number }
   | { kind: 'bordersMet'; tick: number; civA: string; civB: string; placeName: string }
-  | { kind: 'capitalMoved'; tick: number; civName: string; oldName: string; newName: string; chiefName: string };
+  | { kind: 'capitalMoved'; tick: number; civName: string; oldName: string; newName: string; chiefName: string }
+  | { kind: 'warDeclared'; tick: number; attacker: string; defender: string; attackerChief: CharSnap; defenderChief: CharSnap; target: string; cause: string }
+  | { kind: 'battle'; tick: number; attacker: string; defender: string; placeName: string }
+  | { kind: 'villageCaptured'; tick: number; villageName: string; winner: string; loser: string; winnerChief: CharSnap; sacked: number; wasCapital: boolean }
+  | { kind: 'warEnded'; tick: number; attacker: string; defender: string; result: string; deadAttackers: number; deadDefenders: number; years: number };
 
 export function snap(c: Character): CharSnap {
   return { id: c.id, name: c.name, family: c.family, sex: c.sex, age: c.age, trait: c.trait };
@@ -142,6 +147,7 @@ export class Sim {
   characters = new Map<number, Character>();
   events: SimEvent[] = [];
   readonly chronicle: Chronicle;
+  readonly war: WarSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
   readonly droughtUntil: Int32Array;
   /** Per tile: the id of the village that claimed it (0 = nobody). */
@@ -151,7 +157,7 @@ export class Sim {
   /** Goes up whenever claims change, so drawing knows to refresh. */
   claimVersion = 0;
   /** Pairs of civilizations whose borders have met (for the Chronicle). */
-  private metPairs = new Set<string>();
+  readonly metPairs = new Set<string>();
   /** Events from player actions between ticks, written at the next tick. */
   private pendingEvents: SimEvent[] = [];
   private nextId = 1;
@@ -162,17 +168,18 @@ export class Sim {
     // A separate random stream from world generation, still fixed by the seed.
     this.rng = new Rng((seed ^ 0x9e3779b9) >>> 0);
     this.chronicle = new Chronicle(seed);
+    this.war = new WarSystem(this);
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
   }
 
   /** Record an event now; it is written into the Chronicle straight away. */
-  private emit(e: SimEvent): void {
+  emit(e: SimEvent): void {
     this.events.push(e);
     this.pendingEvents.push(e);
   }
 
-  private flushChronicle(): void {
+  flushChronicle(): void {
     this.chronicle.record(this.pendingEvents, this.year, this.villages);
     this.pendingEvents = [];
   }
@@ -241,6 +248,7 @@ export class Sim {
     this.updateBands();
     this.refreshLandFood(); // cheap, and picks up droughts starting or ending
     for (const v of [...this.villages]) this.updateVillage(v);
+    this.war.monthly();
     // This month's happenings belong to the year that is ending.
     this.flushChronicle();
     this.tick++;
@@ -249,6 +257,7 @@ export class Sim {
       for (const v of this.villages) v.deathsThisYear = 0;
       this.yearlyCharacters();
       this.yearlyExpansion();
+      this.war.yearly();
       this.flushChronicle();
     }
   }
@@ -258,7 +267,7 @@ export class Sim {
     if (this.pendingEvents.length > 0) this.flushChronicle();
   }
 
-  private newCharacter(family: string, age: number, parentId: number | null): Character {
+  newCharacter(family: string, age: number, parentId: number | null): Character {
     const sex: Sex = this.rng.chance(0.5) ? 'f' : 'm';
     const ch: Character = {
       id: this.nextId++,
@@ -274,7 +283,7 @@ export class Sim {
     return ch;
   }
 
-  private takenFamilies(): Set<string> {
+  takenFamilies(): Set<string> {
     const s = new Set<string>();
     for (const c of this.characters.values()) s.add(c.family);
     return s;
@@ -375,6 +384,7 @@ export class Sim {
   removeVillage(v: Village, cause: string): void {
     this.villages = this.villages.filter((x) => x !== v);
     this.releaseClaims(v.id);
+    this.war.forgetVillage(v.id);
     const civ = this.civ(v.civId);
     this.emit({ kind: 'villageDiedOut', tick: this.tick, villageId: v.id, villageName: v.name, civName: civ?.name ?? v.name, cause });
     if (!civ) return;

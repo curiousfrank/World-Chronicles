@@ -107,6 +107,18 @@ export class Chronicle {
         case 'bordersMet':
           this.add(year, e.kind, this.pick(BORDERS_MET, e));
           break;
+        case 'warDeclared':
+          this.add(year, e.kind, this.pick(WAR_DECLARED, e));
+          break;
+        case 'battle':
+          this.add(year, e.kind, this.pick(BATTLE, e));
+          break;
+        case 'villageCaptured':
+          this.add(year, e.kind, this.pick(e.wasCapital ? CAPITAL_CAPTURED : VILLAGE_CAPTURED, e));
+          break;
+        case 'warEnded':
+          this.add(year, e.kind, warEndedText(e, this.rng));
+          break;
         case 'capitalMoved':
           this.add(year, e.kind, `With ${e.oldName} gone, the people of ${e.civName} made ${e.newName} their capital, and Chief ${e.chiefName} moved there.`);
           break;
@@ -192,7 +204,10 @@ function deathPhrase(e: Ev<'chiefDied'>): string {
       return `was struck down by lightning at ${e.chief.age}`;
     case 'old age':
       return `died at ${e.chief.age}`;
+    case 'conquered':
+      return `was killed by the conquerors at ${e.chief.age}`;
     default:
+      if (e.cause.startsWith('when ')) return `was killed ${e.cause}, aged ${e.chief.age}`;
       return `died at ${e.chief.age} (${e.cause})`;
   }
 }
@@ -233,8 +248,55 @@ const BORDERS_MET: Template<Ev<'bordersMet'>>[] = [
   (e) => `${e.civA} and ${e.civB} became neighbours. Their borders met near ${e.placeName}.`,
 ];
 
+const WAR_CAUSE: Record<string, (e: Ev<'warDeclared'>) => string> = {
+  cruel: (e) => `${titled(e.attackerChief)}, hungry for more land, `,
+  brave: (e) => `${titled(e.attackerChief)}, eager for glory, `,
+  hungry: (e) => `With empty stores and no land to spare, ${full(e.attackerChief)} of ${e.attacker} `,
+  rivalry: (e) => `Old quarrels at the border boiled over, and ${full(e.attackerChief)} of ${e.attacker} `,
+};
+
+const WAR_DECLARED: Template<Ev<'warDeclared'>>[] = [
+  (e) => `${WAR_CAUSE[e.cause](e)}${e.cause === 'cruel' || e.cause === 'brave' ? `led ${e.attacker}` : 'took'} to war against ${e.defender}. The spears were turned on ${e.target}.`,
+  (e) => `War! ${e.attacker} marched on ${e.defender}${e.cause === 'hungry' ? ', driven by hunger' : e.cause === 'cruel' ? `, on the orders of ${titled(e.attackerChief)}` : ''}. ${full(e.defenderChief)} called the people of ${e.defender} to arms.`,
+  (e) => `${titled(e.attackerChief)} of ${e.attacker} declared war on ${e.defender}${e.cause === 'hungry' ? ', for their land was not enough to feed them' : ''}, and sent warriors toward ${e.target}.`,
+];
+
+const BATTLE: Template<Ev<'battle'>>[] = [
+  (e) => `The warriors of ${e.attacker} and ${e.defender} met in battle near ${e.placeName}.`,
+  (e) => `Blood was spilled near ${e.placeName} as ${e.attacker} and ${e.defender} clashed.`,
+  (e) => `Near ${e.placeName}, the first spears of the war between ${e.attacker} and ${e.defender} found their mark.`,
+];
+
+const VILLAGE_CAPTURED: Template<Ev<'villageCaptured'>>[] = [
+  (e) => `${e.villageName} fell to ${e.winner}. ${e.sacked} of its people died in the sack, and the rest bowed to ${titled(e.winnerChief)}.`,
+  (e) => `The warriors of ${e.winner} broke into ${e.villageName} and took it from ${e.loser}.`,
+  (e) => `${e.loser} lost ${e.villageName}. It now belongs to ${e.winner}.`,
+];
+
+const CAPITAL_CAPTURED: Template<Ev<'villageCaptured'>>[] = [
+  (e) => `${e.villageName}, the seat of ${e.loser}, fell to ${e.winner}. ${e.sacked} died as it was sacked.`,
+  (e) => `The capital of ${e.loser} was taken! ${titled(e.winnerChief)} of ${e.winner} entered ${e.villageName} in triumph.`,
+  (e) => `${e.winner} stormed ${e.villageName}, heart of ${e.loser}, and put it to the torch.`,
+];
+
+function warEndedText(e: Ev<'warEnded'>, rng: Rng): string {
+  const dead = e.deadAttackers + e.deadDefenders;
+  const toll = dead > 0 ? ` ${dead} warriors had died: ${e.deadAttackers} of ${e.attacker} and ${e.deadDefenders} of ${e.defender}.` : '';
+  const yrs = `${e.years} year${e.years > 1 ? 's' : ''}`;
+  switch (e.result) {
+    case 'conquest':
+      return rng.pick([`The war between ${e.attacker} and ${e.defender} ended in victory for ${e.attacker} after ${yrs}.${toll}`, `${e.attacker} won its war against ${e.defender}.${toll}`]);
+    case 'repelled':
+      return rng.pick([`${e.defender} drove off the warriors of ${e.attacker}. The war was over after ${yrs}.${toll}`, `The attack of ${e.attacker} was broken, and ${e.defender} stood firm.${toll}`]);
+    case 'attackerFell':
+      return `The war ended when ${e.attacker} was no more.${toll}`;
+    default:
+      return rng.pick([`After ${yrs} of fighting, ${e.attacker} and ${e.defender} made peace, though neither had won.${toll}`, `Weary of war, ${e.attacker} and ${e.defender} laid down their spears.${toll}`]);
+  }
+}
+
 const CIV_ENDED: Template<Ev<'civEnded'>>[] = [
-  (e) => `The people of ${e.civName} were no more.${e.chief ? ` ${full(e.chief)} was their last chief.` : ''}`,
+  (e) => (e.cause === 'conquered' ? `${e.civName} was conquered and its people scattered among the victors.${e.chief ? ` ${full(e.chief)} was its last chief.` : ''}` : `The people of ${e.civName} were no more.${e.chief ? ` ${full(e.chief)} was their last chief.` : ''}`),
   (e) => `${e.civName} came to an end. Its last village was gone.`,
   (e) => `So ended ${e.civName}${e.chief ? `, last ruled by ${titled(e.chief)}` : ''}.`,
 ];

@@ -115,6 +115,37 @@ export const CONFIG = {
     maxVillagesInWorld: 30,
   },
 
+  war: {
+    // Each year, the chance that a civilization starts a war with a neighbour
+    // whose borders touch its own. Traits, hunger and crowding change it.
+    baseChancePerYear: 0.03,
+    cruelBonus: 0.05,
+    braveBonus: 0.03,
+    kindPenalty: 0.02,
+    wisePenalty: 0.015,
+    hungryBonus: 0.04, // when its villages are short of food or land
+    maxStrengthRatio: 3, // won't fight anyone 3x stronger (or weaker) than itself
+    peaceYears: 12, // after a war, the same two peoples keep the peace this long
+    maxWarYears: 8, // wars that drag on this long end in a truce
+
+    soldierShare: 0.15, // share of a village's people who go to war
+    minVillageToRaise: 25, // smaller villages send no soldiers
+    maxSoldiersPerCiv: 120,
+    maxSoldiersInWorld: 500,
+
+    soldierHp: 8,
+    hitChance: 0.5,
+    damage: [1, 3],
+    substepsPerTick: 2, // soldiers act this many times per month
+    moveTilesPerSubstep: 0.28,
+    sightTiles: 3, // soldiers charge enemies this close
+    reachTiles: 0.6, // and strike when this close
+
+    siegeDeathsPerAttacker: 0.04, // villagers killed per attacker per month of siege
+    captureShareOfPopulation: 0.5, // months x attackers needed = this x village population
+    sackedShare: 0.3, // share of people lost when a village is captured
+  },
+
   chronicle: {
     populationMilestones: [100, 250, 500],
     // A famine is written down when a year's hunger deaths reach both of these.
@@ -143,14 +174,14 @@ export const CONFIG = {
     workSecondsMin: 3,
     workSecondsMax: 7,
     childShare: 0.25, // share of idle figures drawn as children
-    figuresFromTilePx: 12, // at this zoom or closer, people are drawn as figures, not dots
+    minFigurePx: 10, // figurines never get smaller than this many pixels tall
   },
 
   view: {
     zoomedInTilePx: 16, // at this zoom or closer, 1 circle = 1 person
     nightDarkness: 0.35, // how dark the map gets at night (0-1)
     allLabelsTilePx: 11, // closer than this, every village shows its name (else only capitals)
-    peoplePerCircleZoomedOut: 10,
+    peoplePerCircleZoomedOut: 10, // zoomed out, one figurine stands for this many people
     minCirclesPerVillage: 2,
     maxCircles: 2000,
     minTilePx: 3,

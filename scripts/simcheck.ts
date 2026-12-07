@@ -140,11 +140,29 @@ function runWorld(seed: number): Sim {
     // Expansion limits and land claims.
     if (sim.villages.length > CONFIG.expansion.maxVillagesInWorld) fail(`More than ${CONFIG.expansion.maxVillagesInWorld} villages in the world.`);
     for (const civ of sim.livingCivs()) {
-      if (sim.villagesOf(civ.id).length > CONFIG.expansion.maxVillagesPerCiv) fail(`${civ.name} has more than ${CONFIG.expansion.maxVillagesPerCiv} villages.`);
+      // Settlers stop at the per-civilization limit (checked when they leave);
+      // conquest can take a people past it.
       const cap = sim.village(civ.capitalId);
       if (cap && cap.civId !== civ.id) fail(`${civ.name}'s capital belongs to another civilization.`);
     }
     if (sim.tick % 12 === 0) checkClaims(sim, seed);
+    // War: soldiers are real people and must stay sane.
+    const ws = sim.war;
+    if (ws.soldiers.length > CONFIG.war.maxSoldiersInWorld) fail(`More than ${CONFIG.war.maxSoldiersInWorld} soldiers alive.`);
+    for (const so of ws.soldiers) {
+      checkNumber(`Soldier ${so.id} x`, so.x);
+      checkNumber(`Soldier ${so.id} y`, so.y);
+      if (!Number.isFinite(so.hp)) fail(`Soldier ${so.id} hp is ${so.hp}.`);
+      if (!isWalkable(sim.world.tiles[Math.floor(so.y) * sim.world.width + Math.floor(so.x)] as Tile)) fail(`Seed ${seed}: a soldier is standing in water or on a mountain.`);
+      if (!sim.civ(so.civId)?.alive) fail(`Seed ${seed}: a soldier of a dead people is still walking about.`);
+    }
+    for (const civ of sim.livingCivs()) {
+      if (ws.wars.filter((w) => !w.over && (w.attackerId === civ.id || w.defenderId === civ.id)).length > 1) fail(`${civ.name} is in two wars at once.`);
+    }
+    for (const e of sim.events) {
+      if (e.kind === 'warDeclared') warsSeen.set(seed, (warsSeen.get(seed) ?? 0) + 1);
+      if (e.kind === 'villageCaptured') capturesSeen.set(seed, (capturesSeen.get(seed) ?? 0) + 1);
+    }
     for (const e of sim.events) if (e.kind === 'chiefDied') chiefDeaths.set(seed, (chiefDeaths.get(seed) ?? 0) + 1);
     if (sim.tick <= 200 * 12) {
       for (const v of sim.villages) at200.maxPop = Math.max(at200.maxPop, v.population);
@@ -175,12 +193,15 @@ function runWorld(seed: number): Sim {
 }
 
 const chiefDeaths = new Map<number, number>();
+const warsSeen = new Map<number, number>();
+const capturesSeen = new Map<number, number>();
 const doneGoals = new Map<number, { maxPop: number; chiefDeaths: number; entries: number; secondVillage: boolean }>();
 const sim = runWorld(FIXED_SEED);
 
 // Same seed, same history.
 const again = runWorld(FIXED_SEED);
-const sig = (s: Sim) => JSON.stringify(s.villages.map((v) => [v.name, v.population, v.huts, Math.round(v.food * 1000)]));
+const sig = (s: Sim) =>
+  JSON.stringify([s.villages.map((v) => [v.name, v.civId, v.population, v.huts, Math.round(v.food * 1000)]), s.war.soldiers.map((so) => [so.id, Math.round(so.x * 100), so.hp])]);
 if (sig(sim) !== sig(again)) fail('Same seed and same drops produced a different history.');
 
 // A few more seeds, to catch bugs that only show up on some maps.
@@ -206,10 +227,15 @@ console.log('\n"Done when" goals after 200 years (3 bands, no god powers before 
 for (const [seed, g] of doneGoals) {
   console.log(`  seed ${String(seed).padEnd(6)} biggest village ${String(g.maxPop).padStart(4)}, chief successions ${String(g.chiefDeaths).padStart(2)}, Chronicle entries ${String(g.entries).padStart(3)}, second village ${g.secondVillage ? 'yes' : 'NO'}`);
 }
+console.log('\nWars in 300 years (each seed; the first seed ran twice):');
+console.log('  ' + [...warsSeen].map(([sd, n]) => `seed ${sd}: ${n} wars, ${capturesSeen.get(sd) ?? 0} villages captured`).join('\n  '));
+if ([...warsSeen.values()].reduce((a, b) => a + b, 0) === 0) fail('No wars happened on any map in 300 years.');
 console.log(`  (ran 10 worlds x ${YEARS} years in ${((Date.now() - started) / 1000).toFixed(1)}s)`);
 
 console.log('\nFirst Chronicle entries:');
-for (const e of sim.chronicle.entries.slice(0, 18)) console.log('  ' + e.text);
+for (const e of sim.chronicle.entries.slice(0, 12)) console.log('  ' + e.text);
+console.log('\nWar entries:');
+for (const e of sim.chronicle.entries.filter((x) => ['warDeclared', 'battle', 'villageCaptured', 'warEnded', 'civEnded', 'capitalMoved'].includes(x.kind)).slice(0, 16)) console.log('  ' + e.text);
 
 if (failures.length > 0) {
   console.error(`\nSIMCHECK FAILED (${failures.length} problem${failures.length > 1 ? 's' : ''}):`);
