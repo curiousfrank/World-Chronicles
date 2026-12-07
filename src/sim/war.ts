@@ -18,6 +18,10 @@ export type SoldierState = 'march' | 'fight' | 'siege' | 'guard' | 'return' | 'a
 export type TroopClass = 'spear' | 'archer' | 'sword' | 'pike' | 'horse' | 'crossbow' | 'knight' | 'militia';
 export const TROOP_CLASSES: TroopClass[] = ['spear', 'archer', 'sword', 'pike', 'horse', 'crossbow', 'knight'];
 /** Best first: the order a village tries to arm its men in. */
+/** The good each metal tier is made of: bronze from copper, iron, steel. */
+const METALS = ['', 'copper', 'iron', 'steel'] as const;
+const METAL_HP = () => [0, CONFIG.tech.bronzeHp, CONFIG.tech.ironHp, CONFIG.tech.steelHp];
+const METAL_DAMAGE = () => [0, CONFIG.tech.bronzeDamage, CONFIG.tech.ironDamage, CONFIG.tech.steelDamage];
 const ARM_ORDER: TroopClass[] = ['knight', 'crossbow', 'horse', 'sword', 'pike', 'archer'];
 
 export function troop(k: TroopClass) {
@@ -28,6 +32,9 @@ export interface Soldier {
   id: number;
   /** Called up to relieve a besieged town: the town's id. */
   relieving?: number;
+  /** What their weapon and armour are made of: 0 wood and leather, 1 bronze, 2 iron, 3 steel. */
+  weapon?: number;
+  armour?: number;
   /** Better aim and better steel from the town's ranges, smiths and yards. */
   drill?: number;
   edge?: number;
@@ -593,16 +600,17 @@ export class WarSystem {
       const tc = troop(k);
       if (tc.tech && !this.sim.tech.knows(civId, tc.tech as never)) continue;
       if ((levy.get(k) ?? 0) >= Math.ceil((levied + 1) * t.want[k])) continue;
+      // Swordsmen, crossbowmen and knights need a metal blade (knights metal armour too): from the stores, or bought.
+      if (t.needsWeapon.includes(k) && !this.metalFor(v, civId, 'weapon', k, true, false)) continue;
+      if (t.needsArmour.includes(k) && !this.metalFor(v, civId, 'armour', k, true, false)) continue;
       if (kit[k] > 0) {
         kit[k]--;
         kind = k;
         break;
       }
       // A smithy and an armoury make the iron and coin go further.
-      const cut = Math.min(0.6, CONFIG.works.smithyKit * this.sim.buildings.gain(v, 'smithy') + CONFIG.works.armouryKit * this.sim.buildings.gain(v, 'armoury'));
-      // Before iron is worked, blades and mail are bronze: copper in place of iron.
-      const bronzeOnly = !this.sim.tech.knows(civId, 'iron');
-      const need = Object.fromEntries(Object.entries(tc.kit).map(([g, n]) => [g === 'iron' && bronzeOnly ? 'copper' : g, g === 'iron' || g === 'coins' ? (n as number) * (1 - cut) : n])) as typeof tc.kit;
+      const cut = this.kitCut(v);
+      const need = Object.fromEntries(Object.entries(tc.kit).map(([g, n]) => [g, g === 'coins' ? (n as number) * (1 - cut) : n])) as typeof tc.kit;
       if (this.canPay(v, civId, need)) {
         this.pay(v, civId, need);
         kind = k;
@@ -614,7 +622,10 @@ export class WarSystem {
       else if (v.store.wood >= 1) v.store.wood -= 1;
     }
     s.kind = kind;
-    s.hp = troop(kind).hp + this.armourBonus(civId);
+    // Their blade and armour: the best metal the town has put by or can work, steel, then iron, then bronze.
+    s.weapon = this.metalFor(v, civId, 'weapon', kind, t.needsWeapon.includes(kind), true);
+    s.armour = this.metalFor(v, civId, 'armour', kind, t.needsArmour.includes(kind), true);
+    s.hp = troop(kind).hp + METAL_HP()[s.armour];
     // What the town's own buildings give the men it raises.
     const B = this.sim.buildings;
     const E = CONFIG.works;
@@ -632,10 +643,56 @@ export class WarSystem {
     }
   }
 
+  /** Less metal and coin for each kit with a smithy and an armoury. */
+  private kitCut(v: Village): number {
+    return Math.min(0.6, CONFIG.works.smithyKit * this.sim.buildings.gain(v, 'smithy') + CONFIG.works.armouryKit * this.sim.buildings.gain(v, 'armoury'));
+  }
+
+  /** Weapons and armour put away after a war, by metal (index 1 bronze, 2 iron, 3 steel). */
+  private stash = new Map<number, { weapon: number[]; armour: number[] }>();
+
+  private stashOf(v: Village): { weapon: number[]; armour: number[] } {
+    let st = this.stash.get(v.id);
+    if (!st) this.stash.set(v.id, (st = { weapon: [0, 0, 0, 0], armour: [0, 0, 0, 0] }));
+    return st;
+  }
+
+  /**
+   * The best metal a soldier of this class can have for their weapon or armour: what was put away after
+   * the last war first, then steel, iron or bronze from the stores (bought at market if they must have it).
+   * Spearmen and the like get metal only if the town has plenty to spare. With take, it is used up.
+   * Returns the tier (0 for none).
+   */
+  private metalFor(v: Village, civId: number, what: 'weapon' | 'armour', kind: TroopClass, must: boolean, take: boolean): number {
+    const t = CONFIG.troops;
+    const units = (what === 'weapon' ? t.weaponMetal : t.armourMetal)[kind] ?? 0;
+    if (units <= 0) return 0;
+    const st = this.stashOf(v)[what];
+    const tech = this.sim.tech;
+    const known = tech.knows(civId, 'steel') ? 3 : tech.knows(civId, 'iron') ? 2 : tech.knows(civId, 'bronze') ? 1 : 0;
+    for (let tier = known; tier >= 1; tier--) {
+      if (st[tier] > 0) {
+        if (take) st[tier]--;
+        return tier;
+      }
+    }
+    const n = units * (1 - this.kitCut(v));
+    for (let tier = known; tier >= 1; tier--) {
+      const good = METALS[tier] as 'copper' | 'iron' | 'steel';
+      if (must ? this.canPay(v, civId, { [good]: n }) : v.store[good] >= n * t.spareMetal) {
+        if (take) this.pay(v, civId, { [good]: n });
+        return tier;
+      }
+    }
+    return 0;
+  }
+
   /** A soldier home from the war puts their kit away for next time. */
   private stowKit(s: Soldier, home: Village): void {
     if (s.leader || s.kind === 'militia') return;
     this.kit(home)[s.kind]++;
+    if (s.weapon) this.stashOf(home).weapon[s.weapon]++;
+    if (s.armour) this.stashOf(home).armour[s.armour]++;
     if (s.jerkin) home.store.leather += 1;
   }
 
@@ -1324,13 +1381,13 @@ export class WarSystem {
   /** Extra damage from bronze, then iron, weapons. */
   weaponBonus(civId: number): number {
     const t = this.sim.tech;
-    return t.knows(civId, 'iron') ? CONFIG.tech.ironDamage : t.knows(civId, 'bronze') ? CONFIG.tech.bronzeDamage : 0;
+    return t.knows(civId, 'steel') ? CONFIG.tech.steelDamage : t.knows(civId, 'iron') ? CONFIG.tech.ironDamage : t.knows(civId, 'bronze') ? CONFIG.tech.bronzeDamage : 0;
   }
 
   /** 0 before metalworking, 1 with bronze, 2 with iron. */
   metalAge(civId: number): number {
     const t = this.sim.tech;
-    return t.knows(civId, 'iron') ? 2 : t.knows(civId, 'bronze') ? 1 : 0;
+    return t.knows(civId, 'steel') ? 3 : t.knows(civId, 'iron') ? 2 : t.knows(civId, 'bronze') ? 1 : 0;
   }
 
   /** A blow or arrow landing on someone: a hero's armour takes some of it. */
@@ -1342,7 +1399,7 @@ export class WarSystem {
   /** Extra hit points from bronze, then iron, armour. */
   armourBonus(civId: number): number {
     const t = this.sim.tech;
-    return t.knows(civId, 'iron') ? CONFIG.tech.ironHp : t.knows(civId, 'bronze') ? CONFIG.tech.bronzeHp : 0;
+    return t.knows(civId, 'steel') ? CONFIG.tech.steelHp : t.knows(civId, 'iron') ? CONFIG.tech.ironHp : t.knows(civId, 'bronze') ? CONFIG.tech.bronzeHp : 0;
   }
 
   hasBows(civId: number): boolean {
@@ -1461,7 +1518,7 @@ export class WarSystem {
           s.lastStrike = this.substep;
           s.fought = true;
           if (sim.rng.chance(this.hitChance(s, foe))) {
-            const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + this.weaponBonus(s.civId) + this.rankDamage(s) + (s.edge ?? 0);
+            const extra = (s.charId !== null ? CONFIG.leaders.battle[sim.char(s.charId).trait].damage : 0) + (s.leader || s.weapon === undefined ? this.weaponBonus(s.civId) : METAL_DAMAGE()[s.weapon]) + this.rankDamage(s) + (s.edge ?? 0);
             const dmg = s.leader ? w.damage : troop(s.kind).damage;
             const counter = CONFIG.troops.counters[s.kind]?.[foe.kind] ?? 1;
             this.wound(foe, Math.max(1, Math.round((sim.rng.int(dmg[0], dmg[1]) + extra) * counter * (range ? w.archerMeleeDamage : 1) * this.slope(s, foe))));

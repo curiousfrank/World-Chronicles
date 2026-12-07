@@ -24,6 +24,8 @@ export interface Figure3DOpts {
   female?: boolean;
   /** Hair colour, picked once per person. */
   hair?: [number, number, number];
+  /** What a soldier's helmet and mail are made of: 1 bronze, 2 iron, 3 steel (0 none: leather and cloth). */
+  metal?: number;
 }
 
 const STEEL_LIGHT = rgb('#d4dbe2');
@@ -162,7 +164,10 @@ const STRAW = rgb('#e8c34e');
 const HOOD = rgb('#3f7a3a');
 const CAP = rgb('#7a4f2c');
 const CAPE = rgb('#b8322a');
-const HELM = rgb('#9aa4ad');
+const HELM_IRON = rgb('#9aa4ad');
+const HELM_BY_METAL = [rgb('#7a5a3a'), rgb('#b8864a'), HELM_IRON, rgb('#dde4ea')];
+/** The helmet and mail colour for the figure being drawn. */
+let HELM = HELM_IRON;
 const MAIL = rgb('#6f747c');
 const FOOD = rgb('#f0cf50');
 const STAFF = rgb('#9c7a4e');
@@ -318,6 +323,7 @@ export function addMule(b: CubeBatch, x: number, y: number, z: number, yaw: numb
 /** Add one figure standing at (x, y, z) facing yaw, s units tall. */
 export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, tunicHex: string, o: Figure3DOpts): void {
   const tunic = rgb(tunicHex);
+  HELM = o.metal === undefined ? HELM_IRON : HELM_BY_METAL[Math.max(0, Math.min(3, o.metal))];
   // A chief at war (warchief) looks like a chief and carries a spear and shield.
   const crowned = o.role === 'chief' || o.role === 'warchief';
   if (o.fallen) {

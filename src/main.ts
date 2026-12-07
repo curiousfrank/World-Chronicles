@@ -326,7 +326,7 @@ function updateInfo(): void {
 function storeRows(v: Village): { label: string; value: string }[] {
   const st = v.store;
   const parts = [`wood ${Math.floor(st.wood)}`, `stone ${Math.floor(st.stone)}`];
-  for (const k of ['iron', 'silver', 'gold', 'wool', 'leather', 'horses'] as const) if (st[k] >= 1) parts.push(`${k} ${Math.floor(st[k])}`);
+  for (const k of ['iron', 'copper', 'coal', 'steel', 'silver', 'gold', 'wool', 'leather', 'horses'] as const) if (st[k] >= 1) parts.push(`${k} ${Math.floor(st[k])}`);
   const crew = sim.resources.crew(v);
   let diggers = 0;
   for (const n of crew.sites.values()) diggers += n;

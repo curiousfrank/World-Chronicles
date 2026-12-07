@@ -21,7 +21,7 @@ export type BuildingId =
   // Food
   | 'bakery' | 'fishery' | 'smokehouse' | 'orchard' | 'dairy' | 'brewery'
   // Materials and metal
-  | 'sawmill' | 'kiln' | 'charcoal' | 'smelter' | 'smithy' | 'armourer' | 'weaponsmith' | 'fletcher'
+  | 'sawmill' | 'kiln' | 'charcoal' | 'smelter' | 'smithy' | 'forge' | 'armourer' | 'weaponsmith' | 'fletcher'
   // Cloth and leather
   | 'weaver' | 'tannery'
   // Trade and money
@@ -79,6 +79,7 @@ export const BUILDINGS: BuildingType[] = [
   // Metal: iron goes further.
   { id: 'smelter', name: 'smelter', tech: 'bronze', cost: { stone: 40, wood: 20 }, work: 45, place: 'edge', minPeople: 80 },
   { id: 'smithy', name: 'smithy', tech: 'bronze', cost: { stone: 20, wood: 20, iron: 5 }, work: 35, place: 'town', minPeople: 60 },
+  { id: 'forge', name: 'steel forge', tech: 'steel', cost: { stone: 35, wood: 20, iron: 10 }, work: 45, place: 'town', minPeople: 120, needs: ['smithy'] },
   { id: 'armourer', name: 'armourer', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
   { id: 'weaponsmith', name: 'weaponsmith', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
   { id: 'fletcher', name: 'fletcher', tech: 'archery', cost: { wood: 25 }, work: 25, place: 'town', minPeople: 70 },
@@ -116,7 +117,7 @@ export type Category = 'food' | 'materials' | 'metal' | 'war' | 'cloth' | 'trade
 export const CATEGORY: Record<string, Category> = {
   bakery: 'food', fishery: 'food', smokehouse: 'food', orchard: 'food', dairy: 'food',
   sawmill: 'materials', kiln: 'materials', charcoal: 'materials',
-  smelter: 'metal', smithy: 'metal',
+  smelter: 'metal', smithy: 'metal', forge: 'metal',
   armourer: 'war', weaponsmith: 'war', fletcher: 'war', barracks: 'war', stable: 'war', range: 'war', yard: 'war', armoury: 'war', tourney: 'war',
   weaver: 'cloth', tannery: 'cloth',
   warehouse: 'trade', inn: 'trade', mint: 'trade',
@@ -129,7 +130,7 @@ export const CATEGORY: Record<string, Category> = {
 export const CIVIC: BuildingId[] = [
   'well', 'library', 'smithy', 'chapel', 'fishery', 'orchard', 'charcoal', 'smokehouse', 'dairy', 'weaver', 'tannery', 'fletcher', 'bakery',
   'smelter', 'sawmill', 'inn', 'barracks', 'kiln', 'range', 'stable', 'apothecary', 'brewery', 'garden', 'yard', 'armoury',
-  'fountain', 'bathhouse', 'statue', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'festival', 'hospital', 'church', 'tourney',
+  'fountain', 'bathhouse', 'statue', 'forge', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'festival', 'hospital', 'church', 'tourney',
 ];
 const BY_ID = new Map(BUILDINGS.map((b) => [b.id, b]));
 export function buildingType(id: BuildingId): BuildingType {
@@ -265,6 +266,17 @@ export class BuildingSystem {
     // Furnaces burn coal where there is coal; otherwise the charcoal burners eat into the timber.
     if (this.has(v, 'smelter') && v.store.coal >= W.smelterCoal) v.store.coal -= W.smelterCoal;
     else if (this.has(v, 'charcoal')) v.store.wood = Math.max(0, v.store.wood - W.charcoalWood);
+    // The steel forge: iron and coal made into steel. With no coal, charcoal from the burners does, at a cost in wood.
+    if (this.has(v, 'forge')) {
+      let n = Math.min(W.forgeSteelMax, v.population * W.forgeSteel * this.gain(v, 'forge'), v.store.iron, r.cap(v, 'steel') - v.store.steel);
+      const byCoal = Math.min(n, v.store.coal);
+      const byCharcoal = this.has(v, 'charcoal') ? Math.min(n - byCoal, v.store.wood / W.forgeCharcoalWood) : 0;
+      n = Math.max(0, byCoal + byCharcoal);
+      v.store.iron -= n;
+      v.store.coal -= byCoal;
+      v.store.wood -= byCharcoal * W.forgeCharcoalWood;
+      add('steel', n);
+    }
     if (this.has(v, 'tannery')) add('leather', v.population * W.tanneryLeather * this.gain(v, 'tannery'));
     if (this.has(v, 'weaver')) v.coins += v.population * W.weaverCoins * this.gain(v, 'weaver');
     if (this.has(v, 'inn')) v.coins += Math.min(W.innMax, sim.trade.pavedNear(v) * W.innCoins + sim.trade.caravans.filter((c) => c.toId === v.id || c.fromId === v.id).length * 0.5);
@@ -354,6 +366,8 @@ export class BuildingSystem {
         return (sim.resources.depositsOf(v).some((d) => d.kind === 'iron' || d.kind === 'copper') || v.store.iron > 10) && (this.has(v, 'charcoal') || v.store.coal >= 5);
       case 'charcoal':
         return v.store.coal < 5;
+      case 'forge':
+        return (v.store.iron >= 10 || sim.resources.depositsOf(v).some((d) => d.kind === 'iron')) && (v.store.coal >= 5 || this.has(v, 'charcoal'));
       case 'inn':
         return sim.trade.pavedNear(v) >= 2 || sim.trade.caravans.length > 0;
       case 'statue':

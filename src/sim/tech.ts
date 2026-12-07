@@ -17,7 +17,7 @@ export type TechId =
   | 'husbandry' | 'horseback'
   | 'archery' | 'crossbows' | 'chivalry' | 'siegeEngines'
   | 'masonry' | 'stoneWalls' | 'castles'
-  | 'mining' | 'bronze' | 'iron' | 'currency'
+  | 'mining' | 'bronze' | 'iron' | 'steel' | 'currency'
   | 'fishing' | 'shipbuilding' | 'navigation'
   | 'faith' | 'medicine' | 'writing';
 
@@ -60,6 +60,7 @@ export const TECHS: Tech[] = [
   { id: 'currency', name: 'Currency', age: 2, lane: 'wealth', needs: ['mining'], needsLand: 'gold or silver', gives: 'more coin from trade' },
   { id: 'medicine', name: 'Medicine', age: 2, lane: 'food', needs: ['pottery', 'faith'], gives: 'apothecaries and hospitals against plague' },
   { id: 'siegeEngines', name: 'Catapults', age: 2, lane: 'war', needs: ['bronze', 'masonry'], gives: 'catapults that batter walls from beyond bowshot' },
+  { id: 'steel', name: 'Steelmaking', age: 3, lane: 'metal', needs: ['iron'], needsLand: 'coal, or charcoal burners', gives: 'steel forges: iron and coal made into steel for the best blades and armour' },
   { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
   { id: 'crossbows', name: 'Crossbows', age: 3, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
   { id: 'chivalry', name: 'Chivalry', age: 3, lane: 'war', needs: ['horseback', 'iron'], gives: 'knights' },
@@ -145,6 +146,8 @@ export class TechSystem {
         return deposits(['gold', 'silver']);
       case 'stoneWalls':
         return deposits(['stone']);
+      case 'steel':
+        return deposits(['coal']) || vs.some((v) => sim.buildings.has(v, 'charcoal'));
       case 'castles':
         return deposits(['stone']) && deposits(['iron']);
       case 'horseback':

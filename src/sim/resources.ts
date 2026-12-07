@@ -15,14 +15,16 @@ import { storeSpot, workSites } from './sites';
 export type Ore = 'stone' | 'iron' | 'gold' | 'silver' | 'copper' | 'coal';
 /** Goods from the pastures: wool from sheep, leather from cattle, and horses broken in for riding and carrying. */
 export type HerdGood = 'wool' | 'leather' | 'horses';
-export type Good = 'wood' | Ore | HerdGood;
-export const GOODS: Good[] = ['wood', 'stone', 'iron', 'gold', 'silver', 'copper', 'coal', 'wool', 'leather', 'horses'];
+/** Steel: forged from iron and coal (or charcoal) at a steel forge. */
+export type Made = 'steel';
+export type Good = 'wood' | Ore | HerdGood | Made;
+export const GOODS: Good[] = ['wood', 'stone', 'iron', 'gold', 'silver', 'copper', 'coal', 'steel', 'wool', 'leather', 'horses'];
 export const ORES: Ore[] = ['stone', 'iron', 'gold', 'silver', 'copper', 'coal'];
 
 export type Store = Record<Good, number>;
 
 export function emptyStore(): Store {
-  return { wood: 0, stone: 0, iron: 0, gold: 0, silver: 0, copper: 0, coal: 0, wool: 0, leather: 0, horses: 0 };
+  return { wood: 0, stone: 0, iron: 0, gold: 0, silver: 0, copper: 0, coal: 0, steel: 0, wool: 0, leather: 0, horses: 0 };
 }
 
 export interface Deposit {

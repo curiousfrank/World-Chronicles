@@ -43,8 +43,8 @@ export const CONFIG = {
     woodcuttersPerForest: 2, // at most this many woodcutters per forest tile
     workersPerDeposit: 6, // at most this many people dig one deposit
     yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6, copper: 1.2, coal: 1.8 } as Record<string, number>, // per year
-    storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25, copper: 40, coal: 60, wool: 30, leather: 20, horses: 6 } as Record<string, number>,
-    storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25, copper: 0.5, coal: 0.6, wool: 0.3, leather: 0.15, horses: 0.03 } as Record<string, number>,
+    storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25, copper: 40, coal: 60, steel: 20, wool: 30, leather: 20, horses: 6 } as Record<string, number>,
+    storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25, copper: 0.5, coal: 0.6, steel: 0.2, wool: 0.3, leather: 0.15, horses: 0.03 } as Record<string, number>,
     prospectChancePer100People: 0.05, // yearly chance prospectors find something, per 100 people
     prospectMaxChance: 0.15,
     freshVeinShare: 0.3,
@@ -102,18 +102,26 @@ export const CONFIG = {
     classes: {
       spear: { name: 'spearmen', tech: null, hp: 8, damage: [1, 3], pace: 1, kit: { wood: 1 } },
       archer: { name: 'archers', tech: 'archery', hp: 6, damage: [1, 2], pace: 1, ranged: 3, kit: { wood: 2 } },
-      sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { iron: 1, wood: 1 } },
+      sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { wood: 1 } },
       pike: { name: 'pikemen', tech: 'bronze', hp: 9, damage: [1, 3], pace: 0.9, kit: { wood: 3 } },
       horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1 } },
-      crossbow: { name: 'crossbowmen', tech: 'crossbows', hp: 7, damage: [2, 3], pace: 1, ranged: 3.5, kit: { wood: 2, iron: 1 } },
-      knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, iron: 3, coins: 8 } },
+      crossbow: { name: 'crossbowmen', tech: 'crossbows', hp: 7, damage: [2, 3], pace: 1, ranged: 3.5, kit: { wood: 2 } },
+      knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, coins: 8 } },
       // Townsfolk with pitchforks and cleavers: only a last resort when their own town is attacked.
       militia: { name: 'armed villagers', tech: null, hp: 5, damage: [0, 2], pace: 1, kit: {} },
     } as Record<string, { name: string; tech: string | null; hp: number; damage: [number, number]; pace: number; ranged?: number; kit: Record<string, number> }>,
+    // Metal in each soldier's weapon and armour: bronze (copper), iron, or steel, the best the town can get.
+    // Swordsmen, crossbowmen and knights can't take the field without a metal weapon (knights without armour);
+    // the rest go with wood and leather if metal is short.
+    weaponMetal: { spear: 0.5, archer: 0, sword: 1, pike: 0.5, horse: 0.5, crossbow: 1, knight: 1, militia: 0 } as Record<string, number>,
+    armourMetal: { spear: 0.5, archer: 0, sword: 1, pike: 1, horse: 1, crossbow: 0.5, knight: 2, militia: 0 } as Record<string, number>,
+    needsWeapon: ['sword', 'crossbow', 'knight'] as string[],
+    needsArmour: ['knight'] as string[],
+    spareMetal: 8, // a town arms its spearmen and pikemen in metal only with this many soldiers' worth to spare
     // How much of each class a village wants in its levy (it settles for spearmen when it can't do better).
     want: { knight: 0.12, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.18, pike: 0.18 } as Record<string, number>,
     // Goods a town with a market can buy from traders when its own stores run short, in coins each.
-    buyPrice: { iron: 5, copper: 4, horses: 14, leather: 3, wood: 1 } as Record<string, number>,
+    buyPrice: { iron: 5, copper: 4, steel: 11, horses: 14, leather: 3, wood: 1 } as Record<string, number>,
     militiaShare: 0.25, // share of a town's people who take up arms when it is attacked and its defenders are too few
     militiaWhenOutnumbered: 0.6, // ...when the defenders near the town are fewer than this to every attacker
     militiaBreakChance: 0.25, // an armed villager who is struck may lose heart and run
@@ -231,6 +239,8 @@ export const CONFIG = {
     bronzeHp: 1, // ...and armour
     ironDamage: 2, // Iron Working (replaces bronze)
     ironHp: 3,
+    steelDamage: 3, // Steelmaking
+    steelHp: 5,
   },
 
   // Money and trade.
@@ -244,7 +254,7 @@ export const CONFIG = {
     taxMoodPerShare: 40,
     courtUpkeepShare: 0.1, // share of the treasury the chief's court spends each year (until armies and castles cost money) // mood lost for each whole share taxed above the usual rate
     // Price of one unit, before scarcity: a village pays up to maxPriceFactor times this when it has none, and down to minPriceFactor when full.
-    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5, copper: 3, coal: 1.5, wool: 2.5, leather: 3, horses: 15 } as Record<string, number>,
+    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5, copper: 3, coal: 1.5, steel: 9, wool: 2.5, leather: 3, horses: 15 } as Record<string, number>,
     minPriceFactor: 0.4,
     maxPriceFactor: 1.8,
     tradeEveryMonths: 2, // each village looks for a deal this often
@@ -255,8 +265,8 @@ export const CONFIG = {
     minMarkup: 1.1, // only worth it if the buyer pays this much more
     costPerTile: 0.05, // coins of trouble per tile walked
     // Most one cart (with a horse) carries; a ship carries shipLoad times as much. One load never fills a town's needs.
-    maxLoad: { food: 25, wood: 20, stone: 15, iron: 8, gold: 3, silver: 5, copper: 10, coal: 18, wool: 12, leather: 8, horses: 3 } as Record<string, number>,
-    minLoad: { food: 5, wood: 5, stone: 4, iron: 2, gold: 1, silver: 1, copper: 2, coal: 4, wool: 3, leather: 2, horses: 1 } as Record<string, number>,
+    maxLoad: { food: 25, wood: 20, stone: 15, iron: 8, gold: 3, silver: 5, copper: 10, coal: 18, steel: 6, wool: 12, leather: 8, horses: 3 } as Record<string, number>,
+    minLoad: { food: 5, wood: 5, stone: 4, iron: 2, gold: 1, silver: 1, copper: 2, coal: 4, steel: 1, wool: 3, leather: 2, horses: 1 } as Record<string, number>,
     shipLoad: 2,
     maxTradeTiles: 32, // traders walk at most this far (straight line)
     maxTradersPerVillage: 3,
@@ -312,6 +322,9 @@ export const CONFIG = {
     smelterCoal: 5, // coal a smelter burns in a year, when the town has it
     coalHeat: 0.25, // coal burns hotter: this much more again from the smelter
     smithyGather: 0.1, // better tools: more from woodcutters, quarries and mines
+    forgeSteel: 0.03, // steel a forge makes in a year for each of the town's people...
+    forgeSteelMax: 12, // ...up to this much, from as much iron and coal
+    forgeCharcoalWood: 3, // with no coal, the charcoal burners' wood that does instead, for each steel
     smithyKit: 0.2, // less iron and coin for each soldier's kit
     armouryKit: 0.2,
     armourerHp: 2, // soldiers raised here
@@ -701,8 +714,8 @@ export const CONFIG = {
     heroHp: 14,
     // Heroes, royals and chiefs always fight in armour, on top of what they are: leather or mail,
     // then bronze, then iron plate as their people learn to work metal.
-    armourHp: [5, 8, 12] as number[], // extra hit points: no metal, bronze, iron
-    armourBlock: [1, 1, 2] as number[], // taken off every blow or arrow that lands on them
+    armourHp: [5, 8, 12, 15] as number[], // extra hit points: no metal, bronze, iron, steel
+    armourBlock: [1, 1, 2, 3] as number[], // taken off every blow or arrow that lands on them
     armourKnockback: 0.5, // they are knocked back and stunned this much less often
     heroAuraTiles: 2.5,
     heroAuraHit: 0.07,

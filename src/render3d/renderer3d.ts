@@ -1868,6 +1868,14 @@ export class Renderer3D {
         smoke(x, g + 0.56, z);
         b.box(x + 0.3, g + 0.04, z, 0.16, 0.08, 0.16, IRON);
         break;
+      case 'forge':
+        // A tall stone forge with a great chimney, glowing, bars of steel stacked by the door.
+        b.box(x, g + 0.2, z, 0.42, 0.4, 0.34, STONE);
+        b.box(x + 0.12, g + 0.55, z - 0.06, 0.12, 0.3, 0.12, STONE_DARK);
+        this.glow.box(x - 0.08, g + 0.1, z + 0.175, 0.14, 0.1, 0.01, FIRE_ORANGE);
+        smoke(x + 0.12, g + 0.72, z - 0.06, 3);
+        for (let k = 0; k < 3; k++) b.box(x + 0.3, g + 0.03 + k * 0.035, z + 0.12, 0.14, 0.03, 0.05, rgb('#c9d1d8'));
+        break;
       case 'smithy':
       case 'armourer':
       case 'weaponsmith': {
@@ -2849,6 +2857,7 @@ export class Renderer3D {
         combat,
         face: !this.facesShown ? undefined : flash > 0 ? 'wince' : combat || so.state === 'fight' ? 'angry' : so.routed ? 'sad' : 'calm',
         crown: crowned,
+        metal: so.leader ? undefined : so.armour,
         // Leaders as they are; the townsfolk called to arms are men and women alike.
         ...(so.charId !== null ? this.charLook(sim, so.charId) : this.lookOf(so, so.kind === 'militia' ? 0.4 : 0)),
       });
