@@ -13,7 +13,7 @@
 // Overall power is a weighted sum of the four scores (CONFIG.rankings.weights).
 
 import { CONFIG } from '../config';
-import type { Civ, Sim } from './sim';
+import type { Civ, Sim, Village } from './sim';
 import { TECHS } from './tech';
 import { GOODS } from './resources';
 
@@ -73,37 +73,13 @@ function militaryRaw(sim: Sim, civ: Civ): { total: number; parts: Record<string,
   }
   // What its towns could still call up: as many as the levy allows, armed with what is in store.
   const metal = war.metalAge(civ.id);
-  const away = new Map<number, number>();
-  for (const s of war.soldiers) if (s.civId === civ.id && !s.leader) away.set(s.homeId, (away.get(s.homeId) ?? 0) + 1);
+  const away = awayFrom(sim, civ.id);
   let levy = 0;
   let reserve = 0;
   for (const v of sim.villagesOf(civ.id)) {
-    if (v.population < CONFIG.war.minVillageToRaise) continue;
-    // (Those already marching count in the field, not here.)
-    const men = Math.floor(v.population * CONFIG.war.soldierShare * sim.loyalty.compliance(v)) - (away.get(v.id) ?? 0);
-    if (men <= 0) continue;
-    const kit = war.kit(v);
-    const st = war.stashOf(v);
-    const blades = st.weapon[1] + st.weapon[2] + st.weapon[3];
-    // Best arms first: blades make swordsmen, then the class kits, then spears for the rest.
-    const slots: [string, number][] = [
-      ['knight', kit.knight],
-      ['horse', kit.horse],
-      ['crossbow', Math.min(kit.crossbow, blades)],
-      ['sword', blades],
-      ['pike', kit.pike],
-      ['archer', kit.archer],
-      ['spear', Infinity],
-    ];
-    let left = men;
-    for (const [k, n] of slots) {
-      const take = Math.min(left, n);
-      if (take <= 0) continue;
-      reserve += take * soldierWorth(k, k === 'spear' || k === 'archer' ? 0 : metal, k === 'spear' || k === 'archer' ? 0 : metal);
-      left -= take;
-      if (left <= 0) break;
-    }
-    levy += men;
+    const t = townLevy(sim, v, metal, away);
+    levy += t.men;
+    reserve += t.worth;
   }
   let warships = 0;
   for (const sh of war.navy.ships) if (sh.civId === civ.id && sh.kind === 'warship') warships++;
@@ -122,6 +98,67 @@ function militaryRaw(sim: Sim, civ: Civ): { total: number; parts: Record<string,
   const merc = Math.min(W.mercCap, Math.max(0, civ.treasury - CONFIG.war.mercenaries.keepTreasury) / CONFIG.war.mercenaries.hireCoins) * soldierWorth('sword', metal, metal, CONFIG.war.mercenaries.level) * W.mercShare;
   const total = field + reserve * W.reserveShare + navy + walls + merc;
   return { total, parts: { 'soldiers in the field': fielded, 'levy it could raise': levy, 'field strength': Math.round(field), 'reserve strength': Math.round(reserve * W.reserveShare), warships, 'navy strength': Math.round(navy), 'walls and keeps': Math.round(walls), 'sellswords it could hire': Math.round(merc) } };
+}
+
+/** Soldiers already out of each of a nation's towns, by town id. */
+export function awayFrom(sim: Sim, civId: number): Map<number, number> {
+  const away = new Map<number, number>();
+  for (const s of sim.war.soldiers) if (s.civId === civId && !s.leader) away.set(s.homeId, (away.get(s.homeId) ?? 0) + 1);
+  return away;
+}
+
+/** The men a town could still send to war, and what they would be worth armed with what it has in store. */
+export function townLevy(sim: Sim, v: Village, metal = sim.war.metalAge(v.civId), away = awayFrom(sim, v.civId)): { men: number; worth: number; best: string } {
+  const war = sim.war;
+  if (v.population < CONFIG.war.minVillageToRaise) return { men: 0, worth: 0, best: 'none' };
+  // (Those already marching count in the field, not here.)
+  const men = Math.floor(v.population * CONFIG.war.soldierShare * sim.loyalty.compliance(v)) - (away.get(v.id) ?? 0);
+  if (men <= 0) return { men: 0, worth: 0, best: 'none' };
+  const kit = war.kit(v);
+  const st = war.stashOf(v);
+  const blades = st.weapon[1] + st.weapon[2] + st.weapon[3];
+  // Best arms first: blades make swordsmen, then the class kits, then spears for the rest.
+  const slots: [string, number][] = [
+    ['knight', kit.knight],
+    ['horse', kit.horse],
+    ['crossbow', Math.min(kit.crossbow, blades)],
+    ['sword', blades],
+    ['pike', kit.pike],
+    ['archer', kit.archer],
+    ['spear', Infinity],
+  ];
+  let left = men;
+  let worth = 0;
+  let best = 'spear';
+  for (const [k, n] of slots) {
+    const take = Math.min(left, n);
+    if (take <= 0) continue;
+    if (best === 'spear' && worth === 0) best = k;
+    worth += take * soldierWorth(k, k === 'spear' || k === 'archer' ? 0 : metal, k === 'spear' || k === 'archer' ? 0 : metal);
+    left -= take;
+    if (left <= 0) break;
+  }
+  return { men, worth, best };
+}
+
+/** What a nation's soldiers in the field are worth (militia left out). */
+export function fieldWorth(sim: Sim, civId: number): { men: number; worth: number } {
+  let worth = 0;
+  let men = 0;
+  for (const s of sim.war.soldiers) {
+    if (s.civId !== civId || s.hp <= 0 || s.kind === 'militia') continue;
+    worth += soldierWorth(s.kind, s.weapon ?? 0, s.armour ?? 0, s.level ?? 0);
+    men++;
+  }
+  return { men, worth };
+}
+
+/** Sellswords a treasury could hire, in soldier worth. */
+export function mercWorth(sim: Sim, civId: number, treasury: number): number {
+  const metal = sim.war.metalAge(civId);
+  const M = CONFIG.war.mercenaries;
+  if (treasury < M.minTreasury) return 0;
+  return Math.min(M.maxPerYear, Math.max(0, treasury - M.keepTreasury) / M.hireCoins) * soldierWorth('sword', metal, metal, M.level);
 }
 
 function wealthRaw(sim: Sim, civ: Civ): { total: number; parts: Record<string, number> } {

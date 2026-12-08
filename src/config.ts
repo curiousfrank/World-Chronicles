@@ -789,6 +789,28 @@ export const CONFIG = {
       trait: { cruel: 0.8, foolish: 0.3, brave: 0.1, wise: -0.3, kind: -0.8 } as Record<string, number>,
       whim: 0.6, // the ruler's mood on the day
       above: 0.6, // sacked when the weighing comes out above this
+      aim: 0.6, // a war fought for plunder leans to the sack, one fought for land to keeping the town
+    },
+    // How a ruler with spies' reports picks a war: the town with the most to gain for the least risk.
+    strategy: {
+      // The force it can bring over the defence it expects must be at least this. Bold or foolish rulers take worse odds.
+      minOdds: { default: 1.5, cruel: 1.1, brave: 1.2, foolish: 0.8, wise: 1.8, kind: 2.2 } as Record<string, number>,
+      oddsCap: 3, // better odds than this add nothing more to a target's appeal
+      unspiedWorth: 2, // a soldier from a town seen but not spied on is feared like this (a bare spearman is 1)
+      fearUnknown: 1.5, // with no report on the realm at all, every estimate is feared this much bigger
+      wallFactor: 0.35, // each level of wall makes the men behind it count this much more
+      keepWorth: 20,
+      townWorth: 30, // a town to take is worth its people plus this
+      capitalWorth: 60, // and an enemy capital this much more
+      lootPerPoint: 5, // a town to sack is worth its plunder at this many coins a point
+      sackLootShare: 0.5, // a ruler short of coin sacks a town with plunder worth this share of sackOrKeep.richLoot
+      distanceTiles: 30, // a target this far off is worth half as much
+      chanceAt: 1.5, // at these odds the yearly chance of war is as usual; better odds raise it, up to...
+      chanceMax: 2, // ...this many times, and worse lower it, down to...
+      chanceMin: 0.6, // ...this many times
+      opportunityOdds: 2.5, // a town this weakly held tempts even a peaceful ruler...
+      opportunity: 0.1, // ...adding this to the yearly chance of war
+      grudge: 0.08, // added to the yearly chance of war on a people whose spy was caught
     },
     raids: {
       farTiles: 45, // a town this far from all of a people's own towns is raided, not taken
@@ -1286,6 +1308,29 @@ export const CONFIG = {
     abandonBelow: 15, // ...this many people
     leaveMoodBelow: 25, // (a year this miserable counts as hard)
     sisterTiles: 80, // ...and a town of its own people this close to go to
+  },
+
+  // Spies: the price of seeing through the fog of war. A mission costs about what one sellsword's
+  // hire does (25 coins), a few years' wages of a common soldier: cheap next to the war it can win or
+  // spare, dear for a young realm. Only rulers with coin to spare send them.
+  spies: {
+    baseCoins: 12, // the spy's fee and bribes...
+    coinsPerTile: 0.4, // ...and the road, per tile from the nearest town of the realm
+    seaFactor: 1.5, // passage over the sea counts the road this much longer
+    maxCoins: 40,
+    keepTreasury: 80, // no spies sent if it would leave less than this in the treasury
+    perYear: 2, // at most this many missions a year
+    sendChance: { default: 0.6, wise: 0.9, cruel: 0.7, brave: 0.6, kind: 0.4, foolish: 0.25 } as Record<string, number>,
+    tilesPerMonth: 6, // how fast a spy travels
+    staleYears: 4, // reports older than this are not trusted, and a new spy is sent
+    surveyTiles: 14, // a spy reports on the towns of that people within this distance of where they went
+    noise: 0.15, // reports are off by up to this share either way
+    caughtChance: 0.15,
+    caughtPerWall: 0.08, // per level of wall
+    caughtKeep: 0.08,
+    caughtWise: 0.1, // a wise ruler keeps a closer watch
+    hangedChance: 0.6, // (for the Chronicle: hanged, or sent home in disgrace)
+    grudgeYears: 6, // a people that caught a spy is quicker to war on the spy's people for this long
   },
 
   // Outlaws who take over an empty town: a lawless town, shunned until it proves itself.

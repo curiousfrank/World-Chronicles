@@ -190,6 +190,11 @@ export class Chronicle {
         case 'governorLeads':
           this.add(year, e.kind, `${full(e.governor)}, governor of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
           break;
+        case 'spyCaught':
+          this.add(year, e.kind, e.hanged
+            ? `A spy of ${e.spyCiv} was caught counting the soldiers of ${e.villageName}. ${e.hostChief} of ${e.hostCiv} had them hanged at the gate, and will not soon forget it.`
+            : `A spy of ${e.spyCiv} was caught in ${e.villageName}, made to talk, and sent home in disgrace. ${e.hostCiv} will not soon forget it.`);
+          break;
         case 'banditNews':
         case 'roadNews':
           this.add(year, e.kind, e.text);
@@ -467,6 +472,8 @@ const WAR_CAUSE: Record<string, (e: Ev<'warDeclared'>) => string> = {
   brave: (e) => `${titled(e.attackerChief)}, eager for glory, `,
   hungry: (e) => `With empty stores and no land to spare, ${full(e.attackerChief)} of ${e.attacker} `,
   rivalry: (e) => `Old quarrels at the border boiled over, and ${full(e.attackerChief)} of ${e.attacker} `,
+  spied: (e) => `Told by spies that ${e.target} was weakly held, ${full(e.attackerChief)} of ${e.attacker} `,
+  plunder: (e) => `Told by spies of the riches of ${e.target} and how few guarded them, ${full(e.attackerChief)} of ${e.attacker} `,
   outlaws: (e) => `Sick of the cutthroats of ${e.defender} on the roads, ${full(e.attackerChief)} of ${e.attacker} `,
 };
 

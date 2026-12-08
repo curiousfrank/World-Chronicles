@@ -143,6 +143,8 @@ export interface War {
   sallyReady?: number;
   /** A raid: burn and loot the town and go home, rather than take it and hold it. */
   raid?: boolean;
+  /** What the war was picked for, when spies' reports picked it: land to hold, or plunder. */
+  aim?: 'take' | 'sack';
   /** The town has given up (and why): its gates stand open, and it is spared the sack once taken. */
   yielded?: string;
   /** Months the besieged town has been out of food. */
@@ -324,24 +326,36 @@ export class WarSystem {
     }
 
     // Will anyone start a new war?
+    const G = w.strategy;
     for (const civ of sim.livingCivs()) {
       if (this.warOf(civ.id)) continue;
-      const neighbours = this.neighbours(civ);
-      for (const other of neighbours) {
-        if (this.warOf(other.id)) continue;
-        if ((this.peaceUntil.get(pairKey(civ.id, other.id)) ?? 0) > sim.tick) continue;
-        const a = this.strength(civ);
-        const b = this.strength(other);
-        if (a === 0 || b === 0 || a / b > w.maxStrengthRatio || b / a > w.maxStrengthRatio) continue;
+      // With spies' reports on a people, a ruler weighs its towns one by one and goes for the best
+      // prize it can take at good odds, or leaves that people alone. Without, it marches blind on the
+      // nearest town, and only against a people about its own size.
+      const options = this.neighbours(civ)
+        .filter((o) => !this.warOf(o.id) && (this.peaceUntil.get(pairKey(civ.id, o.id)) ?? 0) <= sim.tick)
+        .map((o) => ({ other: o, spied: !!sim.spies.realmIntel(civ.id, o.id), plan: sim.spies.plan(civ, o) }))
+        .filter((o) => !o.spied || o.plan);
+      options.sort((x, y) => (y.plan?.score ?? -1) - (x.plan?.score ?? -1));
+      for (const { other, plan } of options) {
+        if (!plan) {
+          const a = this.strength(civ);
+          const b = this.strength(other);
+          if (a === 0 || b === 0 || a / b > w.maxStrengthRatio || b / a > w.maxStrengthRatio) continue;
+        }
         const wc = this.warChance(civ);
         // An outlaw town is fair game: rulers are quicker to march on it.
         const stain = other.stigma ?? 0;
-        // Rebels nobody recognises are fair game too.
+        // Rebels nobody recognises are fair game too. A people that hanged one's spy, likewise.
+        let base = wc.chance + stain * CONFIG.outlaws.warPerStigma + (sim.isRebel(other.id) ? CONFIG.rebels.warChanceAgainst : 0) + (sim.spies.grudge(civ.id, other.id) ? G.grudge : 0);
+        // Good odds make a ruler bolder; a town that weakly held tempts even a peaceful one.
+        if (plan) base = base * Math.max(G.chanceMin, Math.min(G.chanceMax, plan.odds / G.chanceAt)) + (plan.odds >= G.opportunityOdds ? G.opportunity : 0);
         // War is bought with coin: an empty treasury keeps a ruler at home, a full one makes them bold.
-        const chance = (wc.chance + stain * CONFIG.outlaws.warPerStigma + (sim.isRebel(other.id) ? CONFIG.rebels.warChanceAgainst : 0)) * this.warChest(civ);
-        const cause = stain > CONFIG.outlaws.lawfulBelow && sim.rng.chance(0.5) ? 'outlaws' : wc.cause;
+        const chance = base * this.warChest(civ);
+        let cause = stain > CONFIG.outlaws.lawfulBelow && sim.rng.chance(0.5) ? 'outlaws' : wc.cause;
+        if (plan && cause === 'rivalry') cause = plan.aim === 'sack' ? 'plunder' : 'spied';
         if (sim.rng.chance(chance)) {
-          this.declare(civ, other, cause);
+          this.declare(civ, other, cause, plan?.target ?? null, plan?.aim);
           break;
         }
       }
@@ -358,7 +372,7 @@ export class WarSystem {
     return f < w.warChestMin ? 0 : Math.min(1.5, f);
   }
 
-  private neighbours(civ: Civ): Civ[] {
+  neighbours(civ: Civ): Civ[] {
     const out: Civ[] = [];
     for (const other of this.sim.livingCivs()) {
       // Only peoples it has met, and of whom it knows at least one town to march on.
@@ -408,7 +422,7 @@ export class WarSystem {
     this.declare(attacker, defender, cause, target);
   }
 
-  private declare(attacker: Civ, defender: Civ, cause: string, aim: Village | null = null): void {
+  private declare(attacker: Civ, defender: Civ, cause: string, aim: Village | null = null, goal?: 'take' | 'sack'): void {
     const sim = this.sim;
     const target = aim ?? this.pickTarget(attacker, defender);
     if (!target) return;
@@ -432,7 +446,9 @@ export class WarSystem {
       assaultMonths: 0,
       told: [],
       marchTick: sim.tick + this.musterMonths(attacker, crossing ? sim.village(crossing.portId) : undefined),
-      raid: cause !== 'rebellion' && cause !== 'civil war' && this.isRaid(attacker, target),
+      // Picked for plunder: burn and loot and go home. Picked to hold: taken, unless it lies too far to hold.
+      raid: cause !== 'rebellion' && cause !== 'civil war' && (goal === 'sack' ? true : goal === 'take' ? this.isFar(attacker, target) : this.isRaid(attacker, target)),
+      aim: goal,
     };
     this.wars.push(war);
     if (crossing) this.navy.begin(war, crossing);
@@ -465,6 +481,12 @@ export class WarSystem {
    * attackers' own towns it would be hard to supply and defend, and a small
    * village is hardly worth the trouble: such places are burned and looted.
    */
+  private isFar(attacker: Civ, target: Village): boolean {
+    let near = Infinity;
+    for (const v of this.sim.villagesOf(attacker.id)) near = Math.min(near, Math.hypot(v.x - target.x, v.y - target.y));
+    return near > CONFIG.war.raids.farTiles;
+  }
+
   private isRaid(attacker: Civ, target: Village): boolean {
     const r = CONFIG.war.raids;
     let near = Infinity;
@@ -493,8 +515,10 @@ export class WarSystem {
     return Math.min(w.musterMaxMonths, months);
   }
 
-  /** The enemy village closest to the attacker's own villages. */
+  /** The best prize by the spies' reports; without any, the enemy village closest to the attacker's own villages. */
   private pickTarget(attacker: Civ, defender: Civ): Village | null {
+    const plan = this.sim.spies.plan(attacker, defender);
+    if (plan) return plan.target;
     let best: Village | null = null;
     let bestD = Infinity;
     const nv = this.navy;
@@ -1556,7 +1580,11 @@ export class WarSystem {
       this.militiaCalled.set(key, sim.tick);
       for (let i = 0; i < n; i++) {
         v.population--;
-        const s = this.spawn(war, war.defenderId, v, v.x + 0.5 + (sim.rng.next() - 0.5) * 1.5, v.y + 0.5 + (sim.rng.next() - 0.5) * 1.5, null, null);
+        // They gather round the town, on dry land: a town by the shore or under a mountain has less of it.
+        const x = v.x + 0.5 + (sim.rng.next() - 0.5) * 1.5;
+        const y = v.y + 0.5 + (sim.rng.next() - 0.5) * 1.5;
+        const ok = walkable(sim.world, Math.floor(x), Math.floor(y));
+        const s = this.spawn(war, war.defenderId, v, ok ? x : v.x + 0.5, ok ? y : v.y + 0.5, null, null);
         s.kind = 'militia';
         s.hp = troop('militia').hp;
         s.goalId = v.id;
@@ -3370,6 +3398,7 @@ export class WarSystem {
     const reclaim = loser?.rebelOf === winner.id;
     const capital = loser?.capitalId === v.id;
     let score = K.far * far + K.rich * rich + K.broke * broke - K.big * big + (K.trait[trait] ?? 0) - (capital ? K.capital : 0) - (reclaim ? 10 : 0) - (terms ? K.terms : 0);
+    if (war.aim) score += war.aim === 'sack' ? K.aim : -K.aim;
     score += (sim.rng.next() - 0.5) * K.whim;
     return score > K.above;
   }

@@ -29,6 +29,7 @@ import { Planner } from './planner';
 import { SeasonSystem } from './seasons';
 import { GovernorSystem } from './governors';
 import { BuildingSystem } from './buildings';
+import { SpySystem } from './spies';
 import { TechSystem, type TechId } from './tech';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
@@ -261,6 +262,7 @@ export type SimEvent =
   | { kind: 'governorLeads'; tick: number; civName: string; governor: CharSnap; villageName: string }
   | { kind: 'banditNews'; tick: number; text: string }
   | { kind: 'roadNews'; tick: number; text: string }
+  | { kind: 'spyCaught'; tick: number; spyCiv: string; hostCiv: string; villageName: string; hostChief: string; hanged: boolean }
   | { kind: 'ransomPaid'; tick: number; payer: string; holder: string; who: CharSnap | null; count: number; coins: number }
   | { kind: 'heroTaken'; tick: number; civName: string; captor: string; who: CharSnap; placeName: string }
   | { kind: 'townFire'; tick: number; villageName: string; houses: number; lost: number; months: number; cause: string; firefightersDied?: number }
@@ -298,6 +300,7 @@ export class Sim {
   events: SimEvent[] = [];
   readonly chronicle: Chronicle;
   readonly war: WarSystem;
+  readonly spies: SpySystem;
   readonly fire: FireSystem;
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
@@ -456,6 +459,7 @@ export class Sim {
     this.rng = new Rng((seed ^ 0x9e3779b9) >>> 0);
     this.chronicle = new Chronicle(seed);
     this.war = new WarSystem(this);
+    this.spies = new SpySystem(this);
     this.forts = new FortSystem(this);
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
@@ -583,6 +587,7 @@ export class Sim {
     for (const v of [...this.villages]) this.updateVillage(v);
     this.outposts.monthly();
     if (this.tick % CONFIG.discovery.everyMonths === 0) this.lookAround();
+    this.spies.monthly();
     this.war.monthly();
     this.trade.monthly();
     this.bandits.monthly();
@@ -619,6 +624,7 @@ export class Sim {
       this.tech.yearly();
       this.trade.yearly();
       this.forts.yearly();
+      this.spies.yearly();
       this.war.yearly();
       this.flushChronicle();
     }

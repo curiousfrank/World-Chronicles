@@ -40,6 +40,7 @@ interface KRow {
   goods: Record<string, number>;
   enemies: string[];
   status: string;
+  spies: { sent: number; caught: number; coins: number; out: number; on: string[] };
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -295,6 +296,7 @@ export class ReportsPanel {
       }
       const enemies = new Set<string>();
       for (const w of sim.war.wars) {
+        if (w.over) continue;
         const other = w.attackerId === civ.id ? w.defenderId : w.defenderId === civ.id ? w.attackerId : -1;
         if (other >= 0) enemies.add(sim.civ(other)?.name ?? '?');
       }
@@ -314,6 +316,11 @@ export class ReportsPanel {
         food,
         goods,
         enemies: [...enemies],
+        spies: {
+          ...(sim.spies.spent.get(civ.id) ?? { sent: 0, caught: 0, coins: 0 }),
+          out: sim.spies.missions.filter((m) => m.civId === civ.id).length,
+          on: civs.filter((o) => o !== civ && sim.spies.realmIntel(civ.id, o.id)).map((o) => o.name),
+        },
         status: sim.isRebel(civ.id) ? 'rebels' : enemies.size ? 'at war' : 'at peace',
       };
     });
@@ -355,6 +362,14 @@ export class ReportsPanel {
       goodCol('leather', 'Leather'),
       goodCol('wool', 'Wool'),
       { key: 'gold', head: 'Gold/silver', title: 'Gold and silver in store', value: (r) => r.goods.gold + r.goods.silver },
+      {
+        key: 'spies',
+        head: 'Spies',
+        title: 'Spies sent over the years (and how many were caught), and the nations it has fresh reports on',
+        value: (r) => r.spies.sent,
+        show: (r) => (r.spies.sent ? `${r.spies.sent}${r.spies.caught ? ` <span class="rep-war">(${r.spies.caught} caught)</span>` : ''}${r.spies.on.length ? ` · eyes on ${r.spies.on.length}` : ''}` : '<span class="rep-dim">-</span>'),
+        cellTitle: (r) => `${r.spies.sent} spies sent for ${Math.round(r.spies.coins)} coins, ${r.spies.caught} caught. ${r.spies.out} on the road now. Fresh reports on: ${r.spies.on.join(', ') || 'nobody'}.`,
+      },
       {
         key: 'status',
         head: 'At war with',
