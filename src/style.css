@@ -126,3 +126,11 @@ td.age0, .rep-cell.known.age0 { }
 th.age0 { color: #6b5a3a; } th.age1 { color: #9a5a22; } th.age2 { color: #44546c; } th.age3 { color: #6a2f7a; }
 td.age1, span.age1 { color: #9a5a22; font-weight: 600; } td.age2, span.age2 { color: #44546c; font-weight: 600; } td.age3, span.age3 { color: #6a2f7a; font-weight: 600; }
 .rep-key { font-size: 12px; color: #7a6a52; margin: 10px 0 0; white-space: normal; }
+.rep-rankby { margin: 2px 0 10px; font-size: 13px; color: #5a4630; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rep-rankby button { background: #e5d8b8; color: #2b2116; border: 1px solid #c7b48a; border-radius: 6px; padding: 4px 10px; font-size: 13px; cursor: pointer; }
+.rep-rankby button.active { background: #6b4f2a; color: #fff; border-color: #6b4f2a; }
+.rep-rank .rep-bar { width: 90px; }
+.rep-power b { background: #c9963a; }
+.rep-rank th.rep-sorted { color: #2b2116; text-decoration: underline; }
+.rep-rk { font-size: 11px; color: #7a6a52; margin-left: 5px; display: inline-block; width: 22px; }
+.rep-rankno { font-weight: 700; font-size: 15px; color: #6b4f2a; }

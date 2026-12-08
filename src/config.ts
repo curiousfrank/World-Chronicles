@@ -1501,6 +1501,22 @@ export const CONFIG = {
     quakeWallShare: 0.25,
     quakeDeaths: 0.02,
   },
+  // Rankings in the Reports: each category scored 0-100 against the world's leader, then weighed into overall power.
+  rankings: {
+    weights: { tech: 0.25, military: 0.3, wealth: 0.25, realm: 0.2 } as Record<'tech' | 'military' | 'wealth' | 'realm', number>,
+    sqrtScale: ['wealth', 'realm'] as string[], // scored on a square-root scale, so one hoard doesn't flatten the rest
+    military: {
+      reserveShare: 0.8, // a levy not yet raised counts for this much of its strength (it must be called up, fed and paid)
+      warshipWorth: 12, // one warship, in bare spearmen (its marines, archers and the sea it holds)
+      wallWorth: [0, 15, 45] as number[], // a ring of walls by level (palisade, stone), in spearmen; towers add 30%
+      keepWorth: 20,
+      mercShare: 0.5, // sellswords the treasury could hire count for this much (they must be found and paid)
+      mercCap: 60,
+    },
+    wealth: { incomeYears: 10 }, // a nation's yearly coin income counts this many times over
+    realm: { perTown: 40, perTile: 0.5 }, // each town counts as this many people, each tile of land as this many
+  },
+
   planner: {
     // What towns save up for, and when they feel unsafe.
     frightYears: 10, // a town that saw soldiers or raiders close by feels unsafe this long

@@ -6,8 +6,9 @@ import { CONFIG } from '../config';
 import type { Civ, Sim } from '../sim/sim';
 import { AGE_NAMES, TECHS, tech, type TechId } from '../sim/tech';
 import { GOODS } from '../sim/resources';
+import { CATEGORIES, CATEGORY_NAMES, standings, type Category } from '../sim/rankings';
 
-export type ReportTab = 'tech' | 'kingdoms';
+export type ReportTab = 'tech' | 'kingdoms' | 'rankings';
 
 const TROOP_ORDER = ['spear', 'archer', 'sword', 'pike', 'horse', 'crossbow', 'knight', 'militia'];
 const SHORT_AGE = ['Stone', 'Bronze', 'Iron', 'Medieval'];
@@ -51,6 +52,7 @@ export class ReportsPanel {
   private tab: ReportTab = 'tech';
   private sortKey = 'people';
   private sortDown = true;
+  private rankBy: Category | 'power' = 'power';
   private timer = 0;
   private lastHtml = '';
   /** The player clicked a nation's name: show its capital. */
@@ -67,6 +69,7 @@ export class ReportsPanel {
           <span class="reports-tabs">
             <button data-tab="tech">Tech tree</button>
             <button data-tab="kingdoms">Kingdoms</button>
+            <button data-tab="rankings">Rankings</button>
           </span>
           <span class="reports-year"></span>
           <button class="reports-close" title="Close (Esc)">×</button>
@@ -78,6 +81,7 @@ export class ReportsPanel {
     this.tabs = {
       tech: this.el.querySelector('[data-tab="tech"]')!,
       kingdoms: this.el.querySelector('[data-tab="kingdoms"]')!,
+      rankings: this.el.querySelector('[data-tab="rankings"]')!,
     };
     for (const t of Object.keys(this.tabs) as ReportTab[]) this.tabs[t].addEventListener('click', () => this.show(t));
     this.el.querySelector('.reports-close')!.addEventListener('click', () => this.hide());
@@ -88,6 +92,13 @@ export class ReportsPanel {
     this.body.addEventListener('click', (e) => {
       const t = e.target as HTMLElement;
       const sort = t.closest('[data-sort]') as HTMLElement | null;
+      const rsort = t.closest('[data-rsort]') as HTMLElement | null;
+      if (rsort) {
+        this.rankBy = rsort.dataset.rsort as Category | 'power';
+        this.lastHtml = '';
+        this.timer = 99;
+        return;
+      }
       if (sort) {
         const k = sort.dataset.sort!;
         if (this.sortKey === k) this.sortDown = !this.sortDown;
@@ -130,7 +141,7 @@ export class ReportsPanel {
     this.timer = 0;
     (this.el.querySelector('.reports-year') as HTMLElement).textContent = `Year ${sim.year}`;
     const civs = sim.livingCivs();
-    const html = civs.length === 0 ? '<p class="reports-empty">No nations yet. Drop some people on the land.</p>' : this.tab === 'tech' ? this.techHtml(sim, civs) : this.kingdomHtml(sim, civs);
+    const html = civs.length === 0 ? '<p class="reports-empty">No nations yet. Drop some people on the land.</p>' : this.tab === 'tech' ? this.techHtml(sim, civs) : this.tab === 'rankings' ? this.rankingsHtml(sim) : this.kingdomHtml(sim, civs);
     if (html === this.lastHtml) return;
     // Keep the scroll position while the numbers change underneath.
     const sx = this.body.scrollLeft;
@@ -215,6 +226,41 @@ export class ReportsPanel {
     if (missing.length) why.push(`needs ${missing.join(', ')}`);
     if (!sim.tech.hasLand(civ, id)) why.push(`needs ${t.needsLand ?? 'something on its land'}`);
     return why.length ? why.join('; ') : 'could learn next';
+  }
+
+  // ------------------------------------------------------------ rankings
+
+  private rankingsHtml(sim: Sim): string {
+    const rows = standings(sim);
+    const by = this.rankBy;
+    rows.sort((a, b) => a.rank[by] - b.rank[by]);
+    const W = CONFIG.rankings.weights;
+    const wsum = CATEGORIES.reduce((n, c) => n + W[c], 0);
+    const pct = (c: Category) => Math.round((W[c] / wsum) * 100);
+    const head = (key: Category | 'power', label: string, title: string) =>
+      `<th data-rsort="${key}" class="rep-sort${by === key ? ' rep-sorted' : ''}" title="${esc(title)}">${label}${by === key ? ' ▾' : ''}</th>`;
+    let h = '<div class="rep-rankby">Rank by: ';
+    for (const k of ['power', ...CATEGORIES] as const) h += `<button data-rsort="${k}" class="${by === k ? 'active' : ''}">${k === 'power' ? 'Overall power' : CATEGORY_NAMES[k]}</button>`;
+    h += '</div>';
+    h += '<table class="rep rep-rank"><thead><tr><th>#</th><th>Nation</th>';
+    h += head('power', 'Overall power', `Weighted: Technology ${pct('tech')}%, Military ${pct('military')}%, Wealth ${pct('wealth')}%, Realm ${pct('realm')}%`);
+    h += head('tech', 'Technology', 'Research points in the techs and ages it knows');
+    h += head('military', 'Military', 'Soldiers in the field, the levy it could raise and arm, warships, walls, and sellswords its treasury could hire');
+    h += head('wealth', 'Wealth & resources', 'Treasury, town purses, goods and food in store at base prices, and 10 years of income');
+    h += head('realm', 'Realm', 'People, towns and land');
+    h += '</tr></thead><tbody>';
+    const detail = (parts: Record<string, number>) => Object.entries(parts).map(([k, v]) => `${k}: ${v}`).join('\n');
+    for (const s of rows) {
+      h += `<tr><td class="rep-num rep-rankno">${s.rank[by]}</td>` + this.nameCell(s.civ, sim);
+      h += `<td title="Overall power ${s.power} (rank ${s.rank.power})">${bar(Math.round(s.power), 'power')}</td>`;
+      for (const c of CATEGORIES) {
+        h += `<td title="${esc(`${CATEGORY_NAMES[c]}: rank ${s.rank[c]}, score ${s.score[c]} of 100\n${detail(s.parts[c])}`)}">${bar(Math.round(s.score[c]), 'power')}<span class="rep-rk">#${s.rank[c]}</span></td>`;
+      }
+      h += '</tr>';
+    }
+    h += '</tbody></table>';
+    h += `<p class="rep-key">Each category is scored 0 to 100 against the world's leader in it (the leader scores 100). Overall power weighs them: Technology ${pct('tech')}%, Military ${pct('military')}%, Wealth & resources ${pct('wealth')}%, Realm ${pct('realm')}%. Hover a score to see what went into it. Click a heading or button to rank by it.</p>`;
+    return h;
   }
 
   // ------------------------------------------------------------ kingdoms
@@ -365,7 +411,8 @@ const TROOP_COLOURS: Record<string, string> = {
   militia: '#7a6a52',
 };
 
-function bar(pct: number): string {
+function bar(pct: number, kind?: 'power'): string {
+  if (kind === 'power') return `<span class="rep-bar rep-power"><b style="width:${pct}%"></b><em>${pct}</em></span>`;
   return `<span class="rep-bar"><b style="width:${pct}%"></b><em>${pct}%</em></span>`;
 }
 
