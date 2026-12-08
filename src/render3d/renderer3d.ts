@@ -174,6 +174,57 @@ function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number
   ctx.fill();
 }
 
+/** A little fort, centred at (x, y), w wide: a crenellated wall with a tower and a pennant in the nation's colour. */
+function drawFortIcon(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, stone: boolean, flag: string): void {
+  const h = w * 0.7;
+  const l = x - w / 2;
+  const b = y + h / 2;
+  const m = w / 7; // merlon width
+  ctx.beginPath();
+  // The wall with merlons along the top, and a taller tower in the middle.
+  ctx.moveTo(l, b);
+  ctx.lineTo(l, b - h * 0.75);
+  for (let i = 0; i < 7; i++) {
+    const x0 = l + i * m;
+    const tower = i === 3;
+    const top = tower ? b - h * 1.15 : b - h * 0.75;
+    if (i % 2 === 0 || tower) {
+      ctx.lineTo(x0, top);
+      ctx.lineTo(x0 + m, top);
+    } else {
+      ctx.lineTo(x0, b - h * 0.58);
+      ctx.lineTo(x0 + m, b - h * 0.58);
+    }
+  }
+  ctx.lineTo(l + w, b - h * 0.75);
+  ctx.lineTo(l + w, b);
+  ctx.closePath();
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+  ctx.stroke();
+  ctx.fillStyle = stone ? '#bdb6a8' : '#9a6a3c';
+  ctx.fill();
+  // The gate.
+  ctx.fillStyle = '#2a1c10';
+  ctx.fillRect(x - m * 0.5, b - h * 0.4, m, h * 0.4);
+  // The pennant on the tower.
+  const px = x;
+  const pt = b - h * 1.15;
+  ctx.beginPath();
+  ctx.moveTo(px, pt);
+  ctx.lineTo(px, pt - h * 0.45);
+  ctx.lineWidth = 1.2;
+  ctx.strokeStyle = '#222';
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(px, pt - h * 0.45);
+  ctx.lineTo(px + w * 0.32, pt - h * 0.33);
+  ctx.lineTo(px, pt - h * 0.21);
+  ctx.closePath();
+  ctx.fillStyle = flag;
+  ctx.fill();
+}
+
 /** A little three-pointed crown, centred at (x, y), w wide. */
 function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, color: string): void {
   const h = w * 0.8;
@@ -220,6 +271,9 @@ export class Renderer3D {
   // The land, built once per world.
   private mapWorld: World | null = null;
   private landVersion = 0;
+  /** Ground cleared of trees for frontier forts (centre and radius), and the key it was built for. */
+  private clearings: { x: number; y: number; r: number }[] = [];
+  private clearingsKey = '';
   private landBuiltAt = 0;
   private terrain: THREE.InstancedMesh | null = null;
   /** Each tree part's own colour, before any snow. */
@@ -429,6 +483,7 @@ export class Renderer3D {
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x;
       if (tiles[i] !== Tile.Forest) continue;
+      if (this.clearings.some((c) => Math.max(Math.abs(x + 0.5 - c.x), Math.abs(y + 0.5 - c.y)) < c.r)) continue;
       const top = this.tops[i];
       // Forests near mountains are mostly pine; elsewhere mostly broadleaf with some birch.
       let nearRock = false;
@@ -694,6 +749,14 @@ export class Renderer3D {
   draw(sim: Sim, dtSeconds: number): void {
     const world = sim.world;
     // Forests felled or grown back: rebuild the land now and then (not every frame).
+    // Forts clear the woods inside their palisade: when one goes up, grows or is gone, the trees are redrawn.
+    const forts = sim.strongholds.forts.map((f) => ({ x: f.x, y: f.y, r: 1.0 + 0.09 * Math.min(CONFIG.strongholds.stoneUpgrade.garrison, Math.max(0, f.garrison)) + 0.3 }));
+    const key = forts.map((c) => `${c.x},${c.y},${c.r.toFixed(2)}`).join(';');
+    if (key !== this.clearingsKey) {
+      this.clearingsKey = key;
+      this.clearings = forts;
+      this.landVersion = -1;
+    }
     if (world === this.mapWorld && (world.version ?? 0) !== this.landVersion && performance.now() - this.landBuiltAt > 4000) {
       this.landVersion = world.version ?? 0;
       this.landBuiltAt = performance.now();
@@ -2984,28 +3047,74 @@ export class Renderer3D {
         addFigure(this.cubes, s.x + ox, this.groundAt(s.x + ox, s.y + oz), s.y + oz, yaw, this.figSize('wanderer'), color, { role: 'wanderer', moving: this.walkSpeed > 0, phase: t * 7 + k });
       }
     }
-    // Frontier forts: a square palisade of stakes, a lookout tower, the nation's flag.
+    // Frontier forts: a stone-footed timber keep in the middle with the nation's flag on top, the garrison's tents
+    // round it, and a square palisade of stakes round the lot. The more soldiers stationed there, the more
+    // tents, and the wider the palisade is drawn to hold them.
     for (const f of sim.strongholds.forts) {
       if (!this.onScreen(f.x, f.y)) continue;
       const g = this.groundAt(f.x, f.y);
+      const color = sim.civ(f.civId)?.color ?? BAND_COLOR;
+      const men = Math.max(0, f.garrison);
+      const R = 1.0 + 0.09 * Math.min(CONFIG.strongholds.stoneUpgrade.garrison, men);
       const h = 0.5 * Math.max(0.15, f.built);
-      const R = 1.1;
-      for (let k = -4; k <= 4; k++) {
-        const o = (k / 4) * R;
-        const c = k % 2 ? LOG : LOG_DARK;
-        this.cubes.box(f.x + o, g + h / 2, f.y - R, 0.2, h + (k % 2 ? 0.06 : 0), 0.2, c);
-        this.cubes.box(f.x + o, g + h / 2, f.y + R, 0.2, h + (k % 2 ? 0 : 0.06), 0.2, c);
-        this.cubes.box(f.x - R, g + h / 2, f.y + o, 0.2, h + (k % 2 ? 0.06 : 0), 0.2, c);
-        if (Math.abs(k) > 1) this.cubes.box(f.x + R, g + h / 2, f.y + o, 0.2, h + (k % 2 ? 0 : 0.06), 0.2, c);
+      const posts = Math.max(4, Math.round(R * 4));
+      // Timber stakes, or (once the masons have been at work) stone: the stretches rebuilt so far are stone.
+      const stoneShare = f.stone ?? 0;
+      const side = (k: number, sideNo: number): boolean => ((k + posts) / (2 * posts) + sideNo) / 4 < stoneShare;
+      for (let k = -posts; k <= posts; k++) {
+        const o = (k / posts) * R;
+        const lines: [number, number, number][] = [[f.x + o, f.y - R, 0], [f.x + o, f.y + R, 1], [f.x - R, f.y + o, 2]];
+        if (Math.abs(k) > 1) lines.push([f.x + R, f.y + o, 3]); // the gate side
+        for (const [px, pz, n] of lines) {
+          if (side(k, n)) {
+            const sh = 0.62 + (k % 2 ? 0.1 : 0); // stone, with merlons on every other block
+            this.cubes.box(px, g + sh / 2, pz, 0.26, sh, 0.26, k % 2 ? STONE : STONE_DARK);
+          } else {
+            this.cubes.box(px, g + h / 2, pz, 0.2, h + ((k + n) % 2 ? 0.06 : 0), 0.2, k % 2 ? LOG : LOG_DARK);
+          }
+        }
+      }
+      // Corner towers once it is finished.
+      if (f.built >= 1) for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+        const tx = f.x + sx * R;
+        const tz = f.y + sz * R;
+        const st = stoneShare >= 1;
+        this.cubes.box(tx, g + (st ? 0.5 : 0.4), tz, st ? 0.38 : 0.28, st ? 1.0 : 0.8, st ? 0.38 : 0.28, st ? STONE_DARK : LOG_DARK);
+        this.cubes.box(tx, g + (st ? 1.04 : 0.84), tz, st ? 0.46 : 0.36, 0.08, st ? 0.46 : 0.36, st ? STONE : PLANK);
+      }
+      // The keep: a square timber tower on a stone footing, rising as the fort is built.
+      const kh = 1.25 * Math.max(0.2, f.built);
+      this.cubes.box(f.x, g + 0.06, f.y, 0.7, 0.12, 0.7, STONE_DARK);
+      const rows = Math.max(1, Math.round(kh / 0.1));
+      for (let r = 0; r < rows; r++) {
+        const y = g + 0.16 + r * 0.1;
+        const c = r % 2 ? LOG : LOG_DARK;
+        this.cubes.box(f.x, y, f.y - 0.28, 0.6, 0.1, 0.07, c);
+        this.cubes.box(f.x, y, f.y + 0.28, 0.6, 0.1, 0.07, c);
+        this.cubes.box(f.x - 0.28, y, f.y, 0.07, 0.1, 0.6, c);
+        this.cubes.box(f.x + 0.28, y, f.y, 0.07, 0.1, 0.6, c);
       }
       if (f.built < 1) continue;
-      // The tower: four posts, a platform, a little roof.
-      for (const [dx, dz] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) this.cubes.box(f.x + dx, g + 0.6, f.y + dz, 0.08, 1.2, 0.08, LOG_DARK);
-      this.cubes.box(f.x, g + 1.1, f.y, 0.7, 0.06, 0.7, PLANK);
-      this.cubes.box(f.x, g + 1.45, f.y, 0.62, 0.05, 0.62, LOG_DARK);
-      this.cubes.box(f.x + 0.32, g + 1.75, f.y + 0.32, 0.03, 0.6, 0.03, LOG_DARK);
-      this.cubes.box(f.x + 0.32 + 0.14, g + 1.95, f.y + 0.32, 0.26, 0.16, 0.02, rgb(sim.civ(f.civId)?.color ?? BAND_COLOR));
-      if (f.garrison > 0) addFigure(this.cubes, f.x, g + 1.13, f.y, t * 0.3 + f.id, this.figSize('soldier'), sim.civ(f.civId)?.color ?? BAND_COLOR, { role: 'soldier', moving: false, phase: f.id });
+      const top = g + 0.16 + rows * 0.1;
+      this.cubes.box(f.x, top, f.y, 0.76, 0.06, 0.76, PLANK_DARK);
+      for (const [mx, mz] of [[-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35], [0, -0.35], [0, 0.35], [-0.35, 0], [0.35, 0]]) this.cubes.box(f.x + mx, top + 0.09, f.y + mz, 0.08, 0.12, 0.08, LOG_DARK);
+      this.cubes.box(f.x, g + 0.3, f.y + 0.32, 0.14, 0.24, 0.02, DOOR);
+      this.cubes.box(f.x + 0.2, top + 0.4, f.y + 0.2, 0.03, 0.75, 0.03, LOG_DARK);
+      this.cubes.box(f.x + 0.2 + 0.15, top + 0.66, f.y + 0.2, 0.28, 0.18, 0.02, rgb(color));
+      if (men > 0) addFigure(this.cubes, f.x - 0.15, top + 0.03, f.y - 0.15, t * 0.3 + f.id, this.figSize('soldier'), color, { role: 'soldier', moving: false, phase: f.id });
+      // The garrison's tents, one for each soldier, in a ring between the keep and the palisade.
+      const ringR = (0.55 + R) / 2 + 0.05;
+      for (let k = 0; k < men; k++) {
+        const a = (k / Math.max(1, men)) * Math.PI * 2 + f.id * 0.7 + 0.4;
+        const x = f.x + Math.cos(a) * ringR;
+        const z = f.y + Math.sin(a) * ringR;
+        if (x > f.x + R - 0.45 && Math.abs(z - f.y) < 0.5) continue; // keep the gateway clear
+        const tg = this.groundAt(x, z);
+        const yaw = -a;
+        this.cubes.box(x, tg + 0.1, z, 0.42, 0.2, 0.32, k % 2 ? TENT : TENT_DARK, yaw);
+        this.cubes.box(x, tg + 0.23, z, 0.28, 0.08, 0.34, k % 2 ? TENT : TENT_DARK, yaw);
+        this.cubes.box(x, tg + 0.3, z, 0.1, 0.06, 0.36, TENT_DARK, yaw);
+      }
     }
     // Spies: lone hooded figures on the roads (out of sight while they take ship).
     const fr = this.tickFraction;
@@ -3803,6 +3912,22 @@ export class Renderer3D {
         ctx.fillStyle = '#e0a98a';
         ctx.fillText(text, c.x, c.y - 4);
       }
+      // Frontier forts: a little fort before the name, the garrison after it.
+      for (const f of sim.strongholds.forts) {
+        const c = camera.worldToScreen(f.x, f.y, this.groundAt(f.x, f.y) + 2.3);
+        if (c.x < -100 || c.y < -20 || c.x > W + 100 || c.y > H + 20) continue;
+        const fontPx = Math.max(10, Math.min(14, camera.tilePx * 0.8));
+        ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        const text = `${f.name ?? 'Fort'}${f.built < 1 ? ' (building)' : ` · ${f.garrison} men`}`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+        ctx.strokeText(text, c.x, c.y - 4);
+        ctx.fillStyle = '#f0e2c0';
+        ctx.fillText(text, c.x, c.y - 4);
+        drawFortIcon(ctx, c.x - ctx.measureText(text).width / 2 - fontPx * 0.7, c.y - 4 - fontPx * 0.5, fontPx * 0.95, (f.stone ?? 0) >= 1, sim.civ(f.civId)?.color ?? '#c33');
+      }
       for (const r of sim.ruins.ruins) {
         if (r.takenById !== undefined) continue;
         const c = camera.worldToScreen(r.x + 0.5, r.y + 0.5, this.groundAt(r.x, r.y) + 1.2);
@@ -4048,7 +4173,7 @@ export class Renderer3D {
     return t !== undefined && sim.tick - t <= CONFIG.battles.lootBadgeMonths;
   }
 
-  /** Towns taken in war lately: a steel shield cracking in two, its halves breaking apart over and over, fading over the months after. */
+  /** Towns taken in war lately: a banner in the captor's colour planted over and over, glowing yellow, fading over the months after. */
   private drawCaptureBadges(sim: Sim): void {
     const ctx = this.overlay;
     const { canvas, camera } = this;
@@ -4079,72 +4204,85 @@ export class Renderer3D {
           ctx.beginPath();
           ctx.arc(c.x, c.y, r * (1 + t * 1.6), 0, Math.PI * 2);
           ctx.lineWidth = Math.max(1.5, r * 0.16 * (1 - t));
-          ctx.strokeStyle = `rgba(200, 215, 235, ${0.85 * (1 - t)})`;
+          ctx.strokeStyle = `rgba(255, 215, 90, ${0.85 * (1 - t)})`;
           ctx.stroke();
         }
       }
+      // A banner in the captor's colour is driven into the ground, again and again: it drops in, bites,
+      // shakes out on the wind, and a warm yellow light swells out from it.
+      const cyc = (now / 2.6) % 1;
+      const drop = cyc < 0.18 ? 1 - cyc / 0.18 : 0; // 1 = still in the air, 0 = planted
+      const bite = cyc >= 0.18 && cyc < 0.26 ? Math.sin(((cyc - 0.18) / 0.08) * Math.PI) : 0; // the jolt as it strikes
+      const shine = cyc < 0.18 ? 0 : cyc < 0.35 ? (cyc - 0.18) / 0.17 : cyc < 0.85 ? 1 : 1 - (cyc - 0.85) / 0.15;
+      const baseY = c.y + r * 0.75;
+      const poleH = r * 1.9;
+      const lift = drop * drop * r * 1.4;
+      const footY = baseY - lift + bite * r * 0.08;
+      const poleX = c.x - r * 0.35;
+      const topY = footY - poleH;
+      // The glow, brightest at the cloth and spreading out round the town.
+      const glowR = r * (1.6 + 0.35 * Math.sin(now * 3.1)) * (0.5 + 0.5 * shine);
+      const glow = ctx.createRadialGradient(poleX + r * 0.35, topY + r * 0.45, 0, poleX + r * 0.35, topY + r * 0.45, glowR);
+      glow.addColorStop(0, `rgba(255, 228, 110, ${0.75 * shine})`);
+      glow.addColorStop(0.45, `rgba(255, 205, 60, ${0.35 * shine})`);
+      glow.addColorStop(1, 'rgba(255, 190, 40, 0)');
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.fillStyle = glow;
       ctx.beginPath();
-      ctx.arc(c.x, c.y + r * 0.08, r, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.arc(poleX + r * 0.35, topY + r * 0.45, glowR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.beginPath();
-      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
-      ctx.fillStyle = '#1c2230';
-      ctx.fill();
-      ctx.lineWidth = Math.max(1.5, r * 0.13);
-      ctx.strokeStyle = '#f5d27a';
-      ctx.stroke();
-      // The break: whole for a moment, then the crack runs down it and the halves fall apart, again and again.
-      const cyc = (now / 1.8) % 1;
-      const open = cyc < 0.3 ? 0 : cyc < 0.55 ? (cyc - 0.3) / 0.25 : cyc < 0.85 ? 1 : 1 - (cyc - 0.85) / 0.15;
-      const gap = r * 0.2 * open;
-      const tilt = 0.2 * open;
-      const sw = r * 0.62; // half width of the shield
-      const top = c.y - r * 0.62;
-      const bot = c.y + r * 0.72;
-      // The crack's zigzag, top to bottom, a little left and right of the middle.
-      const crack: [number, number][] = [[0.05, 0], [-0.12, 0.22], [0.1, 0.42], [-0.08, 0.62], [0.06, 0.82], [0, 1]];
-      const half = (side: -1 | 1): void => {
-        ctx.save();
-        ctx.translate(c.x + side * gap, c.y + gap * 0.4);
-        ctx.rotate(side * tilt);
-        ctx.translate(-c.x, -c.y);
-        ctx.beginPath();
-        ctx.moveTo(c.x + crack[0][0] * sw, top);
-        ctx.lineTo(c.x + side * sw, top);
-        ctx.lineTo(c.x + side * sw, c.y + r * 0.05);
-        ctx.quadraticCurveTo(c.x + side * sw * 0.9, c.y + r * 0.5, c.x, bot);
-        for (let i = crack.length - 1; i >= 0; i--) ctx.lineTo(c.x + crack[i][0] * sw, top + crack[i][1] * (bot - top));
-        ctx.closePath();
-        const g = ctx.createLinearGradient(c.x - sw, top, c.x + sw, bot);
-        g.addColorStop(0, '#eef2f7');
-        g.addColorStop(0.5, '#9aa6b6');
-        g.addColorStop(1, '#5b6677');
-        ctx.fillStyle = g;
-        ctx.fill();
-        ctx.lineWidth = Math.max(1, r * 0.09);
-        ctx.strokeStyle = '#2b313c';
-        ctx.stroke();
-        // A boss rivet on each half and a dent of shading so it reads as metal.
-        ctx.beginPath();
-        ctx.arc(c.x + side * sw * 0.5, top + r * 0.3, Math.max(1, r * 0.07), 0, Math.PI * 2);
-        ctx.fillStyle = '#d9dee6';
-        ctx.fill();
-        ctx.restore();
-      };
-      half(-1);
-      half(1);
-      // Shards flying off as it splits.
-      if (open > 0 && open < 1) {
-        ctx.fillStyle = '#cfd6df';
-        for (let k = 0; k < 4; k++) {
-          const a = -Math.PI / 2 + (k - 1.5) * 0.7;
-          const d = r * (0.3 + open * 0.8);
-          const px = c.x + Math.cos(a) * d;
-          const py = c.y + Math.sin(a) * d * 0.8 + r * 0.1;
-          ctx.fillRect(px - 1, py - 1, 2.2, 2.2);
+      ctx.restore();
+      // Dirt kicked up where the pole bites.
+      if (bite > 0) {
+        ctx.fillStyle = 'rgba(120, 95, 60, 0.9)';
+        for (let k = 0; k < 5; k++) {
+          const a = Math.PI + (k / 4) * Math.PI;
+          const d = r * (0.15 + bite * 0.35);
+          ctx.fillRect(poleX + Math.cos(a) * d - 1, baseY + Math.sin(a) * d * 0.6 - 1, 2.4, 2.4);
         }
       }
+      // A small mound of earth at the foot, once planted.
+      if (drop === 0) {
+        ctx.beginPath();
+        ctx.ellipse(poleX, baseY + 1, r * 0.32, r * 0.1, 0, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(70, 52, 32, 0.9)';
+        ctx.fill();
+      }
+      // The pole, with a gilt finial.
+      ctx.lineCap = 'round';
+      ctx.lineWidth = Math.max(1.5, r * 0.11);
+      ctx.strokeStyle = '#3a2a18';
+      ctx.beginPath();
+      ctx.moveTo(poleX, footY);
+      ctx.lineTo(poleX, topY);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(poleX, topY - r * 0.05, Math.max(1.5, r * 0.11), 0, Math.PI * 2);
+      ctx.fillStyle = '#ffd54a';
+      ctx.fill();
+      // The cloth, rippling: limp while it falls, streaming once planted.
+      const flagW = r * 1.15 * (0.55 + 0.45 * (1 - drop));
+      const flagH = r * 0.75;
+      const wave = (1 - drop) * r * 0.12;
+      ctx.beginPath();
+      ctx.moveTo(poleX, topY);
+      const N = 6;
+      for (let i = 1; i <= N; i++) {
+        const t = i / N;
+        ctx.lineTo(poleX + flagW * t, topY + Math.sin(now * 6 - t * 4) * wave * t + drop * t * r * 0.35);
+      }
+      for (let i = N; i >= 0; i--) {
+        const t = i / N;
+        ctx.lineTo(poleX + flagW * t, topY + flagH + Math.sin(now * 6 - t * 4 + 0.6) * wave * t + drop * t * r * 0.35);
+      }
+      ctx.closePath();
+      ctx.fillStyle = v.color;
+      ctx.fill();
+      ctx.lineWidth = Math.max(1, r * 0.07);
+      ctx.strokeStyle = 'rgba(20, 16, 10, 0.85)';
+      ctx.stroke();
+      ctx.lineCap = 'butt';
       if (fresh) {
         ctx.font = '700 11px system-ui, sans-serif';
         ctx.textAlign = 'center';
@@ -4153,7 +4291,7 @@ export class Renderer3D {
         ctx.strokeStyle = 'rgba(0,0,0,0.75)';
         const lx = both ? c.x + r * 1.15 : c.x;
         ctx.strokeText('CAPTURED', lx, c.y + r + 5);
-        ctx.fillStyle = '#d6e2f2';
+        ctx.fillStyle = '#ffe08a';
         ctx.fillText('CAPTURED', lx, c.y + r + 5);
       }
       ctx.restore();

@@ -8,7 +8,7 @@
 import { COMMAND_TRAITS, LEAN, effectsOf, type CommandEffects } from './command';
 import { CONFIG } from '../config';
 import type { Civ, Sim, Village } from './sim';
-import { snap } from './sim';
+import { listNames, snap } from './sim';
 import { elevationAt, walkable } from './world';
 import { sameLand } from './land';
 import { Tile } from './tiles';
@@ -181,6 +181,8 @@ export interface War {
   aim?: 'take' | 'sack';
   /** The town has given up (and why): its gates stand open, and it is spared the sack once taken. */
   yielded?: string;
+  /** When it opened its gates. */
+  yieldedAt?: number;
   /** Months the besieged town has been out of food. */
   starving?: number;
   /** The besiegers' camp: where it stands, and how far its palisade is built (0 to 1). */
@@ -355,7 +357,9 @@ export class WarSystem {
     this.drill();
     // Old wars end in a truce if they drag on.
     for (const war of this.wars) {
-      if (!war.over && sim.tick - war.startTick >= w.maxWarYears * CONFIG.time.ticksPerYear) this.endWar(war, 'truce');
+      // (Not while a town that has opened its gates waits for the army to march in.)
+      const marchingIn = war.yielded !== undefined && sim.tick - (war.yieldedAt ?? 0) < CONFIG.siege.yielding.graceMonths;
+      if (!war.over && !marchingIn && sim.tick - war.startTick >= w.maxWarYears * CONFIG.time.ticksPerYear) this.endWar(war, 'truce');
     }
     // Wars still running get fresh soldiers.
     for (const war of this.wars) {
@@ -2913,8 +2917,50 @@ export class WarSystem {
   /** A town that has given up: it opens its gates, and the attackers have only to march in and hold its square. */
   private yieldTown(war: War, v: Village, why: string): void {
     if (war.yielded !== undefined) return;
+    const sim = this.sim;
+    const Y = CONFIG.siege.yielding;
     war.yielded = why;
-    this.sim.emit({ kind: 'roadNews', tick: this.sim.tick, text: `${v.name}, ${why}, opened its gates to the soldiers of ${this.sim.civ(war.attackerId)?.name ?? 'the enemy'}. It is theirs once they hold its square.` });
+    war.yieldedAt = sim.tick;
+    // No more waiting outside: the whole host goes in together to take the square.
+    war.rallied = true;
+    const foe = sim.civ(war.attackerId)?.name ?? 'the enemy';
+    // The garrison lays down its arms and goes back among the townsfolk; its captains are kept for ransom.
+    const reach = CONFIG.town.maxRadius + 6;
+    let laid = 0;
+    const taken: string[] = [];
+    const civ = sim.civ(war.defenderId);
+    this.soldiers = this.soldiers.filter((s) => {
+      if (s.civId !== war.defenderId || s.hp <= 0 || s.relieving !== undefined) return true;
+      if (Math.hypot(v.x + 0.5 - s.x, v.y + 0.5 - s.y) > reach) return true;
+      if (s.charId !== undefined && s.charId !== null) {
+        if (!civ || civ.chiefId === s.charId) return true; // a ruler does not hand over their sword
+        sim.bandits.takePrisoner(war.attackerId, s.charId, war.defenderId, s.homeId);
+        const ch = sim.char(s.charId);
+        taken.push(`${ch.name} ${ch.family}`);
+        return false;
+      }
+      laid++;
+      v.population++;
+      return false;
+    });
+    // Those who fear the conquerors try to slip away before they march in: to a town of their own people, or into the wilds.
+    const before = v.population;
+    const fleeing = Math.min(Math.floor(v.population * Y.fleeShare + sim.rng.next()), Math.max(0, v.population - 1));
+    if (fleeing > 0) {
+      let to: Village | null = null;
+      let best = Infinity;
+      for (const o of sim.villagesOf(war.defenderId)) {
+        if (o === v || this.besieged(o)) continue;
+        const d = Math.hypot(o.x - v.x, o.y - v.y);
+        if (d < best) {
+          best = d;
+          to = o;
+        }
+      }
+      v.population -= fleeing;
+      sim.leavers.send(v, to, fleeing, 'deserting', before);
+    }
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${v.name}, ${why}, opened its gates to the soldiers of ${foe}${laid > 0 ? `, and its ${laid} defenders laid down their arms` : ''}.${taken.length > 0 ? ` ${listNames(taken)} ${taken.length === 1 ? 'was' : 'were'} held for ransom.` : ''}${fleeing > 0 ? ` ${fleeing} townsfolk tried to slip away before the soldiers marched in.` : ''}` });
   }
 
   /** Has this town given up and opened its gates? */
@@ -2926,8 +2972,10 @@ export class WarSystem {
    * A besieged town gives up before it is starved or worn away to nothing: when it has lost too many
    * of its people, or has gone hungry for months, and no army is on the road to relieve it.
    */
-  private surrender(war: War, v: Village, reach: number): boolean {
+  private surrender(war: War, v: Village, reach: number, ringers: number): boolean {
     const S = CONFIG.siege;
+    // A town gives itself up only to an army at its gates.
+    if (ringers < 3) return false;
     const from = war.siegeFromPop ?? v.population;
     const relief = this.reliefCount(war, v, reach) > 0;
     const worn = v.population < from * (relief ? S.surrenderShareRelief : S.surrenderShare);
@@ -3008,7 +3056,8 @@ export class WarSystem {
 
   /** Still investing a walled town: not yet storming it. */
   investing(war: War): boolean {
-    if (war.over || war.storm || war.raid) return false;
+    // Once the town has opened its gates there is nothing to invest: the army marches in.
+    if (war.over || war.storm || war.raid || war.yielded !== undefined) return false;
     const v = this.sim.village(war.targetId);
     return !!v && !!this.standingFort(v);
   }
@@ -3732,13 +3781,20 @@ export class WarSystem {
       else war.starving = Math.max(0, (war.starving ?? 0) - 1);
       this.sallies(war, target);
       this.siegeCamp(war, target, ringers, garrison);
-      if ((war.starving ?? 0) >= w.starveSurrenderMonths && war.yielded === undefined) {
+      if (war.yielded !== undefined && ringers < 3 && sim.tick - (war.yieldedAt ?? sim.tick) >= CONFIG.siege.yielding.reopenMonths) {
+        // Nobody came to take it: the town shuts its gates again.
+        war.yielded = undefined;
+        war.yieldedAt = undefined;
+        war.starving = 0;
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `No soldiers of ${sim.civ(war.attackerId)?.name ?? 'the enemy'} came to take ${target.name}, and it barred its gates again.` });
+      }
+      if ((war.starving ?? 0) >= w.starveSurrenderMonths && war.yielded === undefined && ringers >= 3) {
         sim.emit({ kind: 'townStarved', tick: sim.tick, villageName: target.name, attacker: sim.civ(war.attackerId)?.name ?? '?' });
         this.yieldTown(war, target, 'starved into submission');
       }
       // How many lived there when the siege began: a town on its knees asks for terms.
       if (ringers >= 3 && war.siegeFromPop === undefined) war.siegeFromPop = target.population;
-      if (war.siegeFromPop !== undefined && this.surrender(war, target, reach)) continue;
+      if (war.siegeFromPop !== undefined && this.surrender(war, target, reach, ringers)) continue;
       // The ruler hears of it, and weighs sending an army to lift the siege.
       if (ringers >= 3 && !war.raid) this.relieve(war, target, ringers, reach);
       if (investing && fort && war.yielded === undefined) {
@@ -3954,6 +4010,14 @@ export class WarSystem {
     if (!keep && !sacking) this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
     if (keep && !terms) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${winner.name} took ${v.name} and forbade its soldiers to sack it: the town was kept whole, its stores and workshops now the crown's.` });
     // A timber keep often goes up in flames with the town; the work on a new one is lost.
+    // A town that gave itself up hands over its governor too: held for ransom, not cut down.
+    if (terms ?? war.yielded) {
+      const gov = sim.governors.seize(v);
+      if (gov && !gov.captive) {
+        sim.bandits.takePrisoner(winner.id, gov.id, loser.id, v.id);
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${gov.name} ${gov.family}, governor of ${v.name}, was led out in chains, to be ransomed back to ${loser.name}.` });
+      }
+    }
     v.keepWork = 0;
     if (v.keepLevel === 1 && sim.rng.chance(CONFIG.keep.burnChance)) v.keepLevel = 0;
     v.population = Math.max(1, v.population - sacked);
@@ -4159,6 +4223,7 @@ export class WarSystem {
     war.engineWork = undefined;
     war.storm = undefined;
     war.yielded = undefined;
+    war.yieldedAt = undefined;
     war.camp = null;
     war.rallied = false;
     war.rallySince = undefined;
@@ -4229,6 +4294,7 @@ export class WarSystem {
         war.engineWork = undefined;
         war.storm = undefined;
         war.yielded = undefined;
+        war.yieldedAt = undefined;
         war.camp = null;
         for (const s of this.soldiers) if (s.warId === war.id && s.civId === war.attackerId && s.relieving === undefined) s.goalId = next.id;
       }

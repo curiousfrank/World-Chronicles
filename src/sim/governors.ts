@@ -29,6 +29,13 @@ export class GovernorSystem {
     return this.byVillage.get(v.id) ?? null;
   }
 
+  /** The town has fallen and its governor is taken: they govern it no longer. Returns who it was. */
+  seize(v: Village): Character | null {
+    const p = this.person(v);
+    this.byVillage.delete(v.id);
+    return p && p.alive ? p : null;
+  }
+
   person(v: Village): Character | null {
     const g = this.of(v);
     return g ? this.sim.characters.get(g.charId) ?? null : null;

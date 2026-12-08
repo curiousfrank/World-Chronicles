@@ -125,7 +125,7 @@ export class UnrestSystem {
       u = Math.max(0, Math.min(100, u + stir - calm));
       this.byVillage.set(v.id, u);
       if (v.population < U.minPeople) continue;
-      if (u >= U.riseFrom && civ.capitalId !== v.id && !sim.isRebel(civ.id) && sim.rng.chance(U.riseChance * (this.agitatorsIn(v).length > 0 ? U.agitatedRise : 1))) {
+      if (u >= U.riseFrom && civ.capitalId !== v.id && !sim.isRebel(civ.id) && !sim.war.besieged(v) && !sim.war.yielded(v) && sim.rng.chance(U.riseChance * (this.agitatorsIn(v).length > 0 ? U.agitatedRise : 1))) {
         this.rise(v, civ, null);
         continue;
       }

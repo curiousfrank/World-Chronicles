@@ -14,8 +14,19 @@ import { CONFIG } from '../config';
 import type { Civ, Sim, Village } from './sim';
 import { elevationAt, walkable } from './world';
 
+/** What forts are called: "Fort" and the name of some captain, saint or founder. */
+const FORT_NAMES = [
+  'Aldric', 'Ashford', 'Bramwell', 'Carrow', 'Dunmore', 'Edric', 'Falkner', 'Garrick', 'Halden', 'Ingram',
+  'Jessop', 'Kestrel', 'Lindell', 'Marlow', 'Norbert', 'Osric', 'Pelham', 'Quarles', 'Redmond', 'Stanwick',
+  'Thorne', 'Ulric', 'Varden', 'Wendel', 'Wyck', 'Yarrow', 'Albrecht', 'Bastion', 'Corwin', 'Drayton',
+  'Everard', 'Fenwick', 'Godric', 'Harlow', 'Ivo', 'Jorund', 'Kendrick', 'Leofric', 'Merrick', 'Nevin',
+  'Oswin', 'Percival', 'Radulf', 'Sigmund', 'Tancred', 'Umber', 'Wulfric', 'Brannock', 'Cuthbert', 'Dunstan',
+];
+
 export interface Stronghold {
   id: number;
+  /** "Fort Marlow". */
+  name: string;
   civId: number;
   /** The town that built it and keeps it supplied. */
   homeId: number;
@@ -28,6 +39,8 @@ export interface Stronghold {
   /** Food in its store, in food units. */
   food: number;
   kind: 'watch' | 'supply';
+  /** Its timber palisade being rebuilt in stone: 0 to 1 while the masons work, undefined if still timber. */
+  stone?: number;
   /** The enemy town a supply fort was built toward. */
   aimId?: number;
 }
@@ -84,7 +97,7 @@ export class StrongholdSystem {
         const due = C.upkeepCoins + f.garrison * CONFIG.war.payPerSoldierMonth * 12;
         if (civ.treasury >= due) {
           civ.treasury -= due;
-          f.garrison = Math.min(C.garrison, f.garrison + 1);
+          f.garrison = Math.min(this.garrisonCap(f), f.garrison + 1);
         } else f.garrison = Math.max(0, f.garrison - 2);
         // Stocked from home with what it can spare.
         const home = sim.village(f.homeId);
@@ -97,6 +110,12 @@ export class StrongholdSystem {
           }
         }
         if (f.garrison === 0 && f.built >= 1) this.remove(f, 'abandoned');
+        // Once the nation can build in stone, a rich enough town has the palisade rebuilt as stone walls.
+        else if (home && f.built >= 1 && f.stone === undefined && sim.tech.knows(civ.id, 'stoneWalls') && home.store.stone >= C.stoneUpgrade.stone && civ.treasury >= C.keepTreasury + C.stoneUpgrade.coins) {
+          home.store.stone -= C.stoneUpgrade.stone;
+          civ.treasury -= C.stoneUpgrade.coins;
+          f.stone = 0;
+        }
       }
       this.plan(civ);
     }
@@ -107,7 +126,15 @@ export class StrongholdSystem {
     const sim = this.sim;
     const C = CONFIG.strongholds;
     for (const f of [...this.forts]) {
+      // No building goes on with enemy soldiers close by.
+      const foe = sim.war.enemyOf(f.civId);
+      const unsafe = foe !== null && (f.built < 1 || (f.stone !== undefined && f.stone < 1)) && sim.war.soldiers.some((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - f.x, s.y - f.y) < CONFIG.forts.buildSafeTiles);
+      if (f.stone !== undefined && f.stone < 1 && !unsafe) {
+        f.stone = Math.min(1, f.stone + 1 / C.stoneUpgrade.months);
+        if (f.stone >= 1) sim.claimVersion++;
+      }
       if (f.built < 1) {
+        if (unsafe) continue;
         f.built = Math.min(1, f.built + 1 / C.buildMonths);
         if (f.built >= 1) sim.claimVersion++;
         continue;
@@ -117,18 +144,34 @@ export class StrongholdSystem {
       if (enemy === null) continue;
       const near = sim.war.soldiers.filter((s) => s.civId === enemy && s.hp > 0 && s.aboard === undefined && Math.hypot(s.x - f.x, s.y - f.y) <= C.stormTiles);
       if (near.length === 0) continue;
-      let shots = f.garrison * C.shotsPerMan;
+      const stone = (f.stone ?? 0) >= 1;
+      let shots = f.garrison * C.shotsPerMan * (stone ? C.stoneUpgrade.shots : 1);
       for (const s of near) {
         if (shots <= 0) break;
         s.hp -= C.shotDamage;
         shots--;
       }
-      if (near.filter((s) => s.hp > 0).length > f.garrison * C.stormRatio) {
+      if (near.filter((s) => s.hp > 0).length > f.garrison * C.stormRatio * (stone ? C.stoneUpgrade.holds : 1)) {
         const civ = sim.civ(f.civId);
-        sim.emit({ kind: 'strongholdFell', tick: sim.tick, civName: civ?.name ?? '?', enemy: sim.civ(enemy)?.name ?? '?', garrison: f.garrison });
+        sim.emit({ kind: 'strongholdFell', tick: sim.tick, civName: civ?.name ?? '?', fortName: f.name, enemy: sim.civ(enemy)?.name ?? '?', garrison: f.garrison });
         this.remove(f, 'stormed');
       }
     }
+  }
+
+  /** A name no standing fort has: picked from the list by the fort's number, so it never touches the world's dice. */
+  private nameFor(id: number): string {
+    const used = new Set(this.forts.map((f) => f.name));
+    for (let k = 0; k < FORT_NAMES.length; k++) {
+      const name = `Fort ${FORT_NAMES[(id * 17 + k) % FORT_NAMES.length]}`;
+      if (!used.has(name)) return name;
+    }
+    return `Fort ${FORT_NAMES[id % FORT_NAMES.length]} ${Math.floor(id / FORT_NAMES.length) + 1}`;
+  }
+
+  /** How many soldiers it can be manned with: stone walls hold more. */
+  garrisonCap(f: Stronghold): number {
+    return (f.stone ?? 0) >= 1 ? CONFIG.strongholds.stoneUpgrade.garrison : CONFIG.strongholds.garrison;
   }
 
   private remove(f: Stronghold, _why: string): void {
@@ -187,9 +230,10 @@ export class StrongholdSystem {
     home.store.wood -= C.wood;
     home.store.stone -= C.stone;
     civ.treasury -= C.coins;
-    const f: Stronghold = { id: this.nextId++, civId: civ.id, homeId: home.id, x: site.x + 0.5, y: site.y + 0.5, built: 0, garrison: Math.ceil(C.garrison / 2), food: 0, kind: best.kind, aimId: best.kind === 'supply' ? best.to.id : undefined };
+    const id = this.nextId++;
+    const f: Stronghold = { id, name: this.nameFor(id), civId: civ.id, homeId: home.id, x: site.x + 0.5, y: site.y + 0.5, built: 0, garrison: Math.ceil(C.garrison / 2), food: 0, kind: best.kind, aimId: best.kind === 'supply' ? best.to.id : undefined };
     this.forts.push(f);
-    sim.emit({ kind: 'strongholdBuilt', tick: sim.tick, civName: civ.name, from: home.name, toward: best.to.name, supply: best.kind === 'supply' });
+    sim.emit({ kind: 'strongholdBuilt', tick: sim.tick, civName: civ.name, fortName: f.name, from: home.name, toward: best.to.name, supply: best.kind === 'supply' });
   }
 
   /** A good spot near the point this far along the way: open dry land nobody holds, clear of other peoples. */

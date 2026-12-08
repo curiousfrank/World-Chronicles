@@ -151,7 +151,8 @@ export class LoyaltySystem {
       const now = this.of(v);
       const next = now + (this.target(v).value - now) * c.changePerYear;
       this.byVillage.set(v.id, next);
-      if (next < c.revoltBelow && v.population >= c.revoltMinPeople) {
+      // A town under siege, or one that has opened its gates to the enemy, has other things on its mind.
+      if (next < c.revoltBelow && v.population >= c.revoltMinPeople && !sim.war.besieged(v) && !sim.war.yielded(v)) {
         const years = (this.brink.get(v.id) ?? 0) + 1;
         this.brink.set(v.id, years);
         // The governor leads the town in a rising: it has to beat the soldiers in the town to break away.
@@ -201,7 +202,7 @@ export class LoyaltySystem {
     const rival = rivals.filter((r) => r.alive).sort((a, b) => (b.renown ?? 0) - (a.renown ?? 0))[0];
     if (!rival || (rival.renown ?? 0) < (successor.renown ?? 0) + c.claimRenownLead) return;
     // The villages least loyal to the crown back the claimant, up to half the kingdom.
-    const villages = sim.villagesOf(civ.id).filter((v) => v.id !== civ.capitalId);
+    const villages = sim.villagesOf(civ.id).filter((v) => v.id !== civ.capitalId && !sim.war.yielded(v));
     const backers = villages.filter((v) => this.of(v) < c.backClaimantBelow + (rival.renown ?? 0) * c.backPerRenown).sort((a, b) => this.of(a) - this.of(b));
     const take = backers.slice(0, Math.floor((villages.length + 1) / 2));
     if (take.length === 0) return;

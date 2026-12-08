@@ -273,8 +273,8 @@ export type SimEvent =
   | { kind: 'governorLeads'; tick: number; civName: string; governor: CharSnap; villageName: string }
   | { kind: 'banditNews'; tick: number; text: string }
   | { kind: 'roadNews'; tick: number; text: string }
-  | { kind: 'strongholdBuilt'; tick: number; civName: string; from: string; toward: string; supply: boolean }
-  | { kind: 'strongholdFell'; tick: number; civName: string; enemy: string; garrison: number }
+  | { kind: 'strongholdBuilt'; tick: number; civName: string; fortName: string; from: string; toward: string; supply: boolean }
+  | { kind: 'strongholdFell'; tick: number; civName: string; fortName: string; enemy: string; garrison: number }
   | { kind: 'strongholdSpotted'; tick: number; civName: string; enemy: string; soldiers: number }
   | { kind: 'riot'; tick: number; villageName: string; civName: string; killed: number; food: number; agitated: boolean }
   | { kind: 'uprising'; tick: number; villageName: string; civName: string; rebels: number; soldiers: number; won: boolean; rebelsDead: number; soldiersDead: number; agitated: boolean; governor: CharSnap | null }
@@ -2653,7 +2653,7 @@ export class Sim {
   }
 }
 
-function listNames(names: string[]): string {
+export function listNames(names: string[]): string {
   if (names.length <= 1) return names.join('');
   return names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 }

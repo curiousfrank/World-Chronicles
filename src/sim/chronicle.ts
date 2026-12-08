@@ -213,11 +213,11 @@ export class Chronicle {
           break;
         case 'strongholdBuilt':
           this.add(year, e.kind, e.supply
-            ? `${e.civName} raised a fort out from ${e.from} on the road toward ${e.toward}, and stocked it with grain for the armies to come.`
-            : `${e.civName} raised a watch fort out from ${e.from}, looking toward ${e.toward}.`);
+            ? `${e.civName} raised ${e.fortName} out from ${e.from} on the road toward ${e.toward}, and stocked it with grain for the armies to come.`
+            : `${e.civName} raised ${e.fortName}, a watch fort out from ${e.from}, looking toward ${e.toward}.`);
           break;
         case 'strongholdFell':
-          this.add(year, e.kind, `Soldiers of ${e.enemy} stormed a frontier fort of ${e.civName}${e.garrison ? `, cut down its ${e.garrison} defenders` : ''} and burned it.`);
+          this.add(year, e.kind, `Soldiers of ${e.enemy} stormed ${e.fortName}, a frontier fort of ${e.civName}${e.garrison ? `, cut down its ${e.garrison} defenders` : ''} and burned it.`);
           break;
         case 'strongholdSpotted':
           this.add(year, e.kind, `Lookouts on a fort of ${e.civName} saw ${e.soldiers} soldiers of ${e.enemy} on the march, and riders carried the warning home. The levy was called out.`);

@@ -134,6 +134,20 @@ export class FortSystem {
    * mend damaged ones, but not under siege nor soon after a fight: they wait
    * until it is safe. Mending takes fresh timber or stone.
    */
+  /** Enemy soldiers (of a people at war with this one) within this many tiles of the walls of these towns. */
+  private foesNear(civId: number, towns: Village[], tiles: number): { x: number; y: number }[] {
+    const sim = this.sim;
+    const foes = new Set<number>();
+    for (const w of sim.war.wars) {
+      if (w.over) continue;
+      if (w.attackerId === civId) foes.add(w.defenderId);
+      else if (w.defenderId === civId) foes.add(w.attackerId);
+    }
+    if (foes.size === 0) return [];
+    const reach = CONFIG.town.maxRadius + tiles + 4;
+    return sim.war.soldiers.filter((s) => s.hp > 0 && foes.has(s.civId) && towns.some((v) => Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) < reach));
+  }
+
   private build(): void {
     const sim = this.sim;
     const f = CONFIG.forts;
@@ -150,8 +164,11 @@ export class FortSystem {
       const perHp = (stone ? f.stoneWallPerTile : f.palisadeWoodPerTile) / (stone ? f.stoneHp : f.palisadeHp);
       // Gates and the lowest stretches first.
       const todo = fort.tiles.filter((t) => t.hp < t.maxHp).sort((a, b) => Number(b.gate) - Number(a.gate) || a.hp / a.maxHp - b.hp / b.maxHp);
+      // No builder works a stretch with enemy soldiers close by it.
+      const foes = this.foesNear(fort.civId, towns, f.buildSafeTiles);
       for (const t of todo) {
         if (work <= 0) break;
+        if (foes.length > 0 && foes.some((s) => Math.hypot(s.x - t.x - 0.5, s.y - t.y - 0.5) < f.buildSafeTiles)) continue;
         // Battle damage waits until the fighting is well over.
         if (!t.rising && sim.tick - lastHit < f.repairAfterMonths) continue;
         let add = Math.min(work, t.maxHp - t.hp, f.maxHpPerTileMonth);

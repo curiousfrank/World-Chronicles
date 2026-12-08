@@ -1359,6 +1359,7 @@ export const CONFIG = {
 
   // Town walls. For now towns fortify by size and age; later this will need technology.
   forts: {
+    buildSafeTiles: 8, // no wall goes up (or is mended) with enemy soldiers this close to it
     palisadeHuts: 20, // a town this big raises a wooden palisade
     towerHuts: 45, // ...and watch towers at its corners
     stoneHuts: 95, // ...and replaces it with stone walls, once also this old:
@@ -1486,6 +1487,9 @@ export const CONFIG = {
     stormRatio: 2, // ...and take it when they outnumber the garrison this many times over
     shotsPerMan: 1, // each month each defender shoots...
     shotDamage: 2, // ...for this much
+    // Rebuilding the palisade in stone (needs Stone Walls): costs, months of work, and what it buys:
+    // room for more soldiers, more shots from the walls, and harder to storm.
+    stoneUpgrade: { stone: 40, coins: 30, months: 12, garrison: 10, shots: 1.5, holds: 1.75 },
   },
 
   // Unrest: what an unhappy or disloyal town does about it (see unrest.ts).
@@ -1638,6 +1642,9 @@ export const CONFIG = {
   // ring the town with their own palisade so nothing gets in, build rams and siege towers (and catapults,
   // once they know how), and only then storm, through a breach or over the wall.
   siege: {
+    // A town that opens its gates: some townsfolk try to slip away first (soldiers outside run them down), the
+    // war waits this long for the army to march in, and the gates shut again if no army is there this long.
+    yielding: { fleeShare: 0.12, graceMonths: 12, reopenMonths: 6 },
     safeTiles: 6, // besiegers keep this far outside the walls until they storm (wall archers reach 4.5, crossbows 5, towers 4.5)
     linesWorkPerTile: 0.6, // soldier-months to raise one tile of the siege palisade round the town
     engineShare: 0.4, // share of the besiegers' work that goes on engines (the rest digs the lines)
