@@ -118,6 +118,8 @@ export interface Column {
   leaderId: number | null;
   goalId: number;
   done: boolean;
+  /** Sent off the road for food: what it takes feeds the whole host. */
+  supply?: boolean;
 }
 
 /**
@@ -143,6 +145,12 @@ export interface War {
   sallyReady?: number;
   /** A raid: burn and loot the town and go home, rather than take it and hold it. */
   raid?: boolean;
+  /** Months of food the attackers pack for the campaign (see supply.plan). */
+  supplyMonths?: number;
+  /** Months of food the host still needs from where it stands (updated monthly). */
+  needNow?: number;
+  /** No food raid on the march before this tick. */
+  foodRaidReady?: number;
   /** What the war was picked for, when spies' reports picked it: land to hold, or plunder. */
   aim?: 'take' | 'sack';
   /** The town has given up (and why): its gates stand open, and it is spared the sack once taken. */
@@ -290,6 +298,11 @@ export class WarSystem {
     if (!war.over) this.endWar(war, result);
   }
 
+  /** Is an enemy army camped before this town? */
+  campedBefore(v: Village): boolean {
+    return this.wars.some((w) => !w.over && w.targetId === v.id && !!w.camp);
+  }
+
   warOf(civId: number): War | undefined {
     return this.wars.find((w) => !w.over && (w.attackerId === civId || w.defenderId === civId));
   }
@@ -430,6 +443,8 @@ export class WarSystem {
     const how = this.reach(attacker.id, target);
     const crossing = how === 'sea' ? this.navy.planCrossing(attacker.id, target) : null;
     if (how === 'sea' && !crossing) return;
+    // No ruler marches on a town too far from home to feed the army (a rebellion or a throne is another matter).
+    if (how === 'land' && cause !== 'rebellion' && cause !== 'civil war' && !this.suppliable(attacker.id, target)) return;
     const war: War = {
       id: this.nextId++,
       attackerId: attacker.id,
@@ -450,6 +465,7 @@ export class WarSystem {
       raid: cause !== 'rebellion' && cause !== 'civil war' && (goal === 'sack' ? true : goal === 'take' ? this.isFar(attacker, target) : this.isRaid(attacker, target)),
       aim: goal,
     };
+    war.supplyMonths = this.campaignMonths(war, attacker, target, crossing ? sim.village(crossing.portId) : undefined);
     this.wars.push(war);
     if (crossing) this.navy.begin(war, crossing);
     sim.emit({
@@ -515,6 +531,13 @@ export class WarSystem {
     return Math.min(w.musterMaxMonths, months);
   }
 
+  /** Is this town near enough to one of the nation's own (on the same land) for supply wagons to reach an army there? */
+  suppliable(civId: number, target: Village): boolean {
+    const max = CONFIG.war.supply.plan.maxReachTiles;
+    const land = this.navy.landOf(target);
+    return this.sim.villagesOf(civId).some((v) => this.navy.landOf(v) === land && Math.hypot(v.x - target.x, v.y - target.y) <= max);
+  }
+
   /** The best prize by the spies' reports; without any, the enemy village closest to the attacker's own villages. */
   private pickTarget(attacker: Civ, defender: Civ): Village | null {
     const plan = this.sim.spies.plan(attacker, defender);
@@ -527,6 +550,7 @@ export class WarSystem {
       if (!this.sim.knowsOf(attacker.id, ev)) continue;
       const how = this.reach(attacker.id, ev);
       if (!how) continue;
+      if (how === 'land' && !this.suppliable(attacker.id, ev)) continue;
       for (const mv of this.sim.villagesOf(attacker.id)) {
         // By land from its own towns on that land; by sea from its ports, and a sea crossing counts as farther.
         if (how === 'land' && nv.landOf(mv) !== nv.landOf(ev)) continue;
@@ -593,7 +617,7 @@ export class WarSystem {
         const sy = walkable(sim.world, Math.floor(x), Math.floor(y)) ? y : v.y + 0.5;
         const s = this.spawn(war, civId, v, sx, sy, null, null);
         this.arm(s, v, civId, kind);
-        this.provision(s, v);
+        this.provision(s, v, war);
         this.enlistVeteran(s, v);
         levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
         levied++;
@@ -641,7 +665,7 @@ export class WarSystem {
       s.xp = CONFIG.troops.xp.levels[M.level - 1] ?? 0;
       s.level = this.levelFor(s.xp);
       s.hp = troop(kind).hp + METAL_HP()[tier] + s.level * CONFIG.troops.xp.hpPerLevel;
-      s.food = CONFIG.war.supply.startMonths;
+      s.food = this.packMonths(war, civId);
       hired++;
     }
     if (hired > 0) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${civ.name} emptied its treasury into the hands of ${hired} sellswords, who marched out of ${at.name} to fight for coin.` });
@@ -1198,11 +1222,140 @@ export class WarSystem {
 
   // ---------------------------------------------------------------- food on campaign
 
-  /** A new soldier takes some months of rations from the village stores. */
-  private provision(s: Soldier, v: Village): void {
-    const sup = CONFIG.war.supply;
+  /**
+   * Months of food an army packs for a campaign: the march there, a siege as long as the town will likely
+   * hold out (its people, as far as the attackers know them, and its walls), and the road home until a town
+   * of its own can feed it.
+   */
+  campaignMonths(war: War, attacker: Civ, target: Village, port?: Village): number {
+    const sim = this.sim;
+    const P = CONFIG.war.supply.plan;
+    const w = CONFIG.war;
+    const perMonth = w.moveTilesPerSubstep * w.marchPace * w.substepsPerTick;
+    let near = Infinity;
+    if (port) near = Math.hypot(port.x - target.x, port.y - target.y) * 1.5;
+    else for (const v of sim.villagesOf(attacker.id)) if (this.navy.landOf(v) === this.navy.landOf(target)) near = Math.min(near, Math.hypot(v.x - target.x, v.y - target.y));
+    if (!Number.isFinite(near)) near = 30;
+    const march = (near * P.pathFactor) / perMonth;
+    const back = Math.max(0, near - w.supply.homeTiles) * P.pathFactor / perMonth;
+    const siege = this.siegeMonths(war, attacker.id, target);
+    return Math.round(Math.max(P.minMonths, Math.min(P.carryMonths, march + siege + back + P.marginMonths)));
+  }
+
+  /** How long the attackers expect the town to hold out: its people (as far as they know them) and its walls. */
+  private siegeMonths(war: War, attackerId: number, target: Village): number {
+    const sim = this.sim;
+    const P = CONFIG.war.supply.plan;
+    const people = sim.spies.townIntel(attackerId, target)?.pop ?? target.population;
+    const siege = Math.min(P.siegeMax, P.siegeBase + people / P.peoplePerMonth + (sim.forts.fortOf(target)?.level ?? 0) * P.wallMonths + (sim.forts.hasKeep(target) ? P.keepMonths : 0));
+    return war.raid ? siege * P.raidSiege : siege;
+  }
+
+  /**
+   * A host on the march that has eaten through more than it planned turns aside: a party strips the nearest
+   * open enemy village near its road of its food, burning and killing as it goes, and the food feeds them all.
+   */
+  private foodRaids(): void {
+    const sim = this.sim;
+    const R = CONFIG.war.supply.foodRaid;
+    const P = CONFIG.war.supply.plan;
+    const w = CONFIG.war;
+    const perMonth = w.moveTilesPerSubstep * w.marchPace * w.substepsPerTick;
+    for (const war of this.wars) {
+      if (war.over || sim.tick < war.marchTick || (war.foodRaidReady ?? 0) > sim.tick) continue;
+      if (!war.columns) {
+        if (!this.navy.planOf(war.id)) continue; // (the second armies are formed first)
+        war.columns = [];
+      }
+      if (war.columns.some((c) => c.supply && !c.done)) continue;
+      const target = sim.village(war.targetId);
+      if (!target) continue;
+      const host = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && !s.leader && s.kind !== 'militia' && s.aboard === undefined && s.columnId === undefined && s.state === 'march' && !s.routed);
+      if (host.length < R.minSoldiers * 2) continue;
+      let cx = 0;
+      let cy = 0;
+      let food = 0;
+      for (const s of host) {
+        cx += s.x;
+        cy += s.y;
+        food += s.food ?? 0;
+      }
+      cx /= host.length;
+      cy /= host.length;
+      const left = (Math.hypot(target.x - cx, target.y - cy) * P.pathFactor) / perMonth + this.siegeMonths(war, war.attackerId, target);
+      if (food / host.length >= left * R.belowShare) continue;
+      let best: Village | null = null;
+      let bd = R.tiles;
+      for (const v of sim.villagesOf(war.defenderId)) {
+        if (v.id === target.id || v.food < 5 || !sim.knowsOf(war.attackerId, v)) continue;
+        if (sim.forts.fortOf(v)?.tiles.some((t) => !t.rising && t.hp > 0)) continue;
+        if (this.navy.landOf(v) !== this.navy.landOf(target)) continue;
+        const d = Math.hypot(v.x - cx, v.y - cy);
+        if (d < bd) {
+          bd = d;
+          best = v;
+        }
+      }
+      if (!best) continue;
+      const col: Column = { id: war.columns.reduce((m, c) => Math.max(m, c.id), 0) + 1, leaderId: null, goalId: best.id, done: false, supply: true };
+      war.columns.push(col);
+      const n = Math.max(R.minSoldiers, Math.floor(host.length * R.share));
+      // The nearest to the village go.
+      host.sort((a, b) => Math.hypot(a.x - best!.x, a.y - best!.y) - Math.hypot(b.x - best!.x, b.y - best!.y));
+      for (const s of host.slice(0, n)) s.columnId = col.id;
+      war.foodRaidReady = sim.tick + R.everyMonths;
+    }
+  }
+
+  /** The months of food a soldier of this side packs for this war. Defenders fight at home: the usual pack. */
+  private packMonths(war: War, civId: number): number {
+    return civId === war.attackerId && war.supplyMonths ? war.supplyMonths : CONFIG.war.supply.startMonths;
+  }
+
+  /**
+   * What a soldier tops up to in this war: what the rest of the campaign still needs (the march left, the
+   * siege and the road home), no more than was packed at the start; the usual pack for defenders.
+   */
+  private carryCap(s: Soldier): number {
+    const war = this.wars.find((x) => x.id === s.warId);
+    if (!war || s.civId !== war.attackerId || !war.supplyMonths) return CONFIG.war.supply.maxMonths;
+    return Math.max(CONFIG.war.supply.maxMonths, Math.min(war.supplyMonths, war.needNow ?? war.supplyMonths));
+  }
+
+  /** Each month: what each attacking host still needs, from where it stands. */
+  private updateNeeds(): void {
+    const sim = this.sim;
+    const P = CONFIG.war.supply.plan;
+    const w = CONFIG.war;
+    const perMonth = w.moveTilesPerSubstep * w.marchPace * w.substepsPerTick;
+    for (const war of this.wars) {
+      if (war.over || !war.supplyMonths) continue;
+      const target = sim.village(war.targetId);
+      if (!target) continue;
+      let cx = 0;
+      let cy = 0;
+      let n = 0;
+      for (const s of this.soldiers) if (s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && s.aboard === undefined) {
+        cx += s.x;
+        cy += s.y;
+        n++;
+      }
+      if (n === 0) continue;
+      const d = Math.hypot(target.x - cx / n, target.y - cy / n);
+      let home = Infinity;
+      for (const v of sim.villagesOf(war.attackerId)) home = Math.min(home, Math.hypot(v.x - target.x, v.y - target.y));
+      const back = Number.isFinite(home) ? Math.max(0, home - w.supply.homeTiles) : 0;
+      war.needNow = Math.round(((d + back) * P.pathFactor) / perMonth + this.siegeMonths(war, war.attackerId, target) + P.marginMonths);
+    }
+  }
+
+  /** A new soldier packs rations for the campaign from the village stores, leaving the town enough to eat. */
+  private provision(s: Soldier, v: Village, war: War): void {
     const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
-    const months = Math.max(0, Math.min(sup.startMonths, v.food / per));
+    // Attackers leave their town some months of food; defenders fight for their own stores, and take what they need.
+    const reserve = s.civId === war.attackerId ? CONFIG.war.supply.plan.homeReserveMonths : 0;
+    const spare = Math.max(0, v.food - v.population * per * reserve);
+    const months = Math.max(0, Math.min(this.packMonths(war, s.civId), spare / per));
     v.food -= months * per;
     s.food = months;
   }
@@ -1238,17 +1391,21 @@ export class WarSystem {
       if (s.food === undefined) s.food = sup.startMonths;
       const camped = s.state === 'siege' || s.state === 'guard';
       s.food -= camped ? sup.campEat : 1;
-      if (s.food >= sup.maxMonths * 0.75) continue;
-      const need = sup.maxMonths - s.food;
+      const cap = this.carryCap(s);
+      if (s.food >= cap * 0.75) continue;
+      const need = cap - s.food;
       // A town of their own close by feeds them.
       let fed = false;
       for (const v of owns(s.civId)) {
         if (Math.abs(v.x - s.x) > sup.homeTiles || Math.abs(v.y - s.y) > sup.homeTiles) continue;
-        if (Math.hypot(v.x - s.x, v.y - s.y) > sup.homeTiles || v.food < need * per + v.population * per * 2) continue;
-        v.food -= need * per;
-        s.food = sup.maxMonths;
-        fed = true;
-        break;
+        if (Math.hypot(v.x - s.x, v.y - s.y) > sup.homeTiles) continue;
+        // As much as the town can spare, keeping two months for its own people.
+        const give = Math.min(need, Math.max(0, v.food - v.population * per * sup.plan.homeReserveMonths) / per);
+        if (give < 1) continue;
+        v.food -= give * per;
+        s.food += give;
+        fed = s.food >= cap * 0.75;
+        if (fed) break;
       }
       if (fed) continue;
       // Further off, a supply train from the nearest well-stocked town of their own, if one is near enough:
@@ -1265,7 +1422,7 @@ export class WarSystem {
         }
         if (best) {
           best.food -= need * per * (1 + bd / sup.trainCostPerTiles);
-          s.food = sup.maxMonths;
+          s.food = cap;
           continue;
         }
       }
@@ -1532,9 +1689,31 @@ export class WarSystem {
     const walled = sim.forts.fortOf(v)?.tiles.some((t) => !t.rising && t.hp > 0) ?? false;
     if (walled) return; // shut gates: not worth a siege for a column; on to the main host
     const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    if (col.supply) {
+      // Sent for food: the wagons carry it back to the whole host.
+      const host = this.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && s.aboard === undefined && !s.leader);
+      const want = host.reduce((n, s) => n + Math.max(0, this.carryCap(s) - (s.food ?? 0)), 0) * per;
+      let food = Math.min(v.food * CONFIG.war.supply.foodRaid.takeShare, want);
+      v.food -= food;
+      const taken = food;
+      for (const s of host) {
+        const give = Math.min(food / per, Math.max(0, this.carryCap(s) - (s.food ?? 0)));
+        s.food = (s.food ?? 0) + give;
+        food -= give * per;
+        if (food <= 0) break;
+      }
+      const killed = Math.min(v.population - 1, Math.round(party.length * CONFIG.war.columns.killedPerSoldier * 0.5));
+      if (killed > 0) {
+        v.population -= killed;
+        v.deathsThisYear += killed;
+      }
+      sim.fire.igniteOuter(v, Math.max(1, Math.round(party.length / 8)), 'war');
+      sim.emit({ kind: 'foodRaid', tick: sim.tick, civName: sim.civ(war.attackerId)?.name ?? '?', villageName: v.name, food: Math.round(taken), soldiers: party.length, killed, target: sim.village(war.targetId)?.name ?? '' });
+      return;
+    }
     const food = Math.min(v.food * 0.6, party.length * per * CONFIG.war.supply.maxMonths);
     v.food -= food;
-    for (const s of party) s.food = Math.min(CONFIG.war.supply.maxMonths, (s.food ?? 0) + food / per / Math.max(1, party.length));
+    for (const s of party) s.food = Math.min(this.carryCap(s), (s.food ?? 0) + food / per / Math.max(1, party.length));
     const killed = Math.min(v.population - 1, Math.round(party.length * CONFIG.war.columns.killedPerSoldier));
     if (killed > 0) {
       v.population -= killed;
@@ -1706,9 +1885,11 @@ export class WarSystem {
     this.makeArms();
     this.planIntercepts();
     this.payArmies();
+    this.updateNeeds();
     this.feedArmies();
     this.learn();
     this.callMilitia();
+    this.foodRaids();
     for (const war of this.wars) if (!war.over && !war.columns && this.sim.tick >= war.marchTick && !this.navy.planOf(war.id)) this.formColumns(war);
     this.navy.monthly();
     this.sacks.monthly();

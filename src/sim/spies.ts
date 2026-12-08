@@ -38,11 +38,26 @@ export interface CivIntel {
 }
 
 export interface SpyMission {
+  id: number;
+  /** Where the spy is (they walk there and back, and can be seen, and see 6 tiles round them). */
+  x: number;
+  y: number;
+  prevX: number;
+  prevY: number;
+  route?: { x: number; y: number }[];
+  routeTo?: number;
+  routeVer?: number;
+  trail?: { x: number; y: number }[];
+  /** Going out to the town, or home after reporting. */
+  leg: 'out' | 'home';
+  homeId: number;
   civId: number;
   targetCivId: number;
   villageId: number;
   arrive: number;
   coins: number;
+  /** To look and report, or to stay and stir up the people. */
+  job: 'look' | 'agitate';
 }
 
 export interface WarPlan {
@@ -59,6 +74,7 @@ const dir = (a: number, b: number) => `${a}>${b}`;
 
 export class SpySystem {
   readonly missions: SpyMission[] = [];
+  private nextId = 1;
   /** Spying nation -> town id -> last report. */
   readonly towns = new Map<number, Map<number, TownIntel>>();
   /** "spy>target" -> last report on the nation as a whole. */
@@ -67,6 +83,8 @@ export class SpySystem {
   readonly grudges = new Map<string, number>();
   /** Coins each nation has spent on spies, and spies sent and caught. */
   readonly spent = new Map<number, { coins: number; sent: number; caught: number }>();
+  /** Host nation -> ticks when it caught a foreign spy or agitator. */
+  private caughtAt = new Map<number, number[]>();
 
   constructor(private sim: Sim) {}
 
@@ -91,14 +109,44 @@ export class SpySystem {
     return (this.grudges.get(dir(against, holder)) ?? 0) > this.sim.tick;
   }
 
-  /** What a mission to this town costs: a fee and the road. */
-  cost(civ: Civ, v: Village): number {
+  /** Foreign spies and agitators this nation caught in the last ten years. */
+  caughtIn(civId: number): number {
+    const ten = this.sim.tick - 10 * CONFIG.time.ticksPerYear;
+    return (this.caughtAt.get(civId) ?? []).filter((t) => t > ten).length;
+  }
+
+  private noteCaught(host: Civ): void {
+    const l = this.caughtAt.get(host.id) ?? [];
+    l.push(this.sim.tick);
+    this.caughtAt.set(host.id, l.slice(-30));
+  }
+
+  /** Spies this nation has out now: on the road, or living in an enemy town. */
+  out(civId: number): number {
+    return this.missions.filter((m) => m.civId === civId).length + this.sim.unrest.agitators.filter((a) => a.civId === civId).length;
+  }
+
+  /** What a mission to this town costs: a fee and the road, dearer for every spy already out. */
+  cost(civ: Civ, v: Village, job: 'look' | 'agitate' = 'look'): number {
     const S = CONFIG.spies;
     const from = this.homeFor(civ, v);
     if (!from) return Infinity;
     const sea = this.sim.war.navy.landOf(from) !== this.sim.war.navy.landOf(v);
     const d = Math.hypot(from.x - v.x, from.y - v.y) * (sea ? S.seaFactor : 1);
-    return Math.min(S.maxCoins, Math.round(S.baseCoins + d * S.coinsPerTile));
+    const base = Math.min(S.maxCoins, S.baseCoins + d * S.coinsPerTile) + (job === 'agitate' ? S.agitate.coins : 0);
+    return Math.round(base * (1 + S.extraSpyCost * this.out(civ.id)));
+  }
+
+  /** An agitator was found out. */
+  caughtAgitator(from: Civ, v: Village, months: number): void {
+    const sim = this.sim;
+    const host = sim.civ(v.civId);
+    if (!host) return;
+    this.grudges.set(dir(from.id, host.id), sim.tick + CONFIG.spies.grudgeYears * CONFIG.time.ticksPerYear);
+    const rec = this.spent.get(from.id);
+    if (rec) rec.caught++;
+    this.noteCaught(host);
+    sim.emit({ kind: 'agitatorCaught', tick: sim.tick, spyCiv: from.name, villageName: v.name, months, police: sim.unrest.police(v) > 0 });
   }
 
   private homeFor(civ: Civ, v: Village): Village | undefined {
@@ -121,14 +169,13 @@ export class SpySystem {
     for (const civ of sim.livingCivs()) {
       const trait = sim.char(civ.chiefId)?.trait ?? 'brave';
       const keen = S.sendChance[trait] ?? S.sendChance.default;
-      let sent = 0;
-      const out = new Set(this.missions.filter((m) => m.civId === civ.id).map((m) => m.targetCivId));
+      const out = new Set(this.missions.filter((m) => m.civId === civ.id && m.job === 'look').map((m) => m.targetCivId));
       // Neighbours first, nearest first; at war, the enemy before all.
       const enemy = sim.war.enemyOf(civ.id);
       const others = sim.war.neighbours(civ).filter((o) => !out.has(o.id) && !this.realmIntel(civ.id, o.id));
       others.sort((a, b) => (a.id === enemy ? -1 : b.id === enemy ? 1 : 0));
       for (const other of others) {
-        if (sent >= S.perYear) break;
+        if (this.out(civ.id) >= S.maxOut) break;
         if (!sim.rng.chance(keen)) continue;
         // To the nearest of its towns this people knows of.
         const mine = sim.villagesOf(civ.id);
@@ -147,16 +194,58 @@ export class SpySystem {
         if (!target) continue;
         const coins = this.cost(civ, target);
         if (civ.treasury - coins < S.keepTreasury) break;
-        civ.treasury -= coins;
         const months = Math.max(1, Math.ceil(bd / S.tilesPerMonth));
-        this.missions.push({ civId: civ.id, targetCivId: other.id, villageId: target.id, arrive: sim.tick + months, coins });
-        const rec = this.spent.get(civ.id) ?? { coins: 0, sent: 0, caught: 0 };
-        rec.coins += coins;
-        rec.sent++;
-        this.spent.set(civ.id, rec);
-        sent++;
+        this.send(civ, other, target, coins, months, 'look');
+      }
+      this.sendAgitator(civ, trait);
+    }
+  }
+
+  private send(civ: Civ, other: Civ, target: Village, coins: number, months: number, job: 'look' | 'agitate'): void {
+    civ.treasury -= coins;
+    const home = this.homeFor(civ, target);
+    if (!home) return;
+    this.missions.push({ id: this.nextId++, x: home.x + 0.5, y: home.y + 0.5, prevX: home.x + 0.5, prevY: home.y + 0.5, leg: 'out', homeId: home.id, civId: civ.id, targetCivId: other.id, villageId: target.id, arrive: this.sim.tick + months, coins, job });
+    const rec = this.spent.get(civ.id) ?? { coins: 0, sent: 0, caught: 0 };
+    rec.coins += coins;
+    rec.sent++;
+    this.spent.set(civ.id, rec);
+  }
+
+  /**
+   * A ruler at war (or nursing a grudge) may send an agent to live in an enemy town ripe for trouble and stir its
+   * people up against their rulers: riots weaken it, and a rising may tear it away altogether.
+   */
+  private sendAgitator(civ: Civ, trait: string): void {
+    const sim = this.sim;
+    const A = CONFIG.spies.agitate;
+    if (trait === 'kind' || this.out(civ.id) >= CONFIG.spies.maxOut) return;
+    const enemy = sim.war.enemyOf(civ.id);
+    const foes = sim.war.neighbours(civ).filter((o) => o.id === enemy || this.grudge(civ.id, o.id));
+    const chance = (foes.length > 0 ? A.atWarChance : A.peaceChance) * (trait === 'cruel' ? 2 : 1);
+    if (!sim.rng.chance(chance)) return;
+    const pool = foes.length > 0 ? foes : sim.war.neighbours(civ);
+    let best: Village | null = null;
+    let bestScore = A.unrestFrom;
+    for (const o of pool) {
+      for (const v of sim.villagesOf(o.id)) {
+        if (!sim.knowsOf(civ.id, v) || sim.unrest.agitatorsIn(v).some((a) => a.civId === civ.id)) continue;
+        if (this.missions.some((m) => m.civId === civ.id && m.villageId === v.id)) continue;
+        const score = sim.unrest.of(v) + Math.max(0, 50 - v.mood) + Math.max(0, 40 - sim.loyalty.of(v));
+        if (score > bestScore) {
+          bestScore = score;
+          best = v;
+        }
       }
     }
+    if (!best) return;
+    const other = sim.civ(best.civId);
+    const home = this.homeFor(civ, best);
+    if (!other || !home) return;
+    const coins = this.cost(civ, best, 'agitate');
+    if (civ.treasury - coins < CONFIG.spies.keepTreasury) return;
+    const months = Math.max(1, Math.ceil(Math.hypot(home.x - best.x, home.y - best.y) / CONFIG.spies.tilesPerMonth));
+    this.send(civ, other, best, coins, months, 'agitate');
   }
 
   /** Every month: spies who have arrived look about them, or are caught. */
@@ -165,28 +254,69 @@ export class SpySystem {
     const S = CONFIG.spies;
     for (let i = this.missions.length - 1; i >= 0; i--) {
       const m = this.missions[i];
-      if (m.arrive > sim.tick) continue;
-      this.missions.splice(i, 1);
+      m.prevX = m.x;
+      m.prevY = m.y;
       const civ = sim.civ(m.civId);
+      if (!civ || !civ.alive) {
+        this.missions.splice(i, 1);
+        continue;
+      }
+      // Walking home after the job: gone once there.
+      if (m.leg === 'home') {
+        const home = sim.village(m.homeId) ?? sim.village(civ.capitalId);
+        if (!home || this.walk(m, home.x + 0.5, home.y + 0.5)) this.missions.splice(i, 1);
+        continue;
+      }
       const v = sim.village(m.villageId);
-      if (!civ || !civ.alive || !v || v.civId !== m.targetCivId) continue;
+      if (!v || v.civId !== m.targetCivId) {
+        m.leg = 'home';
+        continue;
+      }
+      if (!this.walk(m, v.x + 0.5, v.y + 0.5)) continue;
+      // There. Caught at the gate, or in, looking about; an agitator stays, a spy goes home.
+      if (m.job === 'agitate') this.missions.splice(i, 1);
+      else m.leg = 'home';
       const host = sim.civ(v.civId);
       if (!host) continue;
       const fort = sim.forts.fortOf(v);
       const watchful = sim.char(host.chiefId)?.trait === 'wise' ? S.caughtWise : 0;
-      const caught = S.caughtChance + (fort?.level ?? 0) * S.caughtPerWall + (sim.forts.hasKeep(v) ? S.caughtKeep : 0) + watchful;
+      // Secret police catch more, but never most: a spy always has a better than even chance.
+      const caught = Math.min(CONFIG.unrest.police.spyCaughtMax, S.caughtChance + (fort?.level ?? 0) * S.caughtPerWall + (sim.forts.hasKeep(v) ? S.caughtKeep : 0) + watchful + sim.unrest.catchBonus(v));
       if (sim.rng.chance(caught)) {
+        this.noteCaught(host);
         this.grudges.set(dir(civ.id, host.id), sim.tick + S.grudgeYears * CONFIG.time.ticksPerYear);
         const rec = this.spent.get(civ.id);
         if (rec) rec.caught++;
         // Made to talk, the spy gives away where they were sent from.
         const home = this.homeFor(civ, v);
         if (home) sim.learnOf(host.id, home, 'a captured spy');
+        if (m.job !== 'agitate') this.missions.splice(i, 1);
         sim.emit({ kind: 'spyCaught', tick: sim.tick, spyCiv: civ.name, hostCiv: host.name, villageName: v.name, hostChief: sim.char(host.chiefId)?.name ?? 'the ruler', hanged: sim.rng.chance(S.hangedChance) });
         continue;
       }
       this.report(civ, v);
+      if (m.job === 'agitate') sim.unrest.plant(civ.id, v);
     }
+  }
+
+  /**
+   * A month's walk toward a spot, along the roads and round water and mountains; where there is no way on foot
+   * (over the sea) they take passage, straight across. True once there.
+   */
+  private walk(m: SpyMission, tx: number, ty: number): boolean {
+    const S = CONFIG.spies;
+    const r = this.sim.nav.step(m as never, tx, ty, S.tilesPerMonth, { civId: m.civId }, 1);
+    if (r === 'there') return true;
+    if (r === 'moving') return false;
+    const d = Math.hypot(tx - m.x, ty - m.y);
+    if (d <= S.tilesPerMonth) {
+      m.x = tx;
+      m.y = ty;
+      return true;
+    }
+    m.x += ((tx - m.x) / d) * S.tilesPerMonth;
+    m.y += ((ty - m.y) / d) * S.tilesPerMonth;
+    return false;
   }
 
   /** What a spy who got in comes back with: the town, the towns round it, and the king's army. */
@@ -300,6 +430,7 @@ export class SpySystem {
       const { defence } = this.defence(civ, v);
       const odds = force / defence;
       if (odds < minOdds) continue;
+      if (how === 'land' && !sim.war.suppliable(civ.id, v)) continue;
       let near = Infinity;
       for (const m of mine) if (how === 'sea' || nv.landOf(m) === nv.landOf(v)) near = Math.min(near, Math.hypot(m.x - v.x, m.y - v.y));
       if (how === 'sea') near *= 1.5;

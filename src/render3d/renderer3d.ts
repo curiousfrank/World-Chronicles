@@ -2998,6 +2998,17 @@ export class Renderer3D {
         addFigure(this.cubes, s.x + ox, this.groundAt(s.x + ox, s.y + oz), s.y + oz, yaw, this.figSize('wanderer'), color, { role: 'wanderer', moving: this.walkSpeed > 0, phase: t * 7 + k });
       }
     }
+    // Spies: lone hooded figures on the roads (out of sight while they take ship).
+    const fr = this.tickFraction;
+    for (const m of sim.spies.missions) {
+      const [x, y] = alongTrail(m.prevX, m.prevY, m as never, fr);
+      if (!this.onScreen(x, y)) continue;
+      if (!walkable(sim.world, Math.floor(x), Math.floor(y))) continue;
+      const [ax, ay] = alongTrail(m.prevX, m.prevY, m as never, Math.min(1, fr + 0.02));
+      const moving = (m.x !== m.prevX || m.y !== m.prevY) && this.walkSpeed > 0;
+      const yaw = ax !== x || ay !== y ? Math.atan2(ax - x, ay - y) : Math.atan2(m.x - m.prevX, m.y - m.prevY);
+      addFigure(this.cubes, x, this.groundAt(x, y), y, yaw, this.figSize('wanderer'), sim.civ(m.civId)?.color ?? BAND_COLOR, { role: 'spy', moving, phase: t * 7 + m.id });
+    }
   }
 
   private addCamp(x: number, g: number, z: number): void {

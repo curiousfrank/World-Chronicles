@@ -4,7 +4,7 @@
 import type { CubeBatch } from './cubes';
 import { rgb } from './cubes';
 
-export type Role3D = 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'hunter' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'swordsman' | 'crossbowman' | 'horseman' | 'knight' | 'pikeman' | 'militia' | 'wanderer' | 'warchief' | 'hero';
+export type Role3D = 'spy' | 'farmer' | 'gatherer' | 'builder' | 'woodcutter' | 'miner' | 'hunter' | 'trader' | 'taxman' | 'idle' | 'child' | 'chief' | 'soldier' | 'archer' | 'swordsman' | 'crossbowman' | 'horseman' | 'knight' | 'pikeman' | 'militia' | 'wanderer' | 'warchief' | 'hero';
 
 export interface Figure3DOpts {
   role: Role3D;
@@ -164,6 +164,7 @@ const STRAW = rgb('#e8c34e');
 const HOOD = rgb('#3f7a3a');
 const CAP = rgb('#7a4f2c');
 const CAPE = rgb('#b8322a');
+const SPY_HOOD = rgb('#24222a');
 const HELM_IRON = rgb('#9aa4ad');
 const HELM_BY_METAL = [rgb('#7a5a3a'), rgb('#b8864a'), HELM_IRON, rgb('#dde4ea')];
 /** The helmet and mail colour for the figure being drawn. */
@@ -372,6 +373,12 @@ export function addFigure(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   // Hair (under any hat): long for women. Heroes and chiefs show theirs too, unless crowned men.
   addHair(b, x, y, z, yaw, s, !!o.female, o.hair ?? HAIR);
   if (o.face) addFace(b, x, y, z, yaw, s, o.face);
+  // A spy: a dark hooded cloak, the hood drawn over the head and down the back.
+  if (o.role === 'spy') {
+    b.part(x, y, z, yaw, s, 0, 0.9, -0.02, 0, 0, 0, 0, 0.32, 0.26, 0.32, SPY_HOOD);
+    b.part(x, y, z, yaw, s, 0, 1.02, -0.06, 0, 0, 0, 0, 0.22, 0.06, 0.22, SPY_HOOD);
+    b.part(x, y, z, yaw, s, 0, 0.4, -0.15, 0.08, 0.72, -0.1, 0, 0.44, 0.62, 0.06, SPY_HOOD);
+  }
   // Arms swing opposite to the legs.
   const archer = o.role === 'archer' || o.role === 'crossbowman';
   const armSwing = c ? (archer ? -1.45 : -1.25 - c.thrust * 0.5) : o.working ? Math.sin(o.phase * 2) * 1.1 - 0.6 : -swing * 0.8;

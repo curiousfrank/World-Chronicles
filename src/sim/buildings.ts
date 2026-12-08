@@ -33,7 +33,7 @@ export type BuildingId =
   // Faith, health and the good life
   | 'library' | 'chapel' | 'church' | 'well' | 'bathhouse' | 'apothecary' | 'hospital' | 'garden' | 'fountain' | 'statue' | 'festival' | 'fair' | 'arena'
   // War
-  | 'barracks' | 'stable' | 'range' | 'yard' | 'armoury' | 'tourney'
+  | 'barracks' | 'stable' | 'range' | 'yard' | 'armoury' | 'tourney' | 'watchhouse'
   // The builders' yard: every town has one, and each size of it works on one more thing at a time.
   | 'builders';
 
@@ -115,6 +115,7 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'festival', name: 'festival square', tech: 'pottery', cost: { wood: 20, stone: 20 }, work: 25, place: 'town', minPeople: 220, needs: ['market'] },
   // War: soldiers raised here are better trained and better armed.
   { id: 'barracks', name: 'barracks', tech: 'palisades', cost: { wood: 40, stone: 20 }, work: 40, place: 'town', minPeople: 120 },
+  { id: 'watchhouse', name: 'secret police house', tech: 'secretPolice', cost: { wood: 30, stone: 25 }, work: 30, place: 'town', minPeople: 80 },
   { id: 'stable', name: 'stables', tech: 'horseback', cost: { wood: 35 }, work: 30, place: 'edge', minPeople: 90 },
   { id: 'range', name: 'archery range', tech: 'archery', cost: { wood: 20 }, work: 20, place: 'edge', minPeople: 100 },
   { id: 'yard', name: 'training yard', tech: 'bronze', cost: { wood: 25, stone: 10 }, work: 25, place: 'edge', minPeople: 120, needs: ['barracks'] },
@@ -129,7 +130,7 @@ export const BUILDINGS: BuildingType[] = [
 /** Buildings spread over land of their own that moves as the town grows: fields, the pen, the woodcutters' camp. */
 const SPREAD = new Set<BuildingId>(['fields', 'pasture', 'camp']);
 
-export type Category = 'food' | 'materials' | 'metal' | 'war' | 'cloth' | 'trade' | 'mood' | 'health' | 'learning';
+export type Category = 'food' | 'materials' | 'metal' | 'war' | 'cloth' | 'trade' | 'mood' | 'health' | 'learning' | 'order';
 
 /** What each newer building is for, so a town can weigh what it needs. */
 export const CATEGORY: Record<string, Category> = {
@@ -142,13 +143,14 @@ export const CATEGORY: Record<string, Category> = {
   brewery: 'mood', chapel: 'mood', church: 'mood', garden: 'mood', fountain: 'mood', statue: 'mood', festival: 'mood', fair: 'mood', arena: 'mood',
   well: 'health', bathhouse: 'health', apothecary: 'health', hospital: 'health',
   library: 'learning',
+  watchhouse: 'order',
 };
 
 /** The newer buildings, in the order a growing town thinks of them. */
 export const CIVIC: BuildingId[] = [
   'well', 'library', 'smithy', 'chapel', 'fishery', 'orchard', 'charcoal', 'smokehouse', 'dairy', 'weaver', 'tannery', 'fletcher', 'bakery',
   'smelter', 'sawmill', 'inn', 'barracks', 'kiln', 'range', 'stable', 'apothecary', 'brewery', 'garden', 'yard', 'armoury',
-  'fountain', 'bathhouse', 'statue', 'forge', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'fair', 'festival', 'hospital', 'church', 'tourney', 'arena',
+  'fountain', 'bathhouse', 'statue', 'forge', 'armourer', 'weaponsmith', 'warehouse', 'mint', 'fair', 'festival', 'hospital', 'church', 'tourney', 'arena', 'watchhouse',
 ];
 const BY_ID = new Map(BUILDINGS.map((b) => [b.id, b]));
 export function buildingType(id: BuildingId): BuildingType {
@@ -712,6 +714,19 @@ export class BuildingSystem {
         return v.coins > 100 || this.has(v, 'market') ? 1.3 : 0.6;
       case 'learning':
         return 0.6 + sim.studyDriveOf(v.civId) * 1.6;
+      case 'order': {
+        // Secret police: wanted where foreign spies have been caught or agitators are at work, where the town
+        // is restless, and by rulers at war; a rich treasury pays for them. Kind rulers want little of it.
+        const civ = sim.civ(v.civId);
+        if (!civ || civ.treasury < CONFIG.unrest.police.coinsPerLevel * 10) return 0;
+        const chief = sim.chiefOf(v);
+        const spied = sim.spies.caughtIn(v.civId) > 0 ? 1 : 0;
+        const agitated = sim.unrest.agitatorsIn(v).length > 0 ? 1.5 : 0;
+        const restless = sim.unrest.of(v) > 30 ? 1 : 0;
+        const war = sim.war.enemyOf(v.civId) !== null ? 0.5 : 0;
+        const mind = chief?.trait === 'cruel' ? 0.6 : chief?.trait === 'wise' ? 0.3 : chief?.trait === 'kind' ? -0.5 : 0;
+        return Math.max(0, 0.2 + spied + agitated + restless + war + mind);
+      }
       default:
         return 1;
     }

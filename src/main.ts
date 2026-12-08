@@ -323,7 +323,8 @@ function updateInfo(): void {
       { label: 'Population', value: String(v.population) },
       { label: 'Food', value: `${Math.floor(v.food)} (${v.surplus >= 0 ? '+' : ''}${v.surplus.toFixed(0)}/yr)` },
       { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
-      { label: 'Mood', value: `${Math.round(v.mood)} / 100` },
+      moodRow(v),
+      unrestRow(v),
       { label: 'Land', value: `${sim.claims.get(v.id)?.length ?? 0} tiles` },
       ...storeRows(v),
       warRow(v),
@@ -381,6 +382,23 @@ function armouryRow(v: Village): { label: string; value: string } {
   const parts = have.filter(([, n]) => n >= 1).map(([name, n]) => `${Math.floor(n)} ${name}`);
   const making = rates.filter(([, n]) => n > 0).map(([name, n]) => `${n.toFixed(1)} ${name}`);
   return { label: 'Arms', value: `${parts.length ? parts.join(', ') : 'none made yet'}; makes a month: ${making.join(', ')}` };
+}
+
+/** How happy the townsfolk are, and the biggest reasons either way. */
+function moodRow(v: Village): { label: string; value: string } {
+  const why = [...(v.moodWhy ?? [])].sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6);
+  const word = v.mood >= 70 ? 'happy' : v.mood >= 50 ? 'content' : v.mood >= 35 ? 'unhappy' : 'miserable';
+  return { label: 'Happiness', value: `${Math.round(v.mood)} of 100, ${word}${why.length ? ` (${why.map(([r, n]) => `${r} ${n > 0 ? '+' : ''}${Math.round(n)}`).join(', ')})` : ''}` };
+}
+
+/** Unrest, riots and risings; agitators and secret police. */
+function unrestRow(v: Village): { label: string; value: string } {
+  const u = Math.round(sim.unrest.of(v));
+  const C = CONFIG.unrest;
+  const word = u >= C.riseFrom ? 'on the edge of an uprising' : u >= C.riotFrom ? 'rioting' : u >= 25 ? 'restless, holding back taxes and men' : u > 5 ? 'grumbling' : 'calm';
+  const police = sim.unrest.police(v);
+  const extra = [police ? `secret police (level ${police})` : '', sim.unrest.agitatorsIn(v).length ? 'rumours of foreign agents' : ''].filter(Boolean);
+  return { label: 'Unrest', value: `${u} of 100, ${word}${extra.length ? `; ${extra.join(', ')}` : ''}` };
 }
 
 /** How loyal the village is to its capital, and why. */

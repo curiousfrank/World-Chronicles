@@ -39,9 +39,16 @@ export class LoyaltySystem {
   compliance(v: Village): number {
     const l = this.of(v);
     const c = CONFIG.loyalty;
-    if (l >= c.fullFrom) return 1;
+    // A restless town holds back some of what it would give.
+    const calm = this.sim.unrest.calmShare(v);
+    if (l >= c.fullFrom) return calm;
     if (l <= c.refuseBelow) return 0;
-    return (l - c.refuseBelow) / (c.fullFrom - c.refuseBelow);
+    return ((l - c.refuseBelow) / (c.fullFrom - c.refuseBelow)) * calm;
+  }
+
+  /** Share of the village's people taken as soldiers lately (fading). */
+  leviedShare(v: Village): number {
+    return this.levied.get(v.id) ?? 0;
   }
 
   /** Loyalty won (or lost) at once: a royal visit. */
@@ -147,16 +154,20 @@ export class LoyaltySystem {
       if (next < c.revoltBelow && v.population >= c.revoltMinPeople) {
         const years = (this.brink.get(v.id) ?? 0) + 1;
         this.brink.set(v.id, years);
-        if (years >= c.revoltAfterYears && sim.rng.chance(c.revoltChancePerYear)) this.revolt(v, civ);
+        // The governor leads the town in a rising: it has to beat the soldiers in the town to break away.
+        if (years >= c.revoltAfterYears && sim.rng.chance(c.revoltChancePerYear)) {
+          const gov = sim.governors.person(v);
+          if (!sim.unrest.rise(v, civ, gov && gov.alive ? gov : null)) this.brink.delete(v.id);
+        }
       } else this.brink.delete(v.id);
     }
   }
 
-  /** The governor leads the village out of the kingdom. */
-  private revolt(v: Village, civ: Civ): void {
+  /** A rising won: the town leaves the kingdom under its leader (its governor, or one of its own), and the crown marches on it. */
+  revolt(v: Village, civ: Civ, by: Character | null): void {
     const sim = this.sim;
-    const gov = sim.governors.person(v);
-    const leader = gov ?? sim.newCharacter(sim.newFamily(), sim.rng.int(30, 45), null);
+    const gov = by && sim.governors.person(v)?.id === by.id ? by : null;
+    const leader = by ?? sim.newCharacter(sim.newFamily(), sim.rng.int(30, 45), null);
     sim.governors.forgetVillage(v.id, true);
     const rebel = sim.breakAway(v, civ, leader);
     this.byVillage.delete(v.id);

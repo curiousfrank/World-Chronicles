@@ -314,6 +314,8 @@ export const CONFIG = {
     fleetInterest: 40, // more again once foreign warships are about
     coastSeaInterest: 60, // how much a coastal people leans toward sea technologies (100 = what its chief leans to)
     horseInterest: 70,
+    policeInterestPerSpy: 8, // interest in Secret Police for each foreign spy caught at home (or each restless town)...
+    policeInterestMax: 60, // ...up to this
     siegeInterest: 45, // a nation with walled neighbours leans to Catapults (twice this against stone walls) // how much a people that keeps horses leans toward husbandry, riding and chivalry
     smallLandTiles: 4000, // a nation on less land than this (coast to coast) turns to the sea
     pointsPerPerson: 0.045, // research points a person earns a year
@@ -612,6 +614,14 @@ export const CONFIG = {
     changePerMonth: 0.15, // how quickly mood drifts toward its target (0-1)
     wealthMoodPerCoin: 1.5, // mood gained per coin per person in the village (and the treasury, in the capital)
     wealthMoodMax: 12,
+    perLevyShare: 60, // mood lost per whole share of the town's people taken as soldiers lately (fades)...
+    levyMax: 10, // ...at most
+    siege: 12, // an enemy army camped at the gates
+    looted: 10, // looted or sacked lately: this much at first, fading...
+    lootedMonths: 36, // ...over this long
+    foreign: 12, // newly conquered: this much, fading as the town gets used to its new masters
+    perFoodSource: 2, // each kind of food past the first (grain, fish, milk and meat, fruit, smoked meat)...
+    varietyMax: 6, // ...up to this
   },
 
   chiefs: {
@@ -752,6 +762,32 @@ export const CONFIG = {
       forage: 0.9, // months of food a soldier finds in a month on good land...
       forageFeeds: 40, // ...while no more than this many forage the same stretch of country
       forageCellTiles: 10,
+      // Before marching, an army packs food for the whole campaign: the march there, a siege as long as the
+      // town is likely to hold out (more people and stronger walls hold out longer), and the road home as far
+      // as the nearest town of its own. Wagons carry what a soldier can't, up to carryMonths.
+      plan: {
+        pathFactor: 1.3, // roads wind: the march is this much longer than the straight line
+        siegeBase: 3, // months a siege takes against a small open village...
+        peoplePerMonth: 40, // ...plus a month for every this many people in the town...
+        wallMonths: 4, // ...plus this many per level of wall...
+        keepMonths: 3, // ...and this many for a keep
+        siegeMax: 18,
+        raidSiege: 0.4, // raiders burn and loot and go: this share of a siege's months
+        marginMonths: 2,
+        minMonths: 6,
+        carryMonths: 30, // the most an army takes, soldiers' packs and baggage wagons together
+        maxReachTiles: 60, // a town further than this from every town of the nation's own is out of reach of its supply wagons: no war on it
+        homeReserveMonths: 3, // a town keeps this many months of food for its own people when its levy packs
+      },
+      // A hungry army on the march turns aside to strip an enemy village near its road.
+      foodRaid: {
+        belowShare: 0.5, // the host has less than this share of the food it still needs...
+        tiles: 15, // ...and an unwalled enemy village is this close
+        share: 0.3, // this share of the host goes
+        minSoldiers: 6,
+        takeShare: 0.7, // and carries off this share of its food
+        everyMonths: 4, // no new raid before this many months pass
+      },
       hungryHp: 1, // a starving soldier weakens this much each month
       hungryDesert: 0.08, // and may slip away home
     },
@@ -1319,9 +1355,9 @@ export const CONFIG = {
     seaFactor: 1.5, // passage over the sea counts the road this much longer
     maxCoins: 40,
     keepTreasury: 80, // no spies sent if it would leave less than this in the treasury
-    perYear: 2, // at most this many missions a year
     sendChance: { default: 0.6, wise: 0.9, cruel: 0.7, brave: 0.6, kind: 0.4, foolish: 0.25 } as Record<string, number>,
     tilesPerMonth: 6, // how fast a spy travels
+    sight: 6, // a spy on the road sees this far round them (and finds towns the fog hid)
     staleYears: 4, // reports older than this are not trusted, and a new spy is sent
     surveyTiles: 14, // a spy reports on the towns of that people within this distance of where they went
     noise: 0.15, // reports are off by up to this share either way
@@ -1331,6 +1367,77 @@ export const CONFIG = {
     caughtWise: 0.1, // a wise ruler keeps a closer watch
     hangedChance: 0.6, // (for the Chronicle: hanged, or sent home in disgrace)
     grudgeYears: 6, // a people that caught a spy is quicker to war on the spy's people for this long
+    // Every spy already out (on the road, or at work stirring up a town) makes the next one dearer:
+    // good agents are few, and the more a ruler hires the more they ask.
+    extraSpyCost: 0.35, // each spy out adds this share to the next one's price
+    maxOut: 8, // (a hard ceiling, for safety: costs have long since made more unaffordable)
+    // Agitators: spies sent to live in an enemy town and stir up its people against their rulers.
+    agitate: {
+      coins: 30, // on top of the usual mission price: bribes, drink and pamphlets for months
+      months: 36, // how long they stay at most before coming home
+      caughtPerMonth: 0.025, // each month, the chance they are found out (more with secret police)
+      atWarChance: 0.5, // a ruler at war (or with a grudge) sends one into an enemy town this often a year...
+      peaceChance: 0.1, // ...and in peace this often (cruel rulers twice as often, kind ones never)
+      unrestFrom: 25, // only into a town this ripe for trouble: unrest, plus mood below 50, plus loyalty below 40
+    },
+  },
+
+  // Unrest: what an unhappy or disloyal town does about it (see unrest.ts).
+  unrest: {
+    moodBelow: 40, // misery stirs unrest: per month, per point of mood below this...
+    perMoodPoint: 0.12,
+    loyaltyBelow: 35, // ...and disloyalty, per point of loyalty below this...
+    perLoyaltyPoint: 0.08,
+    perAgitator: 1.2, // ...and each foreign agitator at work in the town
+    calm: 0.5, // it settles by this much a month on its own...
+    happyAbove: 55, // ...and faster in good times: per point of mood above this...
+    perHappyPoint: 0.06,
+    perGuard: 0.08, // ...and with soldiers on guard in the town, each...
+    guardCalmMax: 1.2, // ...up to this
+    holdBackPerPoint: 0.004, // a restless town holds back this share of taxes and men per point of unrest...
+    maxHoldBack: 0.4, // ...up to this
+    agitatorMood: 3, // mood lost to each agitator's rumours...
+    agitatorMoodMax: 8, // ...up to this
+    agitatorCaughtMax: 0.15, // the most chance a month an agitator is found out, however many secret police
+    minPeople: 30, // smaller places don't riot or rise
+    riotFrom: 50, // past this a town may riot, each month...
+    riotChance: 0.03,
+    riotChanceMore: 0.12, // ...more the angrier it is
+    riotKilled: 0.01, // up to about twice this share of the people killed
+    riotFoodLost: 0.15,
+    riotHousesBurned: 0.05,
+    riotRelief: 12, // a riot lets off steam
+    riseFrom: 75, // past this a town (not the capital) may rise up, each month...
+    riseChance: 0.05,
+    agitatedRise: 1.5, // ...more often with foreign agents egging it on
+    crushedMood: 8, // a town whose rising was crushed is this much gloomier...
+    rising: {
+      share: 0.12, // rebels: this share of the people, times 0.5 + unrest/100
+      armouryShare: 0.4, // they seize this share of what the town's levy would be armed with
+      perAgitator: 0.15, // foreign agents bring money and arms: this much stronger each
+      governorBonus: 0.3, // a governor leading them makes them this much stronger
+      governorJoinsBelow: 30, // a governor joins a rising (and leads the new nation) in a town this disloyal
+      garrisonTiles: 5, // the crown's soldiers this close fight for it
+      watchShare: 0.5, // the town watch: this share of a levy, times loyalty/100
+      keepWorth: 15,
+      policeWorth: 4, // per level of the secret police house
+      winnerLoss: 0.2, // share of the winning side killed
+      loserLoss: 0.6, // share of the losing side killed
+      housesBurned: 0.08,
+      afterWin: 20, // unrest in the town once it is free
+      afterCrushed: 30,
+      crushedYears: 5, // ...for this long
+      crushedLoyalty: 8,
+    },
+    police: {
+      maxLevel: 3,
+      coinsPerLevel: 8, // a year, from the treasury, per level of each town's secret police house
+      catchPerLevel: 0.05, // added to the chance a spy is caught in the town, per level...
+      spyCaughtMax: 0.45, // ...but no spy is ever caught more often than this: most still get away
+      agitatorCatchPerLevel: 0.03, // added to an agitator's monthly chance of being found out
+      calmPerLevel: 0.5, // unrest calmed a month, per level
+      moodPerLevel: 2, // mood lost to the fear of informers, per level
+    },
   },
 
   // Outlaws who take over an empty town: a lawless town, shunned until it proves itself.

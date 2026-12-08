@@ -19,7 +19,7 @@ export type TechId =
   | 'masonry' | 'stoneWalls' | 'castles'
   | 'mining' | 'bronze' | 'iron' | 'steel' | 'currency'
   | 'fishing' | 'shipbuilding' | 'navigation'
-  | 'faith' | 'medicine' | 'writing';
+  | 'faith' | 'medicine' | 'writing' | 'secretPolice';
 
 export type Age = 0 | 1 | 2 | 3;
 export const AGE_NAMES = ['Stone Age', 'Bronze Age', 'Iron Age', 'Medieval Age'];
@@ -64,6 +64,7 @@ export const TECHS: Tech[] = [
   { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
   { id: 'crossbows', name: 'Crossbows', age: 2, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
   { id: 'chivalry', name: 'Chivalry', age: 2, lane: 'war', needs: ['horseback'], gives: 'knights' },
+  { id: 'secretPolice', name: 'Secret Police', age: 2, lane: 'wealth', needs: ['writing'], gives: 'secret police houses that catch spies and agitators and keep order, for coin and fear' },
   { id: 'navigation', name: 'Navigation', age: 3, lane: 'sea', needs: ['shipbuilding'], gives: 'trade ships' },
 ];
 
@@ -322,9 +323,11 @@ export class TechSystem {
       const horses = (id === 'husbandry' || id === 'horseback' || id === 'chivalry') && this.sim.villagesOf(civ.id).some((v) => v.store.horses >= 1) ? CONFIG.tech.horseInterest : 0;
       // A people with walled neighbours wants engines to break them: catapults draw it, the more so against stone.
       const walls = id === 'siegeEngines' ? this.wallsNear(civ.id) : 0;
+      // A people whose towns are full of foreign spies, or restless, wants a secret police.
+      const spied = id === 'secretPolice' ? Math.min(CONFIG.tech.policeInterestMax, this.sim.spies.caughtIn(civ.id) * CONFIG.tech.policeInterestPerSpy + this.sim.villagesOf(civ.id).filter((v) => this.sim.unrest.of(v) > 40).length * CONFIG.tech.policeInterestPerSpy) : 0;
       // A coastal people that has seen foreign warships wants ships of its own.
       const fleets = shore && t.lane === 'sea' && this.sim.war.navy.ships.some((s) => s.civId !== civ.id && s.kind === 'warship') ? CONFIG.tech.fleetInterest : 0;
-      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) + horses + walls + fleets - this.cost(id) / 10 + this.rng.next() * 8;
+      const score = (want.has(t.lane) ? 100 : shore && t.lane === 'sea' ? CONFIG.tech.coastSeaInterest : 0) + horses + walls + fleets + spied - this.cost(id) / 10 + this.rng.next() * 8;
       if (score > bestScore) {
         bestScore = score;
         best = id;

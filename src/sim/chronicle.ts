@@ -190,6 +190,18 @@ export class Chronicle {
         case 'governorLeads':
           this.add(year, e.kind, `${full(e.governor)}, governor of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
           break;
+        case 'riot':
+          this.add(year, e.kind, `${e.agitated ? 'Stirred up by foreign agents, the' : 'The'} people of ${e.villageName} rioted against ${e.civName}: they broke open the granary${e.food ? `, carried off ${e.food} loads of grain` : ''} and set houses alight. ${e.killed === 1 ? 'One person was' : `${e.killed} people were`} killed.`);
+          break;
+        case 'uprising':
+          if (e.won)
+            this.add(year, e.kind, `${e.governor ? `${full(e.governor)}, governor of ${e.villageName}, led the town in revolt` : `${e.villageName} rose up against ${e.civName}`}${e.agitated ? ', egged on by foreign agents' : ''}. ${e.rebels} townsfolk with pitchforks and seized spears fought ${e.soldiers ? `the ${e.soldiers} soldiers in the town` : 'the town watch'} and won${e.soldiersDead ? `: ${e.soldiersDead} soldiers lay dead` : ''}. The town threw off the crown.`);
+          else
+            this.add(year, e.kind, `${e.villageName} rose up against ${e.civName}${e.agitated ? ', egged on by foreign agents' : ''}, but ${e.soldiers ? `the ${e.soldiers} soldiers in the town` : 'the town watch'} put the rising down. ${e.rebelsDead} townsfolk were killed${e.soldiersDead ? `, and ${e.soldiersDead} soldiers` : ''}. The town will not soon forget it.`);
+          break;
+        case 'agitatorCaught':
+          this.add(year, e.kind, `After ${e.months} months stirring up the people of ${e.villageName}, an agent of ${e.spyCiv} was unmasked${e.police ? ' by the secret police' : ''} and hanged.`);
+          break;
         case 'spyCaught':
           this.add(year, e.kind, e.hanged
             ? `A spy of ${e.spyCiv} was caught counting the soldiers of ${e.villageName}. ${e.hostChief} of ${e.hostCiv} had them hanged at the gate, and will not soon forget it.`
@@ -211,7 +223,7 @@ export class Chronicle {
           this.add(year, e.kind, `With too few soldiers to hold it, ${e.count} townsfolk of ${e.villageName} took up pitchforks and axes to defend their homes.`);
           break;
         case 'townFire': {
-          const how = e.cause === 'war' ? 'Soldiers set the roofs alight, and the fire' : e.cause === 'lightning' ? 'Lightning set a roof alight, and the fire' : 'A spark from a hearth caught the thatch, and the fire';
+          const how = e.cause === 'war' ? 'Soldiers set the roofs alight, and the fire' : e.cause === 'riot' ? 'Rioters set the roofs alight, and the fire' : e.cause === 'lightning' ? 'Lightning set a roof alight, and the fire' : 'A spark from a hearth caught the thatch, and the fire';
           this.add(year, e.kind, `${how} spread through ${e.villageName}: ${e.houses} houses burned${e.lost ? `, ${e.lost} of them to the ground` : ''}, before the people beat it out${e.months > 1 ? ` after ${e.months} months` : ''}.${e.firefightersDied ? ` ${e.firefightersDied === 1 ? 'One of those carrying water was' : `${e.firefightersDied} of those carrying water were`} killed fighting it.` : ''}`);
           break;
         }
@@ -231,6 +243,9 @@ export class Chronicle {
           break;
         case 'seaBattle':
           this.add(year, e.kind, `The ships of ${e.attacker} and ${e.defender} met off ${e.placeName}, and fought at sea with arrows and boarding hooks.`);
+          break;
+        case 'foodRaid':
+          this.add(year, e.kind, `Short of food on the road to ${e.target}, ${e.soldiers} soldiers of ${e.civName} turned aside and sacked ${e.villageName}, carrying off ${e.food} loads of grain${e.killed ? ` and leaving ${e.killed} dead` : ''}.`);
           break;
         case 'pillaged':
           this.add(year, e.kind, `Hungry soldiers of ${e.civName} stripped the farms and stores of ${e.villageName}.`);

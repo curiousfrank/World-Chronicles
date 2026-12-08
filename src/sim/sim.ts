@@ -30,6 +30,7 @@ import { SeasonSystem } from './seasons';
 import { GovernorSystem } from './governors';
 import { BuildingSystem } from './buildings';
 import { SpySystem } from './spies';
+import { UnrestSystem } from './unrest';
 import { TechSystem, type TechId } from './tech';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
@@ -167,6 +168,8 @@ export interface Village {
   store: Store;
   /** Share of its people with wool for clothes this month (0 to 1). */
   clothed: number;
+  /** What moved this village's mood last month, for the panel: reason and points. */
+  moodWhy?: [string, number][];
   /** Share of its outside workers hiding from a battle nearby (0 to 1). */
   alarm: number;
   /** Coins in the village purse. */
@@ -262,6 +265,9 @@ export type SimEvent =
   | { kind: 'governorLeads'; tick: number; civName: string; governor: CharSnap; villageName: string }
   | { kind: 'banditNews'; tick: number; text: string }
   | { kind: 'roadNews'; tick: number; text: string }
+  | { kind: 'riot'; tick: number; villageName: string; civName: string; killed: number; food: number; agitated: boolean }
+  | { kind: 'uprising'; tick: number; villageName: string; civName: string; rebels: number; soldiers: number; won: boolean; rebelsDead: number; soldiersDead: number; agitated: boolean; governor: CharSnap | null }
+  | { kind: 'agitatorCaught'; tick: number; spyCiv: string; villageName: string; months: number; police: boolean }
   | { kind: 'spyCaught'; tick: number; spyCiv: string; hostCiv: string; villageName: string; hostChief: string; hanged: boolean }
   | { kind: 'ransomPaid'; tick: number; payer: string; holder: string; who: CharSnap | null; count: number; coins: number }
   | { kind: 'heroTaken'; tick: number; civName: string; captor: string; who: CharSnap; placeName: string }
@@ -272,6 +278,7 @@ export type SimEvent =
   | { kind: 'shipSunk'; tick: number; civName: string; kind2: 'transport' | 'warship'; drowned: number }
   | { kind: 'seaBattle'; tick: number; attacker: string; defender: string; placeName: string }
   | { kind: 'pillaged'; tick: number; civName: string; villageName: string }
+  | { kind: 'foodRaid'; tick: number; civName: string; villageName: string; food: number; soldiers: number; killed: number; target: string }
   | { kind: 'armyHungry'; tick: number; civName: string }
   | { kind: 'generalSeasoned'; tick: number; civName: string; general: CharSnap; rank: number }
   | { kind: 'villageRaided'; tick: number; villageName: string; raider: string; victim: string; killed: number; loot: number }
@@ -301,6 +308,7 @@ export class Sim {
   readonly chronicle: Chronicle;
   readonly war: WarSystem;
   readonly spies: SpySystem;
+  readonly unrest: UnrestSystem;
   readonly fire: FireSystem;
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
@@ -426,6 +434,7 @@ export class Sim {
     for (const v of this.villages) eyes.push({ civId: v.civId, x: v.x, y: v.y, r: v.claimRadius + s.townSight, how: 'herders' });
     for (const o of this.outposts.outposts) eyes.push({ civId: o.civId, x: o.x, y: o.y, r: s.campSight, how: 'woodcutters' });
     for (const sc of this.outposts.scouts) eyes.push({ civId: sc.civId, x: sc.x, y: sc.y, r: s.scoutSight, how: 'scouts' });
+    for (const sp of this.spies.missions) eyes.push({ civId: sp.civId, x: sp.x, y: sp.y, r: CONFIG.spies.sight, how: 'spies' });
     for (const c of this.trade.caravans) eyes.push({ civId: c.civId, x: c.x, y: c.y, r: s.travellerSight, how: 'traders' });
     for (const b of this.bands) if (b.civId !== null) eyes.push({ civId: b.civId, x: b.x, y: b.y, r: s.travellerSight, how: 'settlers' });
     for (const so of this.war.soldiers) eyes.push({ civId: so.civId, x: so.x, y: so.y, r: s.soldierSight, how: 'soldiers' });
@@ -460,6 +469,7 @@ export class Sim {
     this.chronicle = new Chronicle(seed);
     this.war = new WarSystem(this);
     this.spies = new SpySystem(this);
+    this.unrest = new UnrestSystem(this);
     this.forts = new FortSystem(this);
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
@@ -588,6 +598,7 @@ export class Sim {
     this.outposts.monthly();
     if (this.tick % CONFIG.discovery.everyMonths === 0) this.lookAround();
     this.spies.monthly();
+    this.unrest.monthly();
     this.war.monthly();
     this.trade.monthly();
     this.bandits.monthly();
@@ -606,6 +617,7 @@ export class Sim {
       this.yearlyCharacters();
       this.governors.yearly();
       this.loyalty.yearly();
+      this.unrest.yearly();
       this.migrate();
       this.leaveCrowdedTowns();
       this.abandonHardTowns();
@@ -1005,6 +1017,17 @@ export class Sim {
   }
 
   /** People out in the boats: as many as the grounds keep busy, up to a share of the town's hands. */
+  /** How many kinds of food a town eats: grain from fields, fish, milk and meat from its herds, fruit. */
+  foodSources(v: Village): number {
+    let n = 0;
+    if (this.buildings.has(v, 'fields')) n++;
+    if (this.fishersOf(v) > 0) n++;
+    if (this.animals.tamedOf(v).some((h) => h.kind === 'cattle' || h.kind === 'sheep')) n++;
+    if (this.buildings.has(v, 'orchard')) n++;
+    if (this.buildings.has(v, 'smokehouse') || this.animals.hunt(v).hunters > 0) n++;
+    return n;
+  }
+
   fishersOf(v: Village): number {
     // Only where the fish are: the shoals in its grounds.
     const g = this.fish.shoalsIn(v).length;
@@ -1295,39 +1318,63 @@ export class Sim {
 
     // Mood drifts toward a target set by food, recent deaths and the chief.
     const m = CONFIG.mood;
-    const perPerson = v.population > 0 ? v.surplus / (v.population * e.foodEatenPerPerson) : 0;
+    const why: [string, number][] = [];
     let target = m.base;
-    target += perPerson >= 0 ? Math.min(m.surplusBonusMax, perPerson * 100) : -Math.min(m.shortageMax, -perPerson * 100);
-    if (v.food <= 0 && v.surplus < 0) target -= m.shortageMax / 2;
-    target -= (v.deathsThisYear / Math.max(1, v.population)) * m.deathPenaltyPerShare;
+    const add = (reason: string, n: number) => {
+      if (Math.abs(n) < 0.05) return;
+      target += n;
+      why.push([reason, n]);
+    };
+    const perPerson = v.population > 0 ? v.surplus / (v.population * e.foodEatenPerPerson) : 0;
+    add(perPerson >= 0 ? 'food to spare' : 'short of food', perPerson >= 0 ? Math.min(m.surplusBonusMax, perPerson * 100) : -Math.min(m.shortageMax, -perPerson * 100));
+    if (v.food <= 0 && v.surplus < 0) add('stores empty', -m.shortageMax / 2);
+    add('deaths this year', -(v.deathsThisYear / Math.max(1, v.population)) * m.deathPenaltyPerShare);
     const chief = this.chiefOf(v);
-    if (chief) target += CONFIG.traits[chief.trait].moodBonus;
+    if (chief) add(`a ${chief.trait} ruler`, CONFIG.traits[chief.trait].moodBonus);
     // The royal keep in the capital is a point of pride.
-    target += CONFIG.keep.mood[v.keepLevel] ?? 0;
+    add('the royal keep', CONFIG.keep.mood[v.keepLevel] ?? 0);
     // Chapels and churches, gardens and fountains, feasts and ale.
-    target += this.buildings.mood(v);
-    if (this.plagueIn(v)) target -= CONFIG.works.plagueMood;
-    target += this.notables.mood(v) - this.seasons.coldMood(v);
-    if (this.trade.crossroads.has(v.id)) target += CONFIG.trade.crossroadsMood;
-    target += this.heroEffects(v.civId).mood;
-    target += this.governors.effect(v).mood;
+    add('chapels, gardens, feasts', this.buildings.mood(v));
+    if (this.plagueIn(v)) add('plague', -CONFIG.works.plagueMood);
+    add('notable folk', this.notables.mood(v));
+    add('cold', -this.seasons.coldMood(v));
+    if (this.trade.crossroads.has(v.id)) add('a busy crossroads', CONFIG.trade.crossroadsMood);
+    add('heroes', this.heroEffects(v.civId).mood);
+    add('the governor', this.governors.effect(v).mood);
     // Money in hand makes for good times: coins per person (the capital also has the treasury).
     const civOf = this.civ(v.civId);
     const wealth = v.coins + (civOf?.capitalId === v.id ? civOf.treasury : 0);
-    target += Math.min(m.wealthMoodMax, (wealth / Math.max(1, v.population)) * m.wealthMoodPerCoin);
+    add('coin in hand', Math.min(m.wealthMoodMax, (wealth / Math.max(1, v.population)) * m.wealthMoodPerCoin));
+    // Sons and husbands taken for the wars.
+    add('men away at war', -Math.min(m.levyMax, this.loyalty.leviedShare(v) * m.perLevyShare));
+    // An enemy army at the gates; a town looted or sacked lately.
+    if (this.war.campedBefore(v)) add('under siege', -m.siege);
+    const lootedAt = this.looted.get(v.id);
+    if (lootedAt !== undefined && this.tick - lootedAt < m.lootedMonths) add('looted lately', -m.looted * (1 - (this.tick - lootedAt) / m.lootedMonths));
+    // Conquered people chafe under foreign rule until they get used to it.
+    add('foreign rule', -this.loyalty.foreignness(v) * m.foreign);
+    // A varied table: grain, fish, milk and meat, fruit.
+    add('a varied table', Math.min(m.varietyMax, Math.max(0, this.foodSources(v) - 1) * m.perFoodSource));
+    // Spies and secret police: rumours spread by foreign agents, and the fear of informers.
+    add('agitators', -this.unrest.agitatorMood(v));
+    add('fear of the secret police', -this.unrest.policeMood(v));
     // Wool from the pastures (or bought from traders) is spun into clothes; people dressed warm are happier.
     // Woven cloth wears longer than homespun.
     const woolNeed = (v.population * CONFIG.animals.woolWornPerPerson * (1 - CONFIG.works.weaverWool * Math.min(1, this.buildings.gain(v, 'weaver')))) / CONFIG.time.ticksPerYear;
     const woolUsed = Math.min(v.store.wool, woolNeed);
     v.store.wool -= woolUsed;
     v.clothed = woolNeed > 0 ? woolUsed / woolNeed : 0;
-    target += CONFIG.animals.clothedMood * v.clothed;
+    add('warm clothes', CONFIG.animals.clothedMood * v.clothed);
     // Too many people for the huts: families crammed together, some sleeping out.
     const over = v.population / Math.max(1, this.housing(v)) - 1;
-    if (over > 0) target -= Math.min(CONFIG.migration.crowdMoodMax, over * CONFIG.migration.crowdMoodPerShare);
+    if (over > 0) add('crowded houses', -Math.min(CONFIG.migration.crowdMoodMax, over * CONFIG.migration.crowdMoodPerShare));
     // Heavy taxes sour people; light ones please them a little.
     const civ = this.civ(v.civId);
-    if (civ) target -= (this.trade.taxRate(civ) - CONFIG.trade.taxRate) * CONFIG.trade.taxMoodPerShare;
+    if (civ) {
+      const t = (this.trade.taxRate(civ) - CONFIG.trade.taxRate) * CONFIG.trade.taxMoodPerShare;
+      add(t > 0 ? 'heavy taxes' : 'light taxes', -t);
+    }
+    v.moodWhy = why;
     target = Math.max(0, Math.min(100, target));
     v.mood += (target - v.mood) * m.changePerMonth;
     v.mood = Math.max(0, Math.min(100, v.mood));
@@ -1354,6 +1401,7 @@ export class Sim {
     this.animals.forgetVillage(v.id);
     this.governors.forgetVillage(v.id);
     this.loyalty.forgetVillage(v.id);
+    this.unrest.forgetVillage(v.id);
     this.buildings.forgetVillage(v.id);
     this.fire.forget(v.id);
     const civ = this.civ(v.civId);
