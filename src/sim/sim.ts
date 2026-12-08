@@ -227,7 +227,7 @@ export type SimEvent =
   | { kind: 'capitalMoved'; tick: number; civName: string; oldName: string; newName: string; chiefName: string }
   | { kind: 'warDeclared'; tick: number; attacker: string; defender: string; attackerChief: CharSnap; defenderChief: CharSnap; target: string; cause: string }
   | { kind: 'battle'; tick: number; attacker: string; defender: string; placeName: string }
-  | { kind: 'villageCaptured'; tick: number; villageName: string; winner: string; loser: string; winnerChief: CharSnap; sacked: number; wasCapital: boolean; terms?: string }
+  | { kind: 'villageCaptured'; tick: number; villageName: string; winner: string; loser: string; winnerChief: CharSnap; sacked: number; wasCapital: boolean; terms?: string; broken?: boolean }
   | { kind: 'warEnded'; tick: number; attacker: string; defender: string; result: string; deadAttackers: number; deadDefenders: number; years: number }
   | { kind: 'chiefRidesOut'; tick: number; civName: string; chief: CharSnap }
   | { kind: 'armyBroke'; tick: number; civName: string; fled: number }

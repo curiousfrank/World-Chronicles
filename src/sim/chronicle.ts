@@ -144,7 +144,7 @@ export class Chronicle {
           this.add(year, e.kind, this.pick(VILLAGE_BURNED, e));
           break;
         case 'villageCaptured':
-          this.add(year, e.kind, e.terms ? `${e.villageName}${e.wasCapital ? `, the seat of ${e.loser}` : ''}, ${e.terms}, opened its gates to ${e.winner} on terms. The town was spared the sack, and its people bowed to ${titled(e.winnerChief)}.` : this.pick(e.wasCapital ? CAPITAL_CAPTURED : VILLAGE_CAPTURED, e));
+          this.add(year, e.kind, e.terms ? `${e.villageName}${e.wasCapital ? `, the seat of ${e.loser}` : ''}, ${e.terms}, opened its gates to ${e.winner} on terms. ${e.broken ? 'The terms were broken: the town was put to the sack.' : `The town was spared the sack, and its people bowed to ${titled(e.winnerChief)}.`}` : this.pick(e.wasCapital ? CAPITAL_CAPTURED : VILLAGE_CAPTURED, e));
           break;
         case 'warEnded':
           this.add(year, e.kind, warEndedText(e, this.rng));

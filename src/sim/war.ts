@@ -3348,6 +3348,32 @@ export class WarSystem {
   }
 
 
+  /**
+   * Sack a fallen town, or keep it whole? Far-off towns and rich ones are worth more as plunder, above all to
+   * an empty treasury or a cruel ruler; big towns close to home, capitals, and lost towns taken back are
+   * worth more kept.
+   */
+  choosesSack(war: War, v: Village, winner: Civ, terms = false): boolean {
+    const sim = this.sim;
+    const K = CONFIG.war.sackOrKeep;
+    const mine = sim.villagesOf(winner.id).filter((o) => o.id !== v.id);
+    const near = mine.reduce((m, o) => Math.min(m, Math.hypot(o.x - v.x, o.y - v.y)), Infinity);
+    const far = Math.min(1, (Number.isFinite(near) ? near : CONFIG.war.raids.farTiles) / CONFIG.war.raids.farTiles);
+    const P = CONFIG.trade.basePrice;
+    let loot = v.coins + v.food * P.food;
+    for (const [g, n] of Object.entries(v.store)) loot += n * (P[g] ?? 1);
+    const rich = loot / (loot + K.richLoot);
+    const broke = winner.treasury < K.brokeTreasury ? 1 : 0;
+    const big = v.population / (v.population + K.bigTown);
+    const trait = sim.char(winner.chiefId)?.trait ?? 'brave';
+    const loser = sim.civ(war.defenderId);
+    const reclaim = loser?.rebelOf === winner.id;
+    const capital = loser?.capitalId === v.id;
+    let score = K.far * far + K.rich * rich + K.broke * broke - K.big * big + (K.trait[trait] ?? 0) - (capital ? K.capital : 0) - (reclaim ? 10 : 0) - (terms ? K.terms : 0);
+    score += (sim.rng.next() - 0.5) * K.whim;
+    return score > K.above;
+  }
+
   private capture(war: War, v: Village, terms?: string): void {
     const sim = this.sim;
     const winner = sim.civ(war.attackerId);
@@ -3360,9 +3386,14 @@ export class WarSystem {
     }
     // A town that opens its gates on terms is spared the sack and the torch. Otherwise the soldiers
     // go through it house by house, killing, plundering and burning, and haul the plunder home.
-    const sacking = !terms && !!this.sacks.begin(war.id, v, winner.id, false, CONFIG.war.sack.conquestLootShare, this.soldiers);
-    const sacked = terms || sacking ? 0 : Math.floor(v.population * CONFIG.war.sackedShare);
-    if (!terms && !sacking) this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
+    // Taken by storm, the ruler chooses: put it to the sack for the plunder (and lose its houses and
+    // workshops to the torch), or hold the soldiers back and keep it whole, to tax and build on.
+    // A town that opened its gates on terms is usually spared; a greedy or cruel ruler may break their word.
+    const keep = !this.choosesSack(war, v, winner, !!(terms ?? war.yielded));
+    const sacking = !keep && !!this.sacks.begin(war.id, v, winner.id, false, CONFIG.war.sack.conquestLootShare, this.soldiers);
+    const sacked = keep || sacking ? 0 : Math.floor(v.population * CONFIG.war.sackedShare);
+    if (!keep && !sacking) this.burn(v, Math.floor(v.huts * CONFIG.war.burnedOnCapture), war);
+    if (keep && !terms) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${winner.name} took ${v.name} and forbade its soldiers to sack it: the town was kept whole, its stores and workshops now the crown's.` });
     // A timber keep often goes up in flames with the town; the work on a new one is lost.
     v.keepWork = 0;
     if (v.keepLevel === 1 && sim.rng.chance(CONFIG.keep.burnChance)) v.keepLevel = 0;
@@ -3370,7 +3401,7 @@ export class WarSystem {
     v.deathsThisYear += sacked;
     this.siege.delete(v.id);
     const wasCapital = loser.capitalId === v.id;
-    sim.emit({ kind: 'villageCaptured', tick: sim.tick, villageName: v.name, winner: winner.name, loser: loser.name, winnerChief: snap(sim.char(winner.chiefId)), sacked, wasCapital, terms });
+    sim.emit({ kind: 'villageCaptured', tick: sim.tick, villageName: v.name, winner: winner.name, loser: loser.name, winnerChief: snap(sim.char(winner.chiefId)), sacked, wasCapital, terms, broken: !!terms && !keep });
 
     // The village changes hands, and the walls are redrawn around both peoples' towns.
     v.civId = winner.id;

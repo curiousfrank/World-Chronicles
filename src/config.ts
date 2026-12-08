@@ -775,6 +775,21 @@ export const CONFIG = {
       catchTiles: 1.5, // enemies or outlaws this close take a wagon if they outnumber its guards two to one
       weight: { coins: 0.02, food: 0.5, wood: 1, stone: 2, iron: 1.5, steel: 1.5, copper: 1.5, coal: 1, gold: 1, silver: 1, wool: 0.5, leather: 0.5, horses: 3, kit: 2 },
     },
+    // A town taken by storm: sacked or kept whole? Each weighs toward a sack (+) or keeping it (-).
+    sackOrKeep: {
+      far: 1.2, // how far it lies from the victor's own towns (0 next door, 1 at raids.farTiles)
+      rich: 1, // what there is to carry off (0 to 1: richLoot is halfway)
+      richLoot: 800,
+      broke: 0.4, // the victor's treasury is under brokeTreasury
+      brokeTreasury: 300,
+      big: 1.2, // a big town is worth more kept, for its taxes and hands (bigTown people is halfway)
+      bigTown: 150,
+      capital: 0.5, // the enemy's capital is a prize to hold
+      terms: 1, // a town that surrendered on terms: breaking one's word is shameful
+      trait: { cruel: 0.8, foolish: 0.3, brave: 0.1, wise: -0.3, kind: -0.8 } as Record<string, number>,
+      whim: 0.6, // the ruler's mood on the day
+      above: 0.6, // sacked when the weighing comes out above this
+    },
     raids: {
       farTiles: 45, // a town this far from all of a people's own towns is raided, not taken
       smallPeople: 60, // a village smaller than this (not a capital)...
