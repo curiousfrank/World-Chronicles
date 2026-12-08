@@ -56,6 +56,8 @@ export class TradeSystem {
   private lastRobTold = new Map<string, number>();
   /** How worn each tile is by feet and hooves: well-used routes become roads. */
   readonly wear = new Map<number, number>();
+  /** Tiles worn into a dirt road (kept until the wear falls well below what made them one). */
+  readonly worn = new Set<number>();
   /** Goes up when the set of road tiles changes, so drawing knows. */
   roadVersion = 0;
   /** Tiles a road crew has paved with stone: they never grow over. */
@@ -136,7 +138,7 @@ export class TradeSystem {
         const fromPurse = Math.min(Math.max(0, purse), cost);
         v.coins -= fromPurse;
         cost -= fromPurse;
-        if (civ && cost > 0) civ.treasury -= cost;
+        if (civ && cost > 0) civ.treasury = Math.max(0, civ.treasury - cost); // (never below nothing through rounding)
         this.give(v, w, n);
         this.bought.set(w, (this.bought.get(w) ?? 0) + n);
       };
@@ -327,7 +329,7 @@ export class TradeSystem {
     const W = this.sim.world.width;
     const i = Math.floor(y) * W + Math.floor(x);
     if (this.paved.has(i)) return CONFIG.roads.pavedSpeed;
-    if ((this.wear.get(i) ?? 0) >= CONFIG.trade.roadWear) return CONFIG.roads.trackSpeed;
+    if (this.worn.has(i)) return CONFIG.roads.trackSpeed;
     return 1;
   }
 
@@ -358,7 +360,11 @@ export class TradeSystem {
     for (const [i, n] of this.wear) {
       const left = n * (1 - CONFIG.trade.roadFadePerYear);
       if (this.paved.has(i)) continue; // paved roads stay
-      if (n >= CONFIG.trade.roadWear && left < CONFIG.trade.roadWear) this.roadVersion++;
+      // A road, once worn, stays a road until it has grown well over (not the moment traffic dips).
+      if (this.worn.has(i) && left < CONFIG.trade.roadWear * CONFIG.trade.roadKeepShare) {
+        this.worn.delete(i);
+        this.roadVersion++;
+      }
       if (left < 0.5) this.wear.delete(i);
       else this.wear.set(i, left);
     }
@@ -491,7 +497,10 @@ export class TradeSystem {
         const was = this.wear.get(i) ?? 0;
         const now = was + 1;
         this.wear.set(i, now);
-        if (was < CONFIG.trade.roadWear && now >= CONFIG.trade.roadWear) this.roadVersion++;
+        if (now >= CONFIG.trade.roadWear && !this.worn.has(i)) {
+          this.worn.add(i);
+          this.roadVersion++;
+        }
       }
       this.passThrough(c);
       if (end) {
@@ -765,7 +774,7 @@ export class TradeSystem {
 
   /** Is this tile a road: a worn dirt track or a paved one? */
   isRoad(i: number): boolean {
-    return this.paved.has(i) || (this.wear.get(i) ?? 0) >= CONFIG.trade.roadWear;
+    return this.paved.has(i) || this.worn.has(i);
   }
 
   /** Paved road tiles on a village's land. */

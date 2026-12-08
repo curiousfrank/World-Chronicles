@@ -44,6 +44,26 @@ function their(c: CharSnap): string {
 
 type Template<E> = (e: E) => string;
 
+/** Kinds of event the Chronicle always keeps: the turns of history. */
+const MAJOR = new Set([
+  'bandDropped', 'bandJoined', 'bandDiedOut', 'villageFounded', 'colonyFounded', 'bordersMet', 'discovered',
+  'chiefDied', 'famine', 'milestone', 'villageDiedOut', 'civEnded', 'godPower', 'capitalMoved',
+  'warDeclared', 'battle', 'villageCaptured', 'villageBurned', 'villageRaided', 'townStarved', 'warEnded',
+  'heroRises', 'heroFell', 'heroDied', 'heroTaken', 'royalFell',
+  'uprising', 'villageRevolted', 'civilWar', 'fleetSailed', 'seaBattle',
+]);
+/** Road and outlaw news worth keeping: thrones, disasters, ages, conquests. */
+const MAJOR_NEWS = /entered the .* Age|Not content with|slain|taken prisoner|carried off to be ransomed|put them to death|contended for the throne|no heir or hero|first of a new line|true realm|empty ruins of|turned pirate|burned the outlaws' camp|rains failed|were drowned|launched the first warship|the last (soul|\d+ people) of/;
+
+function isMajor(kind: string, text: string): boolean {
+  if (MAJOR.has(kind)) return true;
+  if (kind === 'techLearned') return / entered the /.test(text);
+  if (kind === 'roadNews' || kind === 'banditNews') return MAJOR_NEWS.test(text);
+  if (kind === 'roadNews' && /earth shook/.test(text)) return /died in the ruins/.test(text) || Number(/(\d+) houses/.exec(text)?.[1] ?? 0) >= 15;
+  if (kind === 'townFire') return /to the ground/.test(text) && /(\d+) houses burned/.test(text) && Number(/(\d+) houses burned/.exec(text)![1]) >= 10;
+  return false;
+}
+
 export class Chronicle {
   entries: ChronicleEntry[] = [];
   private rng: Rng;
@@ -57,6 +77,7 @@ export class Chronicle {
   }
 
   private add(year: number, kind: string, text: string): void {
+    if (!isMajor(kind, text)) return;
     this.entries.push({ year, kind, text: `Year ${year}. ${text}` });
     if (this.entries.length > CONFIG.chronicle.maxEntries) this.entries.shift();
   }
@@ -160,7 +181,7 @@ export class Chronicle {
           this.add(year, e.kind, this.pick(BUILDING_BUILT, e));
           break;
         case 'herdTamed':
-          this.add(year, e.kind, `The people of ${e.villageName} fenced a pasture and tamed a herd of ${HERD_WORD[e.animal]}.`);
+          this.add(year, e.kind, e.animal === 'pig' ? `The people of ${e.villageName} began keeping the ${HERD_WORD[e.animal]} of the woods nearby.` : `The people of ${e.villageName} fenced a pasture and tamed the ${HERD_WORD[e.animal]} of the ground nearby.`);
           break;
         case 'traderTurnedBack':
           this.add(year, e.kind, `The soldiers of ${e.besieger} ringed ${e.villageName} and turned back the carts bringing food and goods to its gates.`);
@@ -189,6 +210,17 @@ export class Chronicle {
           break;
         case 'governorLeads':
           this.add(year, e.kind, `${full(e.governor)}, governor of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
+          break;
+        case 'strongholdBuilt':
+          this.add(year, e.kind, e.supply
+            ? `${e.civName} raised a fort out from ${e.from} on the road toward ${e.toward}, and stocked it with grain for the armies to come.`
+            : `${e.civName} raised a watch fort out from ${e.from}, looking toward ${e.toward}.`);
+          break;
+        case 'strongholdFell':
+          this.add(year, e.kind, `Soldiers of ${e.enemy} stormed a frontier fort of ${e.civName}${e.garrison ? `, cut down its ${e.garrison} defenders` : ''} and burned it.`);
+          break;
+        case 'strongholdSpotted':
+          this.add(year, e.kind, `Lookouts on a fort of ${e.civName} saw ${e.soldiers} soldiers of ${e.enemy} on the march, and riders carried the warning home. The levy was called out.`);
           break;
         case 'riot':
           this.add(year, e.kind, `${e.agitated ? 'Stirred up by foreign agents, the' : 'The'} people of ${e.villageName} rioted against ${e.civName}: they broke open the granary${e.food ? `, carried off ${e.food} loads of grain` : ''} and set houses alight. ${e.killed === 1 ? 'One person was' : `${e.killed} people were`} killed.`);
@@ -523,7 +555,7 @@ const TECH_LEARNED: Template<Ev<'techLearned'>>[] = [
   (e) => `Under ${e.chiefName}, ${e.civName} mastered ${tech(e.tech).name}.`,
   (e) => `${e.civName} discovered ${tech(e.tech).name}, and soon had ${tech(e.tech).gives}.`,
 ];
-const HERD_WORD: Record<string, string> = { deer: 'deer', boar: 'wild boar', cattle: 'wild cattle', horse: 'wild horses', sheep: 'wild sheep' };
+const HERD_WORD: Record<string, string> = { pig: 'forest pigs', cattle: 'wild cattle', horse: 'wild horses', sheep: 'wild sheep' };
 const HUNTED_OUT: Template<Ev<'herdHuntedOut'>>[] = [
   (e) => `The hunters of ${e.villageName} killed the last of the ${HERD_WORD[e.animal]} nearby, and none came back.`,
   (e) => `No more ${HERD_WORD[e.animal]} were seen near ${e.villageName}: they had been hunted out.`,

@@ -199,7 +199,7 @@ export function figureScale(role: Role3D): number {
 }
 
 /**
- * A wild animal: deer, boar, cattle, horse or sheep. s is its height at the
+ * An animal of the grounds: pig, cattle, horse or sheep. s is its height at the
  * shoulder-ish; front faces +z. Grazing lowers the head.
  */
 export function addAnimal(b: CubeBatch, x: number, y: number, z: number, yaw: number, s: number, kind: string, phase: number, moving: boolean, grazing: boolean, seed: number): void {
@@ -221,31 +221,12 @@ export function addAnimal(b: CubeBatch, x: number, y: number, z: number, yaw: nu
   };
   const odd = seed % 3;
   switch (kind) {
-    case 'deer': {
-      const hide = rgb(odd ? '#a0673a' : '#8f5a32');
-      legs(0.08, 0.2, -0.2, 0.42, 0.05, rgb('#6b4423'));
-      P(0, 0.5, 0, 0.2, 0.18, 0.5, hide);
-      P(0, 0.48, -0.26, 0.08, 0.08, 0.04, rgb('#f4efe2'));
-      P(0, 0.6, 0.24, 0.1, 0.18, 0.1, hide);
-      const [hy, hz] = head(0.72, 0.32, 0.11, 0.11, 0.18, hide);
-      P(0, hy - 0.02, hz + 0.1, 0.06, 0.05, 0.04, rgb('#2a1c12'));
-      // Stags carry antlers.
-      if (odd === 0) {
-        P(-0.06, hy + 0.12, hz - 0.03, 0.02, 0.16, 0.02, rgb('#d9c49a'));
-        P(0.06, hy + 0.12, hz - 0.03, 0.02, 0.16, 0.02, rgb('#d9c49a'));
-        P(-0.1, hy + 0.18, hz - 0.03, 0.08, 0.02, 0.02, rgb('#d9c49a'));
-        P(0.1, hy + 0.18, hz - 0.03, 0.08, 0.02, 0.02, rgb('#d9c49a'));
-      } else {
-        P(-0.06, hy + 0.07, hz - 0.04, 0.03, 0.06, 0.02, hide);
-        P(0.06, hy + 0.07, hz - 0.04, 0.03, 0.06, 0.02, hide);
-      }
-      break;
-    }
-    case 'boar': {
-      const hide = rgb(odd ? '#4a3a30' : '#5a463a');
-      legs(0.08, 0.15, -0.15, 0.16, 0.06, rgb('#2e241e'));
+    case 'pig': {
+      // Old forest pigs: bristly, some pink, some dark, some spotted.
+      const hide = rgb(odd === 0 ? '#e0a090' : odd === 1 ? '#5a463a' : '#d89484');
+      legs(0.08, 0.15, -0.15, 0.16, 0.06, odd === 1 ? rgb('#2e241e') : rgb('#b87a6c'));
       P(0, 0.26, 0, 0.24, 0.22, 0.44, hide);
-      P(0, 0.38, -0.02, 0.06, 0.04, 0.36, rgb('#2e241e'));
+      if (odd === 2) P(0.06, 0.3, 0.04, 0.12, 0.12, 0.14, rgb('#3a2a24'));
       const [hy, hz] = head(0.26, 0.27, 0.16, 0.15, 0.16, hide);
       P(0, hy - 0.02, hz + 0.1, 0.08, 0.07, 0.04, rgb('#c99a8a'));
       P(-0.06, hy - 0.05, hz + 0.08, 0.02, 0.05, 0.02, rgb('#f4efe2'));

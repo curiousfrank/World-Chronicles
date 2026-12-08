@@ -1,6 +1,7 @@
 // The simulation: everything that changes over time.
 // Pure logic: no drawing, no browser code. One tick = one in-game month.
 
+import type { CommandTraitId } from './command';
 import { CONFIG } from '../config';
 import { householdSize, houseTiles, townLots, townSpread } from './town';
 import { fieldStillGood, fieldTiles, newFieldTile, newPenTile, penStillGood } from './sites';
@@ -31,6 +32,7 @@ import { GovernorSystem } from './governors';
 import { BuildingSystem } from './buildings';
 import { SpySystem } from './spies';
 import { UnrestSystem } from './unrest';
+import { StrongholdSystem } from './strongholds';
 import { TechSystem, type TechId } from './tech';
 import { ResourceSystem, emptyStore, type Ore, type Store } from './resources';
 
@@ -65,6 +67,8 @@ export interface Character {
   renown?: number;
   /** Generals: experience of leading armies in battle. */
   xp?: number;
+  /** Generals: what kind of commander they are (gifts and failings in the field). */
+  command?: CommandTraitId[];
   /** Held captive (by outlaws, or by an enemy in war) until ransomed. */
   captive?: boolean;
   /** A governor's favour with the crown, won by royal visits: adds to the town's loyalty. */
@@ -107,6 +111,10 @@ export interface Civ {
   villagesFounded: number;
   /** Living heroes of this people. */
   heroIds: number[];
+  /** Enemy soldiers its soldiers (and towers) have killed, and its own soldiers lost: in battle, and to hunger or anything else. */
+  kills?: number;
+  lostInBattle?: number;
+  lostOther?: number;
   /** The throne is empty until this tick (no heir or hero was left to take it). */
   interregnumUntil?: number;
   /** Coins in the nation's treasury at the capital, filled by taxes. */
@@ -265,6 +273,9 @@ export type SimEvent =
   | { kind: 'governorLeads'; tick: number; civName: string; governor: CharSnap; villageName: string }
   | { kind: 'banditNews'; tick: number; text: string }
   | { kind: 'roadNews'; tick: number; text: string }
+  | { kind: 'strongholdBuilt'; tick: number; civName: string; from: string; toward: string; supply: boolean }
+  | { kind: 'strongholdFell'; tick: number; civName: string; enemy: string; garrison: number }
+  | { kind: 'strongholdSpotted'; tick: number; civName: string; enemy: string; soldiers: number }
   | { kind: 'riot'; tick: number; villageName: string; civName: string; killed: number; food: number; agitated: boolean }
   | { kind: 'uprising'; tick: number; villageName: string; civName: string; rebels: number; soldiers: number; won: boolean; rebelsDead: number; soldiersDead: number; agitated: boolean; governor: CharSnap | null }
   | { kind: 'agitatorCaught'; tick: number; spyCiv: string; villageName: string; months: number; police: boolean }
@@ -309,6 +320,7 @@ export class Sim {
   readonly war: WarSystem;
   readonly spies: SpySystem;
   readonly unrest: UnrestSystem;
+  readonly strongholds: StrongholdSystem;
   readonly fire: FireSystem;
   readonly bandits: BanditSystem;
   readonly patrols: PatrolSystem;
@@ -363,6 +375,8 @@ export class Sim {
       const o = this.owner[i];
       if (o !== 0 && civOf.get(o) !== civId) d[i] = 0;
     }
+    // Other peoples' frontier forts hold the land round them as a border would.
+    for (const f of this.strongholds.heldBy()) if (f.civId !== civId) d[f.y * W + f.x] = 0;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       const i = y * W + x;
       let m = d[i];
@@ -434,6 +448,7 @@ export class Sim {
     for (const v of this.villages) eyes.push({ civId: v.civId, x: v.x, y: v.y, r: v.claimRadius + s.townSight, how: 'herders' });
     for (const o of this.outposts.outposts) eyes.push({ civId: o.civId, x: o.x, y: o.y, r: s.campSight, how: 'woodcutters' });
     for (const sc of this.outposts.scouts) eyes.push({ civId: sc.civId, x: sc.x, y: sc.y, r: s.scoutSight, how: 'scouts' });
+    for (const f of this.strongholds.forts) if (f.built >= 1) eyes.push({ civId: f.civId, x: f.x, y: f.y, r: CONFIG.strongholds.sight, how: 'lookouts' });
     for (const sp of this.spies.missions) eyes.push({ civId: sp.civId, x: sp.x, y: sp.y, r: CONFIG.spies.sight, how: 'spies' });
     for (const c of this.trade.caravans) eyes.push({ civId: c.civId, x: c.x, y: c.y, r: s.travellerSight, how: 'traders' });
     for (const b of this.bands) if (b.civId !== null) eyes.push({ civId: b.civId, x: b.x, y: b.y, r: s.travellerSight, how: 'settlers' });
@@ -470,6 +485,7 @@ export class Sim {
     this.war = new WarSystem(this);
     this.spies = new SpySystem(this);
     this.unrest = new UnrestSystem(this);
+    this.strongholds = new StrongholdSystem(this);
     this.forts = new FortSystem(this);
     this.droughtUntil = new Int32Array(this.world.width * this.world.height);
     this.owner = new Int32Array(this.world.width * this.world.height);
@@ -599,6 +615,7 @@ export class Sim {
     if (this.tick % CONFIG.discovery.everyMonths === 0) this.lookAround();
     this.spies.monthly();
     this.unrest.monthly();
+    this.strongholds.monthly();
     this.war.monthly();
     this.trade.monthly();
     this.bandits.monthly();
@@ -618,6 +635,7 @@ export class Sim {
       this.governors.yearly();
       this.loyalty.yearly();
       this.unrest.yearly();
+      this.strongholds.yearly();
       this.migrate();
       this.leaveCrowdedTowns();
       this.abandonHardTowns();
@@ -1024,8 +1042,13 @@ export class Sim {
     if (this.fishersOf(v) > 0) n++;
     if (this.animals.tamedOf(v).some((h) => h.kind === 'cattle' || h.kind === 'sheep')) n++;
     if (this.buildings.has(v, 'orchard')) n++;
-    if (this.buildings.has(v, 'smokehouse') || this.animals.hunt(v).hunters > 0) n++;
+    if (this.buildings.has(v, 'smokehouse') || this.animals.tamedOf(v).some((h) => h.kind === 'pig')) n++;
     return n;
+  }
+
+  /** Share of the wild land's worth a town's foragers gather: more in the first age. */
+  forageShare(v: Village): number {
+    return this.tech.age(v.civId) === 0 ? CONFIG.farms.forageShareFirstAge : CONFIG.farms.forageShare;
   }
 
   fishersOf(v: Village): number {
@@ -1066,7 +1089,7 @@ export class Sim {
     const b = CONFIG.buildings;
     // Fields (Farming) and a windmill (Milling) get more out of the land.
     // Iron (or bronze) ploughshares and sickles help too, at a fifth of what they do for woodcutters and miners.
-    const farming = (1 + t.farmingBonus * this.buildings.gain(v, 'fields') + b.windmillBonus * this.buildings.gain(v, 'windmill')) * (1 + (this.resources.toolGain(v) - 1) * 0.2);
+    const farming = (1 + t.farmingBonus * this.buildings.gain(v, 'fields') + b.windmillBonus * this.buildings.gain(v, 'windmill') + (this.animals.ploughs(v) ? CONFIG.animals.heavyPloughBonus : 0)) * (1 + (this.resources.toolGain(v) - 1) * 0.2);
     // Fields and gathering, plus what the hunters and fishers bring in.
     // Boats from a shipyard fish further out, and bring in more.
     const yard = this.buildings.gain(v, 'shipyard');
@@ -1088,7 +1111,7 @@ export class Sim {
     const spent = v.population * e.foodEatenPerPerson * (W.breweryGrain * B.gain(v, 'brewery') + W.festivalFood * B.gain(v, 'festival') + W.fairFood * B.gain(v, 'fair'));
     // Shut in behind the besiegers' lines: no foraging or hunting outside the walls.
     const shut = this.war.cutOff(v) ? 0 : 1;
-    return -spent + (fields + Math.min(v.landFood * CONFIG.farms.forageShare * shut, foragers * e.foodPerWorker)) * factor * farming * out + this.animals.hunt(v).food * out * shut + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) * shut - this.animals.fodder(v);
+    return -spent + (fields + Math.min(v.landFood * this.forageShare(v) * shut, foragers * e.foodPerWorker * (this.tech.age(v.civId) === 0 ? CONFIG.farms.foragerFirstAge : 1))) * factor * farming * out + fish * (1 + CONFIG.works.fishery * this.buildings.gain(v, 'fishery')) * seaOut + this.animals.tameFood(v) * shut - this.animals.fodder(v);
   }
 
   /** Food a year a village's fields give, before bonuses: a set yield per field, less in drought. */
@@ -1111,7 +1134,7 @@ export class Sim {
   private makeFields(v: Village): void {
     const F = CONFIG.farms;
     const e = CONFIG.economy;
-    const need = (v.population * e.foodEatenPerPerson + this.animals.fodder(v)) * F.wantFoodShare - v.landFood * F.forageShare;
+    const need = (v.population * e.foodEatenPerPerson + this.animals.fodder(v)) * F.wantFoodShare - v.landFood * this.forageShare(v);
     // Fields stay where they were made. Only one the houses have spread over (or land lost to a
     // neighbour) is pulled up, and that costs wood and work: moving fields is never cheap.
     v.reach = Math.max(v.reach ?? 0, townSpread(this, v));
@@ -2622,7 +2645,11 @@ export class Sim {
     const near = this.nearestVillage(p.x, p.y);
     if (near && dist(near, p) <= CONFIG.bands.joinVillageRadius * 2) return -Infinity;
     // Mostly food, with a small preference for not walking too far.
-    return this.siteFood(p.x, p.y) - dist(p, start) * 0.3;
+    // A free animal ground nearby is worth good land too.
+    const ground = this.animals.freeGroundsNear(p.x, p.y, CONFIG.bands.foodRadius + 2) * CONFIG.animals.groundWorth;
+    // A fishing bank off the shore is worth a good deal of land.
+    const bank = this.fish.banksNear(p.x, p.y, CONFIG.bands.foodRadius + CONFIG.sea.fishReach) * CONFIG.fish.bankWorth;
+    return this.siteFood(p.x, p.y) + bank + ground - dist(p, start) * 0.3;
   }
 }
 

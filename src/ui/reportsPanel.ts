@@ -41,6 +41,9 @@ interface KRow {
   enemies: string[];
   status: string;
   spies: { sent: number; caught: number; coins: number; out: number; on: string[] };
+  kills: number;
+  lost: number;
+  lostBattle: number;
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -321,6 +324,9 @@ export class ReportsPanel {
           out: sim.spies.missions.filter((m) => m.civId === civ.id).length,
           on: civs.filter((o) => o !== civ && sim.spies.realmIntel(civ.id, o.id)).map((o) => o.name),
         },
+        kills: civ.kills ?? 0,
+        lost: (civ.lostInBattle ?? 0) + (civ.lostOther ?? 0),
+        lostBattle: civ.lostInBattle ?? 0,
         status: sim.isRebel(civ.id) ? 'rebels' : enemies.size ? 'at war' : 'at peace',
       };
     });
@@ -347,6 +353,15 @@ export class ReportsPanel {
         value: (r) => r.soldiers,
         show: (r) => (r.soldiers ? troopBar(r.troops, r.soldiers) : '<span class="rep-dim">-</span>'),
         cellTitle: (r) => TROOP_ORDER.filter((k) => r.troops[k]).map((k) => `${r.troops[k]} ${CONFIG.troops.classes[k]?.name ?? k}`).join(', ') || 'none in the field',
+      },
+      { key: 'kills', head: 'Kills', title: 'Enemy soldiers its soldiers and towers have killed, in all its wars', value: (r) => r.kills, cellTitle: (r) => `${r.kills} enemy soldiers killed` },
+      {
+        key: 'lost',
+        head: 'Troops lost',
+        title: 'Its own soldiers who died in its wars: in battle, or of hunger, cold and the march',
+        value: (r) => r.lost,
+        show: (r) => (r.lost ? `${num(r.lost)}${r.lost - r.lostBattle > 0 ? ` <span class="rep-dim">(${num(r.lost - r.lostBattle)} not in battle)</span>` : ''}` : '<span class="rep-dim">0</span>'),
+        cellTitle: (r) => `${r.lostBattle} killed in battle, ${r.lost - r.lostBattle} of hunger and other causes. Kills to losses: ${r.lost ? (r.kills / r.lost).toFixed(2) : '-'}`,
       },
       { key: 'warships', head: 'Warships', value: (r) => r.warships, cellTitle: (r) => `${r.warships} warships, ${r.transports} transports` },
       { key: 'treasury', head: 'Treasury', title: "Coins in the nation's treasury", value: (r) => r.treasury },

@@ -14,6 +14,7 @@ import { worldOptions, type MapType } from './sim/world';
 import { InfoPanel, type InfoRow } from './ui/infoPanel';
 import { ChroniclePanel } from './ui/chroniclePanel';
 import { ReportsPanel } from './ui/reportsPanel';
+import { commandTrait } from './sim/command';
 import { BattleAlerts } from './ui/battleAlerts';
 import type { Battle } from './render/battles';
 
@@ -232,6 +233,7 @@ function showChief(id: number): void {
     { label: 'Age', value: String(ch.age) },
     { label: 'Trait', value: TRAIT_WORD[ch.trait] },
     { label: 'Dynasty', value: ch.family },
+    ...commandRows(ch),
   ];
   if (!ch.alive) rows.unshift({ label: 'Status', value: 'Dead' });
   if (civ) rows.unshift({ label: isChief ? 'Chief of' : 'Heir of', value: civ.name });
@@ -294,7 +296,26 @@ function showHero(id: number): void {
     { label: 'Foes felled', value: String(h.kills ?? 0) },
     { label: 'In battle', value: BATTLE_WORD[h.trait] },
     { label: 'For the nation', value: HERO_NATION_WORD[h.trait] },
+    ...commandRows(h),
   ], '#ffd34d');
+}
+
+
+/** A leader's command: stars (one to five, from battles led) and their gifts and failings in the field. */
+function commandRows(ch: { id: number; command?: string[]; xp?: number }): InfoRow[] {
+  const rank = sim.war.generalRank(ch.id);
+  const rows: InfoRow[] = [];
+  if (!ch.command && !ch.xp) return rows;
+  const stars = rank > 0 ? '★'.repeat(rank) + '☆'.repeat(CONFIG.leaders.maxRank - rank) : 'untried';
+  const C = CONFIG.command;
+  const order = rank + (ch.command ?? []).reduce((n, id) => n + (commandTrait(id as never).fx.orderRanks ?? 0), 0);
+  const drills = order >= C.shieldRank ? ', battle order and shield wall' : order >= C.orderRank ? ', battle order' : '';
+  rows.push({ label: 'Command', value: stars + drills });
+  for (const id of ch.command ?? []) {
+    const t = commandTrait(id as never);
+    rows.push({ label: t.good ? 'Gift' : 'Failing', value: `${t.name}: ${t.says}` });
+  }
+  return rows;
 }
 
 function updateInfo(): void {
@@ -358,7 +379,7 @@ function storeRows(v: Village): { label: string; value: string }[] {
     buildingsRow(v),
     ...plannerRows(v),
     pastureRow(v),
-    huntRow(v),
+    groundsRow(v),
   ];
 }
 
@@ -483,16 +504,11 @@ function governorRow(v: Village): InfoRow {
   return { label: 'Governor', value: `${p.name} the ${TRAIT_WORD[p.trait]}`, onClick: () => (selection = { kind: 'chief', id: p.id }, updateInfo()) };
 }
 
-function huntRow(v: Village): { label: string; value: string } {
-  const hunt = sim.animals.hunt(v);
-  if (hunt.hunters === 0) return { label: 'Hunting', value: 'no game nearby' };
-  const kinds = new Map<string, number>();
-  for (const id of hunt.herds) {
-    const h = sim.animals.herds.find((q) => q.id === id);
-    if (h) kinds.set(h.kind, (kinds.get(h.kind) ?? 0) + Math.round(h.count));
-  }
-  const game = [...kinds].map(([k, n]) => `${n} ${k}`).join(', ');
-  return { label: 'Hunting', value: `${hunt.hunters} hunters, ${Math.round(hunt.food)} food a year (${game})` };
+function groundsRow(v: Village): { label: string; value: string } {
+  const gs = sim.animals.groundsOf(v);
+  if (gs.length === 0) return { label: 'Animal grounds', value: 'none on its land' };
+  const word: Record<string, string> = { horse: 'horses', cattle: 'cattle', sheep: 'sheep', pig: 'pigs' };
+  return { label: 'Animal grounds', value: gs.map((h) => `${word[h.kind]} (${Math.round(h.count)} head, ${h.tamedBy ? 'kept' : 'wild'})`).join(', ') };
 }
 
 function warRow(v: Village): InfoRow {

@@ -21,7 +21,7 @@ import { walkable } from './world';
 import { pairKey } from './war';
 
 export type BuildingId =
-  | 'camp' | 'lodge' | 'fields' | 'granary' | 'storehouse' | 'pasture' | 'quarry' | 'mine' | 'windmill' | 'market' | 'shipyard'
+  | 'camp' | 'fields' | 'granary' | 'storehouse' | 'pasture' | 'quarry' | 'mine' | 'windmill' | 'market' | 'shipyard'
   // Food
   | 'bakery' | 'fishery' | 'smokehouse' | 'orchard' | 'dairy' | 'brewery'
   // Materials and metal
@@ -62,7 +62,6 @@ export interface BuildingType {
 export const BUILDINGS: BuildingType[] = [
   // The first camp and the first quarry cost nothing but work; more of them, and enlarging them, cost (see costFor).
   { id: 'camp', name: "woodcutters' camp", tech: 'stoneTools', cost: {}, work: 20 },
-  { id: 'lodge', name: 'hunting lodge', tech: 'hunting', cost: { wood: 20 }, work: 20 },
   { id: 'fields', name: 'farm fields', tech: 'farming', cost: { wood: 20 }, work: 30 },
   { id: 'quarry', name: 'quarry', tech: 'stoneTools', cost: { wood: 20 }, work: 30, perDeposit: true },
   { id: 'mine', name: 'mine', tech: 'mining', cost: { wood: 25 }, work: 45, perDeposit: true },
@@ -303,7 +302,7 @@ export class BuildingSystem {
 
   /** How much the town needs a building manned: food and stores first, then by what it lacks. */
   private staffPriority(v: Village, id: BuildingId): number {
-    if (['granary', 'windmill', 'fields', 'pasture', 'lodge', 'storehouse', 'market', 'shipyard'].includes(id)) return 10;
+    if (['granary', 'windmill', 'fields', 'pasture', 'storehouse', 'market', 'shipyard'].includes(id)) return 10;
     const cat = CATEGORY[id];
     if (!cat) return 5;
     if (cat === 'war' && this.sim.planner.threatened(v)) return 8;
@@ -635,7 +634,7 @@ export class BuildingSystem {
       return s ? [s.x + 0.5, s.y + 0.5] : null;
     }
     if (t.id === 'fishery') return ownSpot(sim, v, 'fishery');
-    if (t.id === 'windmill' || t.id === 'lodge') return ownSpot(sim, v, t.id) ?? reserveLot(sim, v, CONFIG.buildings.edgeLots);
+    if (t.id === 'windmill') return ownSpot(sim, v, t.id) ?? reserveLot(sim, v, CONFIG.buildings.edgeLots);
     if (t.place === 'square') return this.squareSpot(v);
     if (CONFIG.buildings.footprint[t.id]) return this.areaSpot(v, t.id);
     // The granary, market and storehouse stand in town like the newer halls and workshops.
@@ -752,7 +751,7 @@ export class BuildingSystem {
       case 'dairy':
         return sim.animals.tamedOf(v).some((h) => h.kind === 'cattle' || h.kind === 'sheep');
       case 'tannery':
-        return sim.animals.hunt(v).hunters > 0 || sim.animals.tamedOf(v).some((h) => h.kind === 'cattle');
+        return sim.animals.tamedOf(v).some((h) => h.kind === 'cattle');
       case 'weaver':
         return v.store.wool > 5 || sim.animals.tamedOf(v).some((h) => h.kind === 'sheep');
       case 'smelter':
@@ -824,7 +823,7 @@ export class BuildingSystem {
     const can = (id: BuildingId) => knows(id) && !w.built.has(id) && !going(id) && this.staffNeed(id, 1) <= spare && this.affordable(v, id);
     const hungry = v.surplus < v.population * 0.1;
     const wants: BuildingId[] = [];
-    if (hungry) wants.push('fields', 'pasture', 'windmill', 'lodge', 'granary');
+    if (hungry) wants.push('fields', 'pasture', 'windmill', 'granary');
     wants.push('camp');
     // A deposit with nothing on it yet: dig it.
     for (const d of sim.resources.depositsOf(v)) {
@@ -853,7 +852,7 @@ export class BuildingSystem {
     if (!going('camp') && w.built.has('camp') && this.camps(v) === 0 && sim.resources.forestOf(v) > 0 && newCampSpot(sim, v, []) >= 0 && this.payable(v, 'camp', 1, -1)) return { id: 'camp', depositId: -1, level: 1 };
     // Another woodcutters' camp, when the woodcutters there are all the camps can take and timber is short.
     if (!going('camp') && this.camps(v) >= 1 && this.camps(v) < r.maxCamps && crew.wood >= sim.resources.woodcutterRoom(v) && v.store.wood < sim.resources.cap(v, 'wood') * 0.6 && sim.resources.forestOf(v) * r.woodcuttersPerForest > crew.wood + r.woodcuttersPerCamp && this.payable(v, 'camp', 1, -1)) return { id: 'camp', depositId: -1, level: 1 };
-    wants.push('fields', 'lodge', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
+    wants.push('fields', 'granary', 'storehouse', 'pasture', 'windmill', 'shipyard', 'market');
     // The newer buildings: no limit on how many, but the ones the town's situation calls for come first.
     const scored = CIVIC.filter((id) => !w.built.has(id) && this.suits(v, id))
       .map((id) => ({ id, score: this.need(v, CATEGORY[id]) * this.taste(v, id) }))
@@ -870,7 +869,6 @@ export class BuildingSystem {
       } else if (this.affordable(v, id, l + 1)) return { id, depositId: 0, level: l + 1 };
     }
     for (const id of wants) {
-      if (id === 'lodge' && sim.animals.hunt(v).hunters === 0) continue;
       if (id === 'pasture' && (!sim.animals.tameable(v) || !pastureSpot(sim, v))) continue;
       if (id === 'storehouse' && !this.stretched(v, 'storehouse')) continue;
       if (id === 'shipyard' && !shipyardSpot(sim, v)) continue;
@@ -878,7 +876,7 @@ export class BuildingSystem {
     }
     // Nothing new to build: enlarge what is full or too small for the town.
     const b = CONFIG.buildings;
-    for (const id of ['granary', 'storehouse', 'pasture', 'fields', 'windmill', 'market', 'camp', 'lodge', 'shipyard'] as BuildingId[]) {
+    for (const id of ['granary', 'storehouse', 'pasture', 'fields', 'windmill', 'market', 'camp', 'shipyard'] as BuildingId[]) {
       const l = this.level(v, id);
       // Stores grow as long as the town does; the rest stop at the usual size.
       const store = id === 'granary' || id === 'storehouse';

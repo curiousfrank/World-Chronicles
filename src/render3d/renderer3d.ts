@@ -130,8 +130,7 @@ const MILL_WALL = rgb('#e3d6b8');
 const CLAY = rgb('#b9714a');
 const AWNING_A = rgb('#c8553d');
 const AWNING_B = rgb('#e8d9a8');
-const ANTLER = rgb('#e6d7b8');
-const ANIMAL_SIZE: Record<string, number> = { deer: 0.95, boar: 0.85, cattle: 1.05, horse: 1.1, sheep: 0.8 };
+const ANIMAL_SIZE: Record<string, number> = { pig: 0.85, cattle: 1.05, horse: 1.1, sheep: 0.8 };
 const WARE_COLOR: Record<string, [number, number, number]> = {
   food: rgb('#e8c34e'),
   wood: rgb('#8a5c30'),
@@ -199,6 +198,9 @@ function drawCrown(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 /** Mountains stand this much higher, so they rise above the highest hills. */
 const MOUNT_LIFT = 0.8;
 
+/** A track out to a work camp stays this many months after the crew last worked there. */
+const TRACK_KEEP_MONTHS = 36;
+
 export class Renderer3D {
   private overlay: CanvasRenderingContext2D;
   private gl: THREE.WebGLRenderer;
@@ -249,6 +251,8 @@ export class Renderer3D {
   private roadVersion = -1;
   private roadSim: Sim | null = null;
   private roadTiles: number[] = [];
+  /** Village id -> work sites lately worked (key kind|x|y), so tracks don't flicker as crews come and go. */
+  private siteMemory = new Map<number, Map<string, { site: ReturnType<typeof workSites>[number]; tick: number }>>();
   walkSpeed = 1;
   peoplePerCircle = 10;
   circlesDrawn = 0;
@@ -1247,7 +1251,8 @@ export class Renderer3D {
       const R = sim.war.campRadius(war);
       // One tent for every few soldiers in the army, in rows facing the lanes, round the cook fires.
       const army = sim.war.soldiers.filter((s) => s.warId === war.id && s.civId === war.attackerId && s.hp > 0 && s.aboard === undefined).length;
-      const tents = Math.max(2, Math.ceil(army / CONFIG.war.camp.tentSoldiers));
+      // The camp goes up over months: a few tents first, then the rest.
+      const tents = Math.max(1, Math.ceil(Math.max(2, Math.ceil(army / CONFIG.war.camp.tentSoldiers)) * (c.up ?? 1)));
       const away = Math.atan2(c.y - (sim.village(war.targetId)?.y ?? c.y), c.x - (sim.village(war.targetId)?.x ?? c.x));
       const ca = Math.cos(away);
       const sa = Math.sin(away);
@@ -1278,7 +1283,7 @@ export class Renderer3D {
         }
       }
       // Cook fires down the middle lane: more for a bigger army.
-      const fires = Math.max(1, Math.min(4, Math.round(army / 25)));
+      const fires = Math.max(1, Math.min(4, Math.round((army / 25) * (c.up ?? 1))));
       for (let k = 0; k < fires; k++) {
         const off = (k - (fires - 1) / 2) * 1.1;
         const fx = c.x - off * sa;
@@ -1993,8 +1998,17 @@ export class Renderer3D {
     const sites = workSites(sim, vil);
     const [hx, hz] = storeSpot(sim, vil);
     const spread = townSpread(sim, vil);
-    for (const s of sites) {
-      // Hunters follow the herd: no track, no camp.
+    // Crews come and go from a camp month to month (a building job needs wood, then the stores are full),
+    // but the track and the camp stay a while: they don't vanish the month the crew is called home.
+    let mem = this.siteMemory.get(vil.id);
+    if (!mem) this.siteMemory.set(vil.id, (mem = new Map()));
+    for (const s of sites) if (s.kind !== 'hunt') mem.set(`${s.kind}|${s.x}|${s.y}`, { site: s, tick: sim.tick });
+    const shown: { site: (typeof sites)[number]; active: boolean }[] = [];
+    for (const [k, m] of mem) {
+      if (sim.tick - m.tick > TRACK_KEEP_MONTHS || m.tick > sim.tick) mem.delete(k);
+      else shown.push({ site: m.site, active: m.tick === sim.tick });
+    }
+    for (const { site: s, active } of shown) {
       if (s.kind === 'hunt') continue;
       // A dirt track from the edge of town out to the site.
       const len = Math.hypot(s.x - hx, s.y - hz);
@@ -2008,10 +2022,12 @@ export class Renderer3D {
         b.box(px, this.groundAt(px, pz) + 0.012, pz, 0.34, 0.02, 0.34, TRACK, Math.atan2(s.x - hx, s.y - hz));
       }
       const g = this.groundAt(s.x, s.y);
-      // The pile where gatherers drop their loads for the cart.
+      // The pile where gatherers drop their loads for the cart (only while they're working there).
       const [px, pz] = dropSpot(s);
       const pg = this.groundAt(px + 0.2, pz);
-      if (s.kind === 'wood') {
+      if (!active) {
+        // left idle: just the track and the camp
+      } else if (s.kind === 'wood') {
         for (const [ox, oy] of [[-0.06, 0], [0.06, 0], [0, 1]]) b.box(px + 0.22 + ox, pg + 0.04 + oy * 0.07, pz, 0.065, 0.065, 0.26, oy ? LOG_DARK : LOG);
       } else {
         b.box(px + 0.22, pg + 0.04, pz, 0.16, 0.08, 0.16, s.kind === 'stone' ? STONE_LIGHT : ORE_COLOR[s.kind]);
@@ -2039,7 +2055,7 @@ export class Renderer3D {
       return id === 'windmill' ? [(t % W) + 0.78, Math.floor(t / W) + 0.22] : [(t % W) + 0.5, Math.floor(t / W) + 0.5];
     }
     if (id === 'pasture') return pastureSpot(sim, vil);
-    if (id === 'camp' || id === 'lodge') {
+    if (id === 'camp') {
       const w = sites.find((s) => s.kind === 'wood');
       if (!w) return null;
       return id === 'camp' ? [w.x + 0.25, w.y - 0.25] : [w.x - 0.55, w.y + 0.5];
@@ -2062,14 +2078,13 @@ export class Renderer3D {
     const W = sim.world.width;
     // Every field the village has made, out on the grass past the houses.
     fieldTiles(sim, vil).forEach((t, i) => this.addField((t % W) + 0.5, Math.floor(t / W) + 0.5, i));
-    for (const id of ['windmill', 'lodge', 'pasture', 'granary', 'market', 'storehouse'] as BuildingId[]) {
+    for (const id of ['windmill', 'pasture', 'granary', 'market', 'storehouse'] as BuildingId[]) {
       if (!works.built.has(id)) continue;
       const spot = this.buildingSpot(sim, vil, id, sites);
       if (!spot) continue;
       const [x, z] = spot;
       const g = this.groundAt(x, z);
       if (id === 'windmill') this.addWindmill(x, g, z);
-      else if (id === 'lodge') this.addLodge(x, g, z);
       else if (id === 'pasture') {
         // One fenced pen for each the town has built, laid out side by side.
         const n = sim.buildings.level(vil, 'pasture');
@@ -2816,35 +2831,6 @@ export class Renderer3D {
     }
   }
 
-  /** A hunting lodge: a log hut with antlers over the door and hides on a drying rack. */
-  private addLodge(x: number, g: number, z: number): void {
-    const b = this.cubes;
-    for (let r = 0; r < 3; r++) {
-      const y = g + 0.04 + r * 0.07;
-      const c = r % 2 ? LOG : LOG_DARK;
-      b.box(x, y, z - 0.13, 0.36, 0.07, 0.06, c);
-      b.box(x, y, z + 0.13, 0.36, 0.07, 0.06, c);
-      b.box(x - 0.15, y, z, 0.06, 0.07, 0.3, c);
-      b.box(x + 0.15, y, z, 0.06, 0.07, 0.3, c);
-    }
-    // A steep thatched roof.
-    b.box(x, g + 0.28, z - 0.07, 0.42, 0.05, 0.2, THATCH, 0);
-    b.box(x, g + 0.28, z + 0.07, 0.42, 0.05, 0.2, THATCH_DARK, 0);
-    b.box(x, g + 0.33, z, 0.44, 0.05, 0.08, THATCH);
-    b.box(x, g + 0.1, z + 0.161, 0.08, 0.14, 0.01, DOOR);
-    // Antlers over the door.
-    b.box(x, g + 0.22, z + 0.17, 0.05, 0.04, 0.02, ANTLER);
-    b.box(x - 0.05, g + 0.25, z + 0.17, 0.02, 0.07, 0.015, ANTLER);
-    b.box(x + 0.05, g + 0.25, z + 0.17, 0.02, 0.07, 0.015, ANTLER);
-    // Drying rack with two hides.
-    const rx = x + 0.34;
-    b.box(rx - 0.12, g + 0.12, z, 0.025, 0.24, 0.025, POLE);
-    b.box(rx + 0.12, g + 0.12, z, 0.025, 0.24, 0.025, POLE);
-    b.box(rx, g + 0.235, z, 0.28, 0.02, 0.02, POLE);
-    b.box(rx - 0.06, g + 0.16, z, 0.1, 0.13, 0.01, PLANK);
-    b.box(rx + 0.06, g + 0.17, z, 0.09, 0.11, 0.01, LOG_END);
-  }
-
   /** A fenced pasture with a trough and a shelter; the tamed herd grazes in it. */
   private addPasture(x: number, g: number, z: number): void {
     const b = this.cubes;
@@ -2997,6 +2983,29 @@ export class Renderer3D {
         const oz = Math.cos(yaw) * -k * 0.22 - Math.sin(yaw) * (k % 2 ? 0.1 : -0.1);
         addFigure(this.cubes, s.x + ox, this.groundAt(s.x + ox, s.y + oz), s.y + oz, yaw, this.figSize('wanderer'), color, { role: 'wanderer', moving: this.walkSpeed > 0, phase: t * 7 + k });
       }
+    }
+    // Frontier forts: a square palisade of stakes, a lookout tower, the nation's flag.
+    for (const f of sim.strongholds.forts) {
+      if (!this.onScreen(f.x, f.y)) continue;
+      const g = this.groundAt(f.x, f.y);
+      const h = 0.5 * Math.max(0.15, f.built);
+      const R = 1.1;
+      for (let k = -4; k <= 4; k++) {
+        const o = (k / 4) * R;
+        const c = k % 2 ? LOG : LOG_DARK;
+        this.cubes.box(f.x + o, g + h / 2, f.y - R, 0.2, h + (k % 2 ? 0.06 : 0), 0.2, c);
+        this.cubes.box(f.x + o, g + h / 2, f.y + R, 0.2, h + (k % 2 ? 0 : 0.06), 0.2, c);
+        this.cubes.box(f.x - R, g + h / 2, f.y + o, 0.2, h + (k % 2 ? 0.06 : 0), 0.2, c);
+        if (Math.abs(k) > 1) this.cubes.box(f.x + R, g + h / 2, f.y + o, 0.2, h + (k % 2 ? 0 : 0.06), 0.2, c);
+      }
+      if (f.built < 1) continue;
+      // The tower: four posts, a platform, a little roof.
+      for (const [dx, dz] of [[-0.25, -0.25], [0.25, -0.25], [-0.25, 0.25], [0.25, 0.25]]) this.cubes.box(f.x + dx, g + 0.6, f.y + dz, 0.08, 1.2, 0.08, LOG_DARK);
+      this.cubes.box(f.x, g + 1.1, f.y, 0.7, 0.06, 0.7, PLANK);
+      this.cubes.box(f.x, g + 1.45, f.y, 0.62, 0.05, 0.62, LOG_DARK);
+      this.cubes.box(f.x + 0.32, g + 1.75, f.y + 0.32, 0.03, 0.6, 0.03, LOG_DARK);
+      this.cubes.box(f.x + 0.32 + 0.14, g + 1.95, f.y + 0.32, 0.26, 0.16, 0.02, rgb(sim.civ(f.civId)?.color ?? BAND_COLOR));
+      if (f.garrison > 0) addFigure(this.cubes, f.x, g + 1.13, f.y, t * 0.3 + f.id, this.figSize('soldier'), sim.civ(f.civId)?.color ?? BAND_COLOR, { role: 'soldier', moving: false, phase: f.id });
     }
     // Spies: lone hooded figures on the roads (out of sight while they take ship).
     const fr = this.tickFraction;
@@ -3840,6 +3849,7 @@ export class Renderer3D {
     this.drawBattleBadges(dt);
     this.drawLootBadges(sim);
     this.drawCaptureBadges(sim);
+    this.drawRevoltBadges(sim);
     this.effects.draw(ctx, camera, dt);
 
     if (this.brush) {
@@ -3931,6 +3941,98 @@ export class Renderer3D {
         ctx.strokeText(text, lx, ly);
         ctx.fillStyle = '#ffb347';
         ctx.fillText(text, lx, ly);
+      }
+      ctx.restore();
+    }
+  }
+
+  /** Towns whose people riot or rise: a pitchfork shaking in the air over flames, with RIOT or REVOLT under it. */
+  private drawRevoltBadges(sim: Sim): void {
+    const ctx = this.overlay;
+    const { canvas, camera } = this;
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
+    const r = CONFIG.battles.badgePx;
+    const now = performance.now() / 1000;
+    for (const [id, e] of sim.unrest.risings) {
+      const months = e.kind === 'rising' ? CONFIG.battles.risingBadgeMonths : CONFIG.battles.riotBadgeMonths;
+      const age = sim.tick - e.tick;
+      if (age > months || age < 0) continue;
+      const v = sim.village(id);
+      if (!v) continue;
+      // Above the other badges, so it never sits on top of a sacked or captured one.
+      const c = camera.worldToScreen(v.x + 0.5, v.y + 0.5, this.groundAt(v.x + 0.5, v.y + 0.5) + 2.4);
+      c.y -= r * 2.5;
+      if (c.x < -r * 2 || c.y < -r * 2 || c.x > W + r * 2 || c.y > H + r * 2) continue;
+      const fresh = age <= 1;
+      ctx.save();
+      ctx.globalAlpha = fresh ? 1 : Math.max(0.4, 1 - age / months);
+      // The disc.
+      ctx.beginPath();
+      ctx.arc(c.x, c.y + r * 0.08, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#2a1410';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, r * 0.13);
+      ctx.strokeStyle = e.kind === 'rising' ? '#ff5a3c' : '#f5d27a';
+      ctx.stroke();
+      // Flames licking up behind the fork.
+      const layers: [string, number][] = [['#d8321c', 1], ['#ff8a1e', 0.72], ['#ffe15a', 0.42]];
+      for (const [col, k] of layers) {
+        const f1 = 1 + Math.sin(now * 12 + k * 7) * 0.09 + Math.sin(now * 19 + k * 3) * 0.05;
+        const sway = Math.sin(now * 7 + k * 5) * r * 0.08;
+        const h = r * 0.75 * k * f1;
+        const w = r * 0.55 * k;
+        const by = c.y + r * 0.62;
+        ctx.beginPath();
+        ctx.moveTo(c.x - w, by);
+        ctx.bezierCurveTo(c.x - w * 1.1, by - h * 0.55, c.x - w * 0.2 + sway, by - h * 0.7, c.x + sway * 1.5, by - h * 1.25);
+        ctx.bezierCurveTo(c.x + w * 0.3 + sway, by - h * 0.75, c.x + w * 1.1, by - h * 0.5, c.x + w, by);
+        ctx.closePath();
+        ctx.fillStyle = col;
+        ctx.fill();
+      }
+      // The pitchfork, shaken in the air: a quick jitter and a little rocking.
+      const shake = fresh || e.kind === 'rising' ? 1 : 0.5;
+      const jx = (Math.sin(now * 47) + Math.sin(now * 31) * 0.6) * r * 0.06 * shake;
+      const jy = Math.sin(now * 39) * r * 0.05 * shake;
+      ctx.translate(c.x + jx, c.y + jy);
+      ctx.rotate(Math.sin(now * 23) * 0.12 * shake - 0.15);
+      ctx.lineCap = 'round';
+      // Shaft.
+      ctx.beginPath();
+      ctx.moveTo(0, r * 0.85);
+      ctx.lineTo(0, -r * 0.25);
+      ctx.lineWidth = Math.max(2, r * 0.16);
+      ctx.strokeStyle = '#8a5a2b';
+      ctx.stroke();
+      // Head: a crosspiece and three tines.
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.36, -r * 0.25);
+      ctx.lineTo(r * 0.36, -r * 0.25);
+      for (const tx of [-0.36, 0, 0.36]) {
+        ctx.moveTo(tx * r, -r * 0.25);
+        ctx.lineTo(tx * r, -r * 0.78);
+      }
+      ctx.lineWidth = Math.max(1.6, r * 0.11);
+      ctx.strokeStyle = '#d9dde2';
+      ctx.stroke();
+      ctx.restore();
+      ctx.save();
+      // The label, while it is fresh.
+      if (age <= 2) {
+        const text = e.kind === 'riot' ? 'RIOT' : e.won ? 'REVOLT' : 'REVOLT CRUSHED';
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'bottom';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.strokeText(text, c.x, c.y - r - 4);
+        ctx.fillStyle = e.kind === 'riot' ? '#ffb347' : '#ff6a4a';
+        ctx.fillText(text, c.x, c.y - r - 4);
       }
       ctx.restore();
     }

@@ -72,28 +72,31 @@ export const CONFIG = {
     spentPitYears: 30, // a worked-out pit stays on the map this long
   },
 
-  // Wild animals and hunting.
+  // Animal grounds: a few fixed herds, each kind on its own land. No hunting; nothing is hunted out.
   animals: {
-    herdsPerThousandLand: { deer: 2.2, boar: 1.3, cattle: 1.1, horse: 1.8, sheep: 1.1 } as Record<string, number>,
-    herdSize: { deer: [8, 16], boar: [5, 10], cattle: [8, 18], horse: [8, 18], sheep: [10, 20] } as Record<string, [number, number]>,
-    growthPerYear: { deer: 0.2, boar: 0.25, cattle: 0.12, horse: 0.1, sheep: 0.18 } as Record<string, number>,
-    maxOverStart: 1.25, // a herd grows to at most this times its biggest starting size, then splits
-    maxHerds: 260,
-    tameReachTiles: 12, // herders round up wild herds this far past the village's land
-    wanderInChancePerYear: 0.12, // each year, a new wild herd may wander in to empty land (the scarcest kind)
-    foodPerAnimal: { deer: 5, boar: 4, cattle: 9, horse: 7, sheep: 3 } as Record<string, number>,
-    huntShare: 0.04, // share of a village's people who hunt, when there is game nearby
-    killsPerHunterPerYear: 0.8,
-    huntBeyondClaimTiles: 3, // hunters range this far past the village's land
-    minHerd: 1.5, // a herd smaller than this is gone
-    wanderTilesPerMonth: 0.5,
-    rangeTiles: 3, // herds stay this close to their home ground
-    migrateTilesPerMonth: 1.5, // a young herd walks to its new ground this fast
-    splitTiles: [6, 14], // a split-off herd settles this far away...
-    wildTilesFromVillage: 10, // ...and at least this far from any village
-    minTameHerd: 4, // a herd must be at least this big to be worth penning
-    tameMoreChancePerYear: 0.25, // each year, a village with a pasture may pen another kind of herd it doesn't keep yet
-    // What penned herds give each year, per animal (cattle and sheep also give food).
+    grounds: { horse: 6, cattle: 8, sheep: 8, pig: 10 } as Record<string, number>, // grounds of each kind on a world of typical size
+    typicalLand: 30000, // land tiles of a typical world (fewer grounds on a smaller one)
+    groundSize: { horse: 30, cattle: 30, sheep: 30, pig: 40 } as Record<string, number>, // head on a wild ground, and in new pens
+    groundApart: 12, // grounds lie at least this far apart, so no one town holds three
+    headPerPastureLevel: 15, // each pasture level past the first makes room for this many more head
+    maxOverGround: 2, // pens hold at most this times a ground's wild size
+    growthPerYear: { horse: 0.1, cattle: 0.1, sheep: 0.1, pig: 0.25 } as Record<string, number>,
+    foodPerAnimal: { horse: 0, cattle: 9, sheep: 3, pig: 4 } as Record<string, number>, // food from one beast butchered (a sacking army drives off the herds)
+    minHerd: 4, // a herd never falls below this: enough to breed back
+    wanderTilesPerMonth: 0.4,
+    rangeTiles: 1.5, // herds graze this close to their ground
+    groundWorth: 25, // settlers looking for land count a free ground of a kind their nation lacks as worth this much food
+    techInterest: 40, // each ground held draws a nation this much toward its animal's techs
+    porkSoldiersPerHead: 2, // with Salting, each pig kept salts rations for this many soldiers in the field...
+    porkGoesFurther: 1.3, // ...and salt pork feeds a soldier this much longer than the same food eaten fresh in town
+    porkNerve: 0.25, // soldiers on salt pork desert and flee this much less
+    porkHit: 0.02, // and fight a little better (hit chance added)
+    heavyPloughBonus: 0.2, // with the Heavy Plough, ox teams give this much more from the fields...
+    ploughTownsPerGround: 4, // ...in this many towns of the nation nearest each cattle or horse ground it keeps
+    parchmentStudy: 0.1, // with Parchment, scholars in towns with leather to spare study this much faster...
+    parchmentLeather: 0.5, // ...using this much leather a year a town
+    horseTakenChance: 0.5, // a rider struck down: the horse is caught by the side that felled him this often
+    horsesForRiding: 5, // a nation with no horse ground can learn to ride with this many horses in store
     woolPerSheep: 1.2,
     leatherPerCow: 0.25,
     horsesPerHorse: 0.12, // foals broken in to ride or carry packs
@@ -150,9 +153,9 @@ export const CONFIG = {
       archer: { name: 'archers', tech: 'archery', hp: 6, damage: [1, 2], pace: 1, ranged: 3, kit: { wood: 2 } },
       sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { wood: 1 } },
       pike: { name: 'pikemen', tech: 'bronze', hp: 9, damage: [1, 3], pace: 0.9, kit: { wood: 3 } },
-      horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1 } },
+      horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1, leather: 1 } }, // a horse, and leather for saddle and bridle
       crossbow: { name: 'crossbowmen', tech: 'crossbows', hp: 7, damage: [2, 2], pace: 1, ranged: 3, kit: { wood: 2 } },
-      knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, coins: 8 } },
+      knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, leather: 2, coins: 8 } },
       // Townsfolk with pitchforks and cleavers: only a last resort when their own town is attacked.
       militia: { name: 'armed villagers', tech: null, hp: 5, damage: [0, 2], pace: 1, kit: {} },
     } as Record<string, { name: string; tech: string | null; hp: number; damage: [number, number]; pace: number; ranged?: number; kit: Record<string, number> }>,
@@ -165,10 +168,13 @@ export const CONFIG = {
     needsArmour: [] as string[],
     spareMetal: 8, // a town arms its spearmen and pikemen in metal only with this many soldiers' worth to spare
     // How much of each class a village wants in its levy (it settles for spearmen when it can't do better).
-    want: { knight: 0.06, horse: 0.15, crossbow: 0.13, archer: 0.2, sword: 0.18, pike: 0.18 } as Record<string, number>,
+    // How much of each class a nation wants in its levy, poor and rich (it settles for spearmen when it can't do
+    // better, so the rest are spearmen). In between, by how rich it is (see richness).
+    wantPoor: { knight: 0, horse: 0.04, crossbow: 0.02, archer: 0.15, sword: 0.06, pike: 0.06 } as Record<string, number>,
+    wantRich: { knight: 0.18, horse: 0.18, crossbow: 0.17, archer: 0.12, sword: 0.22, pike: 0.08 } as Record<string, number>,
+    richness: { coinsPerHead: 4, coinWeight: 0.6 }, // a nation with this many treasury coins a head (and steel) is as rich as it gets
     // Goods a town with a market can buy from traders when its own stores run short, in coins each.
-    buyPrice: { iron: 5, copper: 4, steel: 11, horses: 14, leather: 3, wood: 1 } as Record<string, number>,
-    knightsRich: { people: 1500, treasury: 4000, extra: 0.1 }, // a big, rich kingdom wants up to this much more of its army in knights
+    buyPrice: { iron: 5, copper: 4, steel: 11, horses: 19, leather: 4, wood: 1, wool: 3 } as Record<string, number>,
     militiaShare: 0.25, // share of a town's people who take up arms when it is attacked and its defenders are too few
     militiaWhenOutnumbered: 0.6, // ...when the defenders near the town are fewer than this to every attacker
     militiaBreakChance: 0.25, // an armed villager who is struck may lose heart and run
@@ -291,7 +297,6 @@ export const CONFIG = {
     edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
     builderShareOnWorks: 0.8, // while a building goes up, this share of the builders work on it (as well as on huts)
     campBonus: 0.5, // woodcutters' camp: this much more wood
-    lodgeBonus: 0.4, // hunting lodge: hunters catch this much more
     windmillBonus: 0.15, // windmill: this much more food from the fields
     pastureCapacity: 25, // each pen holds at most this many tamed animals, of every kind together; more animals need more pens
     pastureMaxPens: 8, // a town can fence this many pens (the pasture's level)
@@ -300,9 +305,9 @@ export const CONFIG = {
     extraPerLevel: 0.25, // each level above the first gives half as much again of the building's bonus
     storehouseExtraPerLevel: 0.5, // a storehouse holds this much more of every good per level
     // Food a year from each penned animal (milk, cheese, the odd one slaughtered); horses are not eaten.
-    tameFood: { cattle: 2.2, sheep: 0.9, horse: 0 } as Record<string, number>,
+    tameFood: { cattle: 2.2, sheep: 0.9, horse: 0, pig: 2.5 } as Record<string, number>,
     // ...and the fodder each eats in a year, from the village's food: hay and grain over winter.
-    fodder: { cattle: 1.1, sheep: 0.35, horse: 1.3 } as Record<string, number>,
+    fodder: { cattle: 1.1, sheep: 0.35, horse: 1.3, pig: 0.3 } as Record<string, number>,
     grazeShare: 0.35, // a pasture's grass covers this share of the fodder, more for a bigger pasture (each level adds half again)
     storedHorseFodder: 1.0, // food a year for each horse kept in the stables
     tameGrowthPerYear: 0.1, // herds breed this much a year when fed...
@@ -356,7 +361,7 @@ export const CONFIG = {
     taxMoodPerShare: 40,
     courtUpkeepShare: 0.1, // share of the treasury the chief's court spends each year (until armies and castles cost money) // mood lost for each whole share taxed above the usual rate
     // Price of one unit, before scarcity: a village pays up to maxPriceFactor times this when it has none, and down to minPriceFactor when full.
-    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5, copper: 3, coal: 1.5, steel: 9, wool: 2.5, leather: 3, horses: 15 } as Record<string, number>,
+    basePrice: { food: 1, wood: 1, stone: 1.5, iron: 4, gold: 12, silver: 5, copper: 3, coal: 1.5, steel: 9, wool: 3, leather: 4, horses: 20 } as Record<string, number>,
     minPriceFactor: 0.4,
     maxPriceFactor: 1.8,
     tradeEveryMonths: 2, // each village looks for a deal this often
@@ -382,6 +387,7 @@ export const CONFIG = {
     crossroadsMood: 3,
     roadWear: 12, // a tile walked over this often becomes a road
     roadFadePerYear: 0.15, // ...and grows back over if left unused
+    roadKeepShare: 0.4, // ...once its wear falls below this share of what made it a road (so a road doesn't flicker in and out)
     robReachTiles: 1.2, // enemy soldiers this close rob a trader
     blockadeReachTiles: 3, // besiegers this close turn back any trader bound for the town they besiege
     horseSpeed: 1.3, // traders with a horse walk this much faster...
@@ -397,7 +403,9 @@ export const CONFIG = {
     startFarms: 3, // settlers clear this many fields when they found a village
     fieldYield: 12, // food a year from one field, before farming tech, windmills and the chief
     farmersPerField: 4, // a field gives food only while farmers work it: this many to a field (an unworked field lies fallow)
-    forageShare: 0.25, // what people still forage, hunt and gather from the wild land (share of its old worth)
+    forageShare: 0.25, // what people still forage, snare and gather from the wild land (share of its old worth)
+    forageShareFirstAge: 0.4,
+    foragerFirstAge: 1.25, // ...and each forager brings in this much more then (snares, nuts, roots: what the hunters used to) // ...more in the Stone Age, before the fields take over (there is no hunting)
     woodPerField: 4, // fences and a plough for each new field...
     workPerField: 8, // ...and worker-months to clear and plough it
     clearShare: 0.04, // share of people clearing new fields when more are needed
@@ -720,6 +728,13 @@ export const CONFIG = {
       renownForStrike: 8, // standing a leader wins at home for a successful strike
       governorChance: 0.5, // a governor leads the defence of their own town against a raid
     },
+    // Before going in, a host gathers out of bowshot and forms up, rather than straggling in one by one.
+    rally: {
+      extraTiles: 5, // it gathers this far beyond the town's land
+      share: 0.75, // and goes in once this share of it has come up...
+      maxMonths: 3, // ...or the first have waited this long
+      tellFrom: 15, // (the Chronicle tells of hosts this big)
+    },
     /** The besiegers' camp: a palisade, and foraging parties sent out to the villages round about. */
     camp: {
       minSoldiers: 8, // an army this big digs in for a siege
@@ -736,7 +751,10 @@ export const CONFIG = {
       countryPartyMax: 6,
       countryFood: 2, // months of one soldier's food each forager brings back from the countryside
       tentSoldiers: 3, // soldiers to a tent
-      buildPerSoldierMonth: 0.01, // palisade built a month, for each soldier
+      buildPerSoldierMonth: 0.006, // palisade built a month, for each soldier...
+      palisadeMaxPerMonth: 0.2, // ...but never faster than this (at least five months to ring the camp)
+      tentsUpPerSoldierMonth: 0.012, // tents pitched a month, for each soldier, before the palisade is begun...
+      tentsUpMaxPerMonth: 0.35, // ...never faster than this (about three months to pitch the whole camp)
       cover: 0.3, // blows and arrows at soldiers behind the camp palisade miss this much more often
       feedTiles: 6, // soldiers this close draw on the camp's stores
       forageBelowShare: 0.75, // parties go out when the army's rations fall below this share of full
@@ -757,6 +775,18 @@ export const CONFIG = {
       homeTiles: 20, // a town of their own this close feeds them
       trainTiles: 70, // further off, wagons bring food up from a town of their own this close...
       trainCostPerTiles: 30, // ...at the cost of one more ration eaten on the road for every this many tiles
+      wagons: {
+        minNeedMonths: 20, // an army sends for a wagon once its soldiers are short this many soldier-months in all
+        maxOut: 2, // wagons on the road to one army at once
+        loadFood: 60, // food one wagon carries
+        minPeople: 25, // a town this small sends none
+        baseGuards: 1, // escort for a wagon on a quiet road...
+        guardsPerFoe: 0.25, // ...and one more for every few enemy soldiers about the army
+        outlawGuards: 2, // ...and more while outlaws are abroad
+        maxGuards: 6,
+        guardShare: 0.05, // a town sends at most this share of its people as escort
+        dangerTiles: 15,
+      },
       depotTiles: 10, // the beach camp of a war over the sea feeds those this close
       pillageTiles: 7, // enemy towns this close are stripped of food
       forage: 0.9, // months of food a soldier finds in a month on good land...
@@ -837,6 +867,7 @@ export const CONFIG = {
       wallFactor: 0.35, // each level of wall makes the men behind it count this much more
       keepWorth: 20,
       townWorth: 30, // a town to take is worth its people plus this
+      footholdWorth: 25, // ...plus this for each further enemy town that taking it brings within reach of supply
       capitalWorth: 60, // and an enemy capital this much more
       lootPerPoint: 5, // a town to sack is worth its plunder at this many coins a point
       sackLootShare: 0.5, // a ruler short of coin sacks a town with plunder worth this share of sackOrKeep.richLoot
@@ -855,6 +886,24 @@ export const CONFIG = {
       lootShare: 0.6, // raiders carry off this share of the stores and the purse
       burnedShare: 0.5, // and burn this share of the huts
       killedShare: 0.1,
+    },
+    // Campaigns: a strong nation may send its army on to take (or sack) more than one town before it goes home.
+    campaign: {
+      maxGoals: 3, // most towns one campaign sets out to take or sack
+      secondAt: 1.3, // a second town if the attacker has this many times the defender's people...
+      thirdAt: 2.2, // ...a third at this many times
+      boldExtra: 1, // brave and cruel rulers aim one town further (within the most)
+      keepGoingShare: 0.55, // the host presses on only while it has this share of its greatest strength
+      nextTiles: 35, // and only to a town this close to the one it just took
+      minHost: 12, // nor with fewer soldiers than this
+      reinforceBelow: 0.65, // a campaign host below this share of its greatest strength is sent fresh levies...
+      reinforceEveryMonths: 6, // ...no more often than this...
+      maxReinforcements: 3, // ...and this many times a campaign at most
+      restMonths: 2, // after taking a town the host rests in it this long before marching on...
+      hurtRestMonths: 2, // ...this much longer if badly hurt...
+      waitMonths: 6, // ...and up to this long, if it is waiting on fresh levies
+      healPerMonth: 2, // hit points a resting soldier gets back each month
+      homeHealPerMonth: 1.5, // ...and one home again among the townsfolk, or on guard in a town of their own
     },
     regroupMonths: 14, // an attacker with no army left tries to raise another for this long before giving up
     peaceYears: 12, // after a war, the same two peoples keep the peace this long
@@ -1179,10 +1228,13 @@ export const CONFIG = {
     buildMonths: 6, // the army waits at the port this long while the fleet is built
     buildWaitMonths: 24, // no timber for ships in this long: the war is called off
     transportWood: 30,
+    transportWool: 4, // wool woven into a troop ship's sails (a sea power without sheep must buy it)
     transportHolds: 20, // soldiers to a troop ship
     maxTransports: 5,
     warshipWood: 50,
     warshipCoins: 10,
+    warshipWool: 8,
+    sailclothPrice: 6, // coins for each wool's worth of sailcloth bought from merchants, when a nation has no wool of its own // wool for a warship's sails
     escorts: 2, // warships sent with the troop ships
     defenders: 3, // warships a people put out against an attack from the sea
     blockaders: 2, // at war, a people with a shipyard sends this many warships to blockade the enemy's best fishing port (no fish while they lie off it)
@@ -1257,13 +1309,43 @@ export const CONFIG = {
     warChanceAgainst: 0.06, // added to other neighbours' yearly chance of war on it
   },
 
-  // Fish: shoals turn up on random tiles of open water, and are fished out; boats go where the fish are.
+  // Command: generals' traits, battle order, flanking and the shield wall.
+  command: {
+    goodChance: 0.7, // a new general's first trait is a gift this often (else a failing)
+    secondTraitRank: 3, // at this many stars a general learns a second gift
+    orderRank: 2, // from this many stars (less the traits' head start) a host draws up in battle order: riders on the wings
+    shieldRank: 3, // ...and from this many, swordsmen and spearmen lock shields
+    frontCone: 1.05, // radians either side of where a soldier faces that count as "in front" (60 degrees)
+    rearCone: 2.1, // beyond this from the front (120 degrees) a blow comes from behind
+    sideBonus: 0.3, // a blow from the side does this much more harm...
+    rearBonus: 0.6, // ...and from behind, this much more
+    shieldMelee: 0.5, // a locked shield wall takes this share of a blow from the front...
+    shieldArrow: 0.35, // ...and of an arrow from the front
+    shieldPace: 0.85, // and moves at this share of its pace, to keep the line
+    shieldKnock: 1.6, // a shield wall drives back the men it strikes this much further
+    flankTiles: 7, // riders in battle order look this far for an enemy already locked in a fight, to take him in the flank or rear
+  },
+
+  // Fish: scarce, and found in few places. Most of the sea is near empty; the fish gather on a handful of
+  // fishing banks in the shallows off the coast. A town whose grounds take in a bank eats well, and is worth
+  // fighting for; the rest of the coast gets the odd thin shoal.
   fish: {
-    waterPerShoal: 18, // the sea holds about one shoal to this many water tiles
-    spawnPerMonth: 8, // new shoals a month, while there are fewer than that
-    minFish: 50, // food in a shoal
-    maxFish: 180,
+    waterPerBank: 2200, // one fishing bank to about this many water tiles...
+    minBanks: 4, // ...but at least this many in any world,
+    maxBanks: 14, // and no more than this
+    bankRadius: 2, // a bank covers the water this far round its middle
+    bankCoast: 4, // a bank lies within this many tiles of land (the shallows)
+    bankApart: 28, // and this far from any other bank
+    bankShare: 0.5, // a bank holds shoals on about this share of its tiles at most
+    bankRegrowPerMonth: 1, // shoals that come back to the banks each month (fished faster than this, a bank runs thin)
+    bankMinFish: 120, // food in a bank shoal
+    bankMaxFish: 260,
+    openWaterPerShoal: 450, // out on the rest of the sea: one thin shoal to this many water tiles
+    openSpawnPerMonth: 1,
+    minFish: 20, // food in an open-sea shoal
+    maxFish: 60,
     fishersPerShoal: 6, // fishers one shoal keeps busy
+    bankWorth: 20, // a town that fishes a bank is worth this much more to a conqueror (and to settlers looking for land)
   },
   sea: {
     shipyardFishBonus: 0.6, // boats from a shipyard bring in this much more fish (and fish further out)
@@ -1380,6 +1462,30 @@ export const CONFIG = {
       peaceChance: 0.1, // ...and in peace this often (cruel rulers twice as often, kind ones never)
       unrestFrom: 25, // only into a town this ripe for trouble: unrest, plus mood below 50, plus loyalty below 40
     },
+  },
+
+  // Frontier forts (see strongholds.ts): watch forts toward neighbours, supply forts toward far enemy towns.
+  strongholds: {
+    wood: 40, // to raise one, from the town that builds it...
+    stone: 15,
+    coins: 40, // ...and from the treasury
+    keepTreasury: 120, // not built if it would leave less than this
+    buildMonths: 8,
+    upkeepCoins: 4, // a year, besides the garrison's pay (soldiers' wages)
+    garrison: 6, // soldiers on its walls when fully manned
+    maxPerCiv: 4,
+    townsPerFort: 3, // one fort, and one more for every this many towns
+    chancePerYear: { default: 0.25, wise: 0.35, brave: 0.3, cruel: 0.35, kind: 0.15, foolish: 0.1 } as Record<string, number>,
+    minFromTown: 8, // at least this far from any town...
+    maxFromTown: 30, // ...and no further than this from the town that builds it
+    minApart: 15,
+    sight: 12, // its lookouts see this far: armies marching past are spotted
+    foodCap: 60, // food it keeps for armies passing
+    homeKeepsYears: 0.75, // its town sends food only above this many years of its own
+    stormTiles: 2.5, // enemies this close attack it...
+    stormRatio: 2, // ...and take it when they outnumber the garrison this many times over
+    shotsPerMan: 1, // each month each defender shoots...
+    shotDamage: 2, // ...for this much
   },
 
   // Unrest: what an unhappy or disloyal town does about it (see unrest.ts).
@@ -1605,6 +1711,8 @@ export const CONFIG = {
     lingerMonths: 4, // a battle's icon stays this long after the last blow
     badgePx: 17, // radius of the crossed-swords badge on screen
     lootBadgeMonths: 6, // a looted or sacked town shows a fire badge this many months
+    riotBadgeMonths: 4, // a town that rioted shows a shaking pitchfork and flames this many months
+    risingBadgeMonths: 10, // ...and one whose people rose in revolt, this many
     captureBadgeMonths: 6, // a captured town shows a breaking-shield badge this many months
     watchTilePx: 70, // how close "Watch" zooms in
     flySeconds: 1.1, // how long the camera takes to fly there

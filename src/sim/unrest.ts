@@ -33,6 +33,8 @@ export class UnrestSystem {
   readonly agitators: Agitator[] = [];
   /** Town id -> months the secret police went unpaid (they stop working). */
   private unpaid = new Set<number>();
+  /** Town id -> the last riot or rising there, for the badge over the town. */
+  readonly risings = new Map<number, { tick: number; kind: 'riot' | 'rising'; won: boolean }>();
 
   constructor(private sim: Sim) {}
 
@@ -141,6 +143,7 @@ export class UnrestSystem {
     v.food -= food;
     sim.fire.igniteOuter(v, Math.max(1, Math.round(v.huts * U.riotHousesBurned)), 'riot');
     this.byVillage.set(v.id, Math.max(0, this.of(v) - U.riotRelief));
+    this.risings.set(v.id, { tick: sim.tick, kind: 'riot', won: false });
     sim.emit({ kind: 'riot', tick: sim.tick, villageName: v.name, civName: sim.civ(v.civId)?.name ?? '?', killed, food: Math.round(food), agitated: this.agitatorsIn(v).length > 0 });
   }
 
@@ -178,6 +181,7 @@ export class UnrestSystem {
     }
     sim.fire.igniteOuter(v, Math.max(1, Math.round(v.huts * R.housesBurned)), 'riot');
     const leader = governor ?? sim.governors.person(v);
+    this.risings.set(v.id, { tick: sim.tick, kind: 'rising', won });
     sim.emit({ kind: 'uprising', tick: sim.tick, villageName: v.name, civName: civ.name, rebels, soldiers: garrison.length, won, rebelsDead: killedPeople, soldiersDead, agitated: agit > 0, governor: governor ? snap(governor) : null });
     if (won) {
       this.byVillage.set(v.id, R.afterWin);
@@ -195,6 +199,7 @@ export class UnrestSystem {
   forgetVillage(id: number): void {
     this.byVillage.delete(id);
     this.crushed.delete(id);
+    this.risings.delete(id);
     for (let i = this.agitators.length - 1; i >= 0; i--) if (this.agitators[i].villageId === id) this.agitators.splice(i, 1);
   }
 }

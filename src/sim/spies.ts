@@ -440,8 +440,11 @@ export class SpySystem {
       // Close and big: a town to take and hold. Far, or rich and the ruler short of coin: a town to sack.
       const K = CONFIG.war.sackOrKeep;
       const greedy = civ.treasury < K.brokeTreasury || trait === 'cruel';
-      const aim: 'take' | 'sack' = near > R.farTiles || (greedy && loot > K.richLoot * G.sackLootShare) ? 'sack' : 'take';
-      const worth = aim === 'take' ? pop + G.townWorth + (other.capitalId === v.id ? G.capitalWorth : 0) : loot / G.lootPerPoint + pop * 0.3;
+      const aim: 'take' | 'sack' = other.rebelOf === civ.id ? 'take' : near > R.farTiles || (greedy && loot > K.richLoot * G.sackLootShare) ? 'sack' : 'take';
+      // A town that brings more of the enemy within reach of supply is a foothold for the next war.
+      let foothold = 0;
+      if (aim === 'take') for (const o of sim.villagesOf(other.id)) if (o !== v && sim.knowsOf(civ.id, o) && !sim.war.suppliable(civ.id, o) && Math.hypot(o.x - v.x, o.y - v.y) <= CONFIG.war.supply.plan.maxReachTiles) foothold++;
+      const worth = aim === 'take' ? pop + G.townWorth + (other.capitalId === v.id ? G.capitalWorth : 0) + foothold * G.footholdWorth + sim.fish.banksIn(v) * CONFIG.fish.bankWorth + sim.animals.groundsOf(v).length * CONFIG.animals.groundWorth : loot / G.lootPerPoint + pop * 0.3;
       const score = worth * Math.min(odds, G.oddsCap) / (1 + near / G.distanceTiles);
       if (!best || score > best.score) best = { target: v, defender: other, odds, aim, score };
     }

@@ -12,9 +12,9 @@ import { Tile } from './tiles';
 import type { Civ, Sim } from './sim';
 
 export type TechId =
-  | 'stoneTools' | 'hunting' | 'palisades' | 'watchTowers'
+  | 'stoneTools' | 'palisades' | 'watchTowers'
   | 'farming' | 'pottery' | 'milling'
-  | 'husbandry' | 'horseback'
+  | 'husbandry' | 'horseback' | 'heavyPlough' | 'parchment' | 'salting'
   | 'archery' | 'crossbows' | 'chivalry' | 'siegeEngines'
   | 'masonry' | 'stoneWalls' | 'castles'
   | 'mining' | 'bronze' | 'iron' | 'steel' | 'currency'
@@ -39,22 +39,24 @@ export interface Tech {
 
 export const TECHS: Tech[] = [
   { id: 'stoneTools', name: 'Stone Tools', age: 0, lane: 'stone', needs: [], gives: 'axes and scrapers' },
-  { id: 'hunting', name: 'Hunting', age: 0, lane: 'animals', needs: [], gives: 'hunters' },
   { id: 'palisades', name: 'Wooden Palisades', age: 0, lane: 'defense', needs: [], gives: 'palisades round towns' },
   { id: 'watchTowers', name: 'Watch Towers', age: 0, lane: 'defense', needs: ['palisades'], gives: 'towers on the walls' },
   { id: 'farming', name: 'Farming', age: 0, lane: 'food', needs: [], gives: 'more food from the fields' },
-  { id: 'archery', name: 'Archery', age: 0, lane: 'war', needs: ['hunting'], gives: 'archers' },
+  { id: 'archery', name: 'Archery', age: 0, lane: 'war', needs: [], gives: 'archers' },
   { id: 'mining', name: 'Mining', age: 0, lane: 'metal', needs: ['stoneTools'], needsLand: 'a deposit of ore', gives: 'mines for copper, iron, coal, silver and gold' },
   { id: 'fishing', name: 'Fishing', age: 0, lane: 'sea', needs: [], needsLand: 'a coast', gives: 'fish from the shallows' },
   { id: 'pottery', name: 'Pottery', age: 1, lane: 'food', needs: ['farming'], gives: 'food kept longer' },
-  { id: 'husbandry', name: 'Animal Husbandry', age: 1, lane: 'animals', needs: ['hunting'], gives: 'tamed herds' },
+  { id: 'husbandry', name: 'Animal Husbandry', age: 1, lane: 'animals', needs: [], needsLand: 'an animal ground', gives: 'herds of horses, cattle and sheep penned on their grounds' },
+  { id: 'salting', name: 'Salting', age: 1, lane: 'food', needs: ['husbandry', 'pottery'], needsLand: 'a pig ground', gives: 'salt pork: armies carry more food further, and march in better heart' },
+  { id: 'parchment', name: 'Parchment', age: 1, lane: 'wealth', needs: ['husbandry', 'writing'], needsLand: 'a cattle or sheep ground', gives: 'scholars study faster in towns with leather to spare' },
   { id: 'masonry', name: 'Masonry', age: 1, lane: 'stone', needs: ['stoneTools'], gives: 'quarries' },
   { id: 'bronze', name: 'Bronze Working', age: 1, lane: 'metal', needs: ['mining'], needsLand: 'copper', gives: 'bronze weapons' },
   { id: 'writing', name: 'Writing', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'libraries and scholars' },
   { id: 'faith', name: 'Faith', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'chapels and churches' },
   { id: 'shipbuilding', name: 'Shipbuilding', age: 1, lane: 'sea', needs: ['fishing'], gives: 'boats' },
   { id: 'milling', name: 'Milling', age: 1, lane: 'food', needs: ['pottery'], gives: 'windmills' },
-  { id: 'horseback', name: 'Horseback Riding', age: 2, lane: 'animals', needs: ['husbandry'], needsLand: 'wild horses', gives: 'riders' },
+  { id: 'horseback', name: 'Horseback Riding', age: 2, lane: 'animals', needs: ['husbandry'], needsLand: 'a horse ground, or horses enough to learn on', gives: 'riders' },
+  { id: 'heavyPlough', name: 'Heavy Plough', age: 2, lane: 'food', needs: ['husbandry', 'milling'], needsLand: 'a cattle or horse ground', gives: 'ox teams: more from the fields of towns near a cattle or horse ground' },
   { id: 'stoneWalls', name: 'Stone Walls', age: 2, lane: 'defense', needs: ['watchTowers', 'masonry'], needsLand: 'stone', gives: 'stone walls' },
   { id: 'iron', name: 'Iron Working', age: 2, lane: 'metal', needs: ['bronze'], needsLand: 'iron ore', gives: 'iron weapons and armour' },
   { id: 'currency', name: 'Currency', age: 2, lane: 'wealth', needs: ['mining'], needsLand: 'gold or silver', gives: 'more coin from trade' },
@@ -74,7 +76,7 @@ export function tech(id: TechId): Tech {
 }
 
 /** Technologies every people knows from the start. */
-export const STARTING_TECHS: TechId[] = ['stoneTools', 'hunting', 'palisades', 'watchTowers', 'farming'];
+export const STARTING_TECHS: TechId[] = ['stoneTools', 'palisades', 'watchTowers', 'farming'];
 
 export interface Research {
   known: Set<TechId>;
@@ -228,10 +230,18 @@ export class TechSystem {
       case 'castles':
         return deposits(['stone']) && deposits(['iron']);
       case 'horseback':
-        // Wild horses on their land, or horses of their own (bred, bought or taken).
-        return vs.some((v) => v.store.horses >= 1 || sim.animals.herdsNear(v).some((h) => h.kind === 'horse'));
+        // A horse ground on their land, or enough horses of their own (bought or taken) to learn on.
+        return sim.animals.groundsOfCiv(civ.id, 'horse').length > 0 || vs.reduce((n, v) => n + v.store.horses, 0) >= CONFIG.animals.horsesForRiding;
       case 'fishing':
         return vs.some((v) => this.coastal(v.x, v.y, v.claimRadius));
+      case 'husbandry':
+        return sim.animals.groundsOfCiv(civ.id).some((h) => h.kind !== 'pig');
+      case 'salting':
+        return sim.animals.groundsOfCiv(civ.id, 'pig').length > 0;
+      case 'parchment':
+        return sim.animals.groundsOfCiv(civ.id).some((h) => h.kind === 'cattle' || h.kind === 'sheep');
+      case 'heavyPlough':
+        return sim.animals.groundsOfCiv(civ.id).some((h) => h.kind === 'cattle' || h.kind === 'horse');
       default:
         return true;
     }
@@ -267,7 +277,15 @@ export class TechSystem {
     }
     // Scholars in the libraries study far faster than ordinary folk pick things up.
     let scholars = 0;
-    for (const v of this.sim.villagesOf(civ.id)) scholars += this.sim.scholarsIn(v);
+    // With Parchment, scholars in a town with leather to spare get through more (and use up a little leather).
+    const parchment = this.knows(civ.id, 'parchment');
+    for (const v of this.sim.villagesOf(civ.id)) {
+      const n = this.sim.scholarsIn(v);
+      if (n > 0 && parchment && v.store.leather >= CONFIG.animals.parchmentLeather * 2) {
+        scholars += n * (1 + CONFIG.animals.parchmentStudy);
+        v.store.leather -= CONFIG.animals.parchmentLeather;
+      } else scholars += n;
+    }
     return (people * t.pointsPerPerson + scholars * CONFIG.scholars.pointsEach) * factor * this.sim.notables.studyGain(civ.id);
   }
 
@@ -319,8 +337,9 @@ export class TechSystem {
     let bestScore = -Infinity;
     for (const id of options) {
       const t = tech(id);
-      // A people that keeps horses wants to ride them to war: husbandry, riding and knighthood draw it.
-      const horses = (id === 'husbandry' || id === 'horseback' || id === 'chivalry') && this.sim.villagesOf(civ.id).some((v) => v.store.horses >= 1) ? CONFIG.tech.horseInterest : 0;
+      // Each animal ground a people holds draws it toward that animal's learning: horse grounds to riding and
+      // knighthood, cattle to the plough and parchment, sheep to the sea (sails), pigs to salting.
+      const horses = this.groundPull(civ.id, id);
       // A people with walled neighbours wants engines to break them: catapults draw it, the more so against stone.
       const walls = id === 'siegeEngines' ? this.wallsNear(civ.id) : 0;
       // A people whose towns are full of foreign spies, or restless, wants a secret police.
@@ -334,6 +353,21 @@ export class TechSystem {
       }
     }
     return best;
+  }
+
+  /** How strongly the animal grounds a nation holds draw it toward a technology. */
+  private groundPull(civId: number, id: TechId): number {
+    const pulls: Record<string, TechId[]> = {
+      horse: ['husbandry', 'horseback', 'chivalry', 'heavyPlough'],
+      cattle: ['husbandry', 'heavyPlough', 'parchment'],
+      sheep: ['husbandry', 'parchment', 'shipbuilding'],
+      pig: ['salting'],
+    };
+    let n = 0;
+    for (const h of this.sim.animals.groundsOfCiv(civId)) if (pulls[h.kind].includes(id)) n += CONFIG.animals.techInterest;
+    // Horses of their own (bought or taken) draw a people to ride them, as before.
+    if ((id === 'horseback' || id === 'chivalry') && this.sim.villagesOf(civId).some((v) => v.store.horses >= 1)) n += CONFIG.tech.horseInterest / 2;
+    return n;
   }
 
   /** How much a nation wants catapults: walled towns of peoples it knows (stone walls count double). */

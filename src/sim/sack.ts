@@ -56,6 +56,9 @@ export interface Wagon extends Walker {
   guards: number;
   /** No wagon: a few soldiers carrying the plunder on their backs. */
   onFoot?: boolean;
+  /** A supply wagon taking food out to an army in the field (this war), not plunder home; back: going home empty. */
+  supplyWar?: number;
+  back?: boolean;
   prevX: number;
   prevY: number;
 }
@@ -447,6 +450,31 @@ export class SackSystem {
         continue;
       }
       w.homeId = dest.id;
+      if (w.supplyWar !== undefined && !w.back) {
+        // A supply wagon makes for the army it feeds, wherever it has got to.
+        const host = sim.war.soldiers.filter((s) => s.warId === w.supplyWar && s.civId === w.civId && s.hp > 0 && !s.routed && s.state !== 'return');
+        if (host.length === 0) {
+          w.back = true;
+        } else {
+          let cx = 0;
+          let cy = 0;
+          for (const s of host) {
+            cx += s.x;
+            cy += s.y;
+          }
+          cx /= host.length;
+          cy /= host.length;
+          if (this.caught(w, done)) continue;
+          if (Math.hypot(cx - w.x, cy - w.y) < 3) {
+            sim.war.supplyArrived(w, host);
+            w.back = true;
+            continue;
+          }
+          const r = sim.nav.step(w, cx, cy, K.wagonTilesPerMonth * sim.trade.roadSpeed(w.x, w.y), { civId: w.civId });
+          if (r === 'stuck') w.back = true;
+          continue;
+        }
+      }
       // Caught on the road.
       const foe = sim.war.enemyOf(w.civId);
       const hunters = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && !s.routed && Math.hypot(s.x - w.x, s.y - w.y) < K.catchTiles).length;
@@ -458,11 +486,38 @@ export class SackSystem {
       }
       const r = sim.nav.step(w, dest.x + 0.5, dest.y + 0.5, K.wagonTilesPerMonth * sim.trade.roadSpeed(w.x, w.y), { civId: w.civId });
       if (r === 'there' || r === 'stuck') {
-        if (r === 'there') this.unload(w, dest);
+        if (r === 'there') {
+          this.unload(w, dest, w.supplyWar === undefined);
+          // The escort is home again.
+          if (w.supplyWar !== undefined) dest.population += w.guards;
+        }
         done.add(w);
       }
     }
     if (done.size) this.wagons = this.wagons.filter((w) => !done.has(w));
+  }
+
+  /** Enemies or outlaws who outnumber a supply wagon's escort two to one take it. */
+  private caught(w: Wagon, done: Set<Wagon>): boolean {
+    const sim = this.sim;
+    const K = S();
+    const foe = sim.war.enemyOf(w.civId);
+    const hunters = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && !s.routed && Math.hypot(s.x - w.x, s.y - w.y) < K.catchTiles).length;
+    const rogues = sim.bandits.parties.filter((p) => Math.hypot(p.x - w.x, p.y - w.y) < K.catchTiles).reduce((n, p) => n + p.n, 0);
+    if (hunters + rogues <= w.guards * 2) return false;
+    this.seized(w, foe, hunters >= rogues);
+    done.add(w);
+    return true;
+  }
+
+  /** A town sends a wagon of food out to its army in the field, with an escort. */
+  sendSupply(from: Village, warId: number, civId: number, food: number, guards: number): void {
+    this.wagons.push({ id: this.nextId++, civId, homeId: from.id, fromId: from.id, load: { food }, weight: Math.min(S().wagonLoad, food / 4), guards, supplyWar: warId, x: from.x + 0.5, y: from.y + 0.5, prevX: from.x + 0.5, prevY: from.y + 0.5 });
+  }
+
+  /** Supply wagons on the road to this war's army, from this side. */
+  suppliesOut(warId: number, civId: number): number {
+    return this.wagons.filter((w) => w.supplyWar === warId && w.civId === civId && !w.back).length;
   }
 
   /**
@@ -524,6 +579,10 @@ export class SackSystem {
         if (d < bd) [bd, best] = [d, v];
       }
       if (best) this.unload({ ...w, civId: foe }, best, false);
+      if (w.supplyWar !== undefined) {
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Soldiers of ${sim.civ(foe ?? -1)?.name ?? 'the enemy'} fell on a supply wagon bound for the army of ${sim.civ(w.civId)?.name ?? '?'}, cut down its ${w.guards} guard${w.guards === 1 ? '' : 's'} and took the food${best ? ` to ${best.name}` : ''}.` });
+        return;
+      }
       sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Soldiers of ${sim.civ(foe ?? -1)?.name ?? 'the enemy'} fell on a wagon of plunder bound for ${sim.village(w.homeId)?.name ?? 'home'} and took it back${best ? ` to ${best.name}` : ''}.` });
       return;
     }
@@ -532,7 +591,7 @@ export class SackSystem {
       camp.loot += (w.load.coins ?? 0) + w.weight;
       camp.food += w.load.food ?? 0;
     }
-    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Outlaws${camp ? ` of ${camp.name}` : ''} fell on a wagon of plunder bound for ${sim.village(w.homeId)?.name ?? 'home'} and took the lot.` });
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Outlaws${camp ? ` of ${camp.name}` : ''} fell on a ${w.supplyWar !== undefined ? 'supply wagon' : 'wagon of plunder'} bound for ${sim.village(w.homeId)?.name ?? 'home'} and took the lot.` });
   }
 
   forgetVillage(id: number): void {

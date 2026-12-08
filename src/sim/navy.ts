@@ -381,19 +381,34 @@ export class NavySystem {
     return !port || this.landId(s.x, s.y) !== this.landOf(port);
   }
 
-  private pay(v: Village, wood: number, coins: number): boolean {
+  private pay(v: Village, wood: number, coins: number, wool = 0): boolean {
     const sim = this.sim;
     const civ = sim.civ(v.civId);
     const capital = civ ? sim.village(civ.capitalId) : undefined;
     const woodHave = v.store.wood + (capital && capital !== v ? capital.store.wood : 0);
     const coinsHave = v.coins + (civ?.treasury ?? 0);
+    // Sails are woven from wool: from the yard's own stores first, then any town of the nation sends it.
+    const towns = [v, ...sim.villagesOf(v.civId).filter((o) => o !== v)];
+    const woolHave = towns.reduce((n, o) => n + o.store.wool, 0);
+    // Short of wool, a nation with a market buys sailcloth from the merchants, dearly.
+    const market = towns.some((o) => sim.buildings.has(o, 'market'));
+    const woolShort = Math.max(0, wool - woolHave);
+    if (woolShort > 0 && !market) return false;
+    coins += woolShort * CONFIG.navy.sailclothPrice;
     if (woodHave < wood || coinsHave < coins) return false;
+    let need = wool - woolShort;
+    for (const o of towns) {
+      if (need <= 0) break;
+      const take = Math.min(o.store.wool, need);
+      o.store.wool -= take;
+      need -= take;
+    }
     const fromHere = Math.min(v.store.wood, wood);
     v.store.wood -= fromHere;
     if (capital && capital !== v) capital.store.wood -= wood - fromHere;
     const c1 = Math.min(civ?.treasury ?? 0, coins);
-    if (civ) civ.treasury -= c1;
-    v.coins -= coins - c1;
+    if (civ) civ.treasury = Math.max(0, civ.treasury - c1);
+    v.coins = Math.max(0, v.coins - (coins - c1));
     return true;
   }
 
@@ -735,7 +750,7 @@ export class NavySystem {
         const yards = sim.villagesOf(civ.id).filter((v) => sim.buildings.has(v, 'shipyard') && this.harbour(v) && !building.some((o) => o.yardId === v.id));
         yards.sort((a, b) => sim.buildings.level(b, 'shipyard') - sim.buildings.level(a, 'shipyard') || b.store.wood - a.store.wood);
         for (const yard of yards) {
-          if (!this.pay(yard, n.warshipWood, n.warshipCoins)) continue;
+          if (!this.pay(yard, n.warshipWood, n.warshipCoins, n.warshipWool)) continue;
           this.orders.push({ civId: civ.id, yardId: yard.id, kind: 'warship', left: n.shipMonths.warship });
           if (!this.orderTold.has(civ.id)) {
             this.orderTold.add(civ.id);
@@ -924,7 +939,7 @@ export class NavySystem {
     const want = Math.max(1, Math.min(n.maxTransports, Math.ceil(army / n.transportHolds)));
     let built = 0;
     for (let i = 0; i < want; i++) {
-      if (!this.pay(port, n.transportWood, 0)) break;
+      if (!this.pay(port, n.transportWood, 0, n.transportWool)) break;
       if (this.launch(war.attackerId, war.id, 'transport', port, 'load')) built++;
     }
     let warships = 0;
@@ -935,7 +950,7 @@ export class NavySystem {
       warships++;
     }
     for (let i = warships; i < n.escorts && built > 0; i++) {
-      if (!this.pay(port, n.warshipWood, n.warshipCoins)) break;
+      if (!this.pay(port, n.warshipWood, n.warshipCoins, n.warshipWool)) break;
       if (this.launch(war.attackerId, war.id, 'warship', port, 'load')) warships++;
     }
     if (built > 0) {
