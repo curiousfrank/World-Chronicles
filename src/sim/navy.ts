@@ -496,6 +496,8 @@ export class NavySystem {
     const land = this.landId(s.x, s.y);
     const own = sim.villagesOf(s.civId).find((v) => this.landOf(v) === land);
     if (own) own.population++;
+    // No town of theirs there: they wander, looking for somewhere to live.
+    else sim.leavers.wander(s.civId, s.homeId, s.x, s.y, 1);
     s.hp = -999;
   }
 
@@ -534,7 +536,7 @@ export class NavySystem {
       home.food += ship.stores;
       this.unload(ship, home);
       if (refund) home.store.wood += (ship.kind === 'warship' ? CONFIG.navy.warshipWood : CONFIG.navy.transportWood) * 0.5;
-    }
+    } else this.crewAshore(ship);
     ship.crew = 0;
     ship.stores = 0;
     ship.hp = 0;
@@ -592,8 +594,31 @@ export class NavySystem {
       ship.task = 'home';
       return;
     }
-    // Nowhere to go: the crew bring her into the nearest shore and scatter.
+    // Nowhere to go: the crew bring her into the nearest shore and go ashore to find a new home.
+    this.crewAshore(ship);
+    ship.crew = 0;
     ship.hp = 0;
+  }
+
+  /** The crew of a ship with no home port take what food is aboard and go ashore on the nearest land as wanderers. */
+  private crewAshore(ship: Ship): void {
+    if (ship.crew <= 0) return;
+    let best: Point | null = null;
+    let bd = Infinity;
+    for (let dy = -8; dy <= 8; dy++) for (let dx = -8; dx <= 8; dx++) {
+      const x = Math.floor(ship.x) + dx;
+      const y = Math.floor(ship.y) + dy;
+      if (this.landId(x, y) < 0) continue;
+      const d = dx * dx + dy * dy;
+      if (d < bd) {
+        bd = d;
+        best = { x, y };
+      }
+    }
+    // (Far out at sea with no land in sight, she goes down with them.)
+    if (best) this.sim.leavers.wander(ship.civId, ship.homeId, best.x + 0.5, best.y + 0.5, ship.crew, ship.stores);
+    ship.crew = 0;
+    ship.stores = 0;
   }
 
   /**
@@ -1408,7 +1433,8 @@ export class NavySystem {
             for (const [g, m] of Object.entries(r.loot)) ship.cargo[g] = (ship.cargo[g] ?? 0) + m;
             this.sendHome(ship);
           }
-          // (No ship to go back to: they are hunted down.)
+          // (No ship to go back to: they are left to wander the enemy's land, with what they carry.)
+          else sim.leavers.wander(r.civId, ship?.homeId ?? 0, r.x, r.y, r.men, r.loot.food ?? 0);
           r.men = 0;
           continue;
         }

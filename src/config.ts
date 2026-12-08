@@ -255,7 +255,7 @@ export const CONFIG = {
     lineWatchTiles: 7, // ...where each soldier walking the lines watches this much of it...
     lineCatchMax: 0.85,
     foundMin: 8, // people out in the wilds, this many or more, set out as settlers to found a hamlet where they may
-    strayTries: 4, // times a party with nowhere to go walks on and looks again // ...and are caught at most this often
+    starveShare: 0.08, // with no food left on the road, this share of a party dies each month // ...and are caught at most this often
     // A besieged town: each month, when the food runs out or the people despair, some try to slip away.
     desertHungry: 0.04, // share a month with no food left
     desertUnhappy: 0.02, // share a month at mood 0 (less the happier they are, none at leaveBelowMood)

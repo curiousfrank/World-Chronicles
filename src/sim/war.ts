@@ -1858,8 +1858,9 @@ export class WarSystem {
     if (s.state === 'return' || !goal) {
       const home = sim.village(s.homeId) ?? sim.villagesOf(s.civId)[0];
       if (!home) {
-        // Nowhere left to go home to: the soldier is lost.
-        s.hp = 0;
+        // Nowhere left to go home to: the soldier wanders, looking for somewhere to live.
+        if (!s.leader) sim.leavers.wander(s.civId, s.homeId, s.x, s.y, 1, s.food ?? 0);
+        s.hp = s.leader ? 0 : -999;
         return;
       }
       s.homeId = home.id;
@@ -1876,6 +1877,7 @@ export class WarSystem {
         const land = this.navy.landId(s.x, s.y);
         const own = sim.villagesOf(s.civId).find((v) => this.navy.landOf(v) === land);
         if (!own) {
+          if (!s.leader) sim.leavers.wander(s.civId, s.homeId, s.x, s.y, 1, s.food ?? 0);
           s.hp = -999;
           return;
         }

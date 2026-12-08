@@ -83,6 +83,15 @@ export class LeaverSystem {
     void sim;
   }
 
+  /**
+   * People adrift on the land with nowhere to go (sailors put ashore, soldiers left behind, settlers who lost their
+   * home): they become wanderers, who look for a place to settle or a town to take them in.
+   */
+  wander(civId: number, fromId: number, x: number, y: number, people: number, food = 0): void {
+    if (people <= 0) return;
+    this.parties.push({ id: this.nextId++, civId, fromId, toId: 0, tx: x, ty: y, people, why: 'crowded', x, y, prevX: x, prevY: y, coins: 0, food, goods: {}, months: 0, strays: 0 });
+  }
+
   private wilds(from: Village): [number, number] {
     const sim = this.sim;
     const r = CONFIG.leavers.wildsTiles;
@@ -104,6 +113,16 @@ export class LeaverSystem {
       p.prevX = p.x;
       p.prevY = p.y;
       p.months++;
+      // On the road they live on the food they carry; when it is gone, they starve.
+      p.food -= (p.people * CONFIG.economy.foodEatenPerPerson) / 12;
+      if (p.food < 0) {
+        p.food = 0;
+        p.people -= Math.max(1, Math.round(p.people * L.starveShare));
+        if (p.people <= 0) {
+          p.gone = true;
+          continue;
+        }
+      }
       const trail: { x: number; y: number }[] = [];
       for (let k = 0; k < steps && !p.gone; k++) {
         const to = p.toId ? sim.village(p.toId) : undefined;
@@ -181,10 +200,7 @@ export class LeaverSystem {
         p.ty = next.y + 0.5;
         return;
       }
-      if (p.strays > CONFIG.leavers.strayTries) {
-        p.gone = true;
-        return;
-      }
+      // Nowhere yet: they walk on and look again (living on what they carry, and starving when it runs out).
       [p.tx, p.ty] = this.wilds({ x: Math.floor(p.x), y: Math.floor(p.y) } as Village);
       return;
     }

@@ -116,7 +116,10 @@ const PLANK = rgb('#9b6b3a');
 const PLANK_DARK = rgb('#7f552c');
 const LOG_END = rgb('#d9b27a');
 const ROPE = rgb('#d8c79a');
-const FISH_SILVER = rgb('#d9e4ea');
+const FISH_SILVER = rgb('#c9d6de');
+const FISH_BACK = rgb('#4f6f86');
+const FISH_FIN = rgb('#8aa2b4');
+const FISH_EYE = rgb('#111111');
 const SHOAL_DARK = rgb('#2c5a78');
 const FOOTING = rgb('#8d877c');
 const CROP_GREEN = rgb('#7fae46');
@@ -1489,6 +1492,29 @@ export class Renderer3D {
     }
   }
 
+  /** A fish: a plump body tapering to a forked tail, a fin on its back, a darker back, an eye; pitched as it leaps. */
+  private addFish(x: number, y: number, z: number, yaw: number, pitch: number, seed: number): void {
+    const b = this.cubes;
+    const s = 0.9 + (seed % 3) * 0.12;
+    const fwd = (u: number): [number, number, number] => [x + Math.sin(yaw) * Math.cos(pitch) * u, y + Math.sin(pitch) * u, z + Math.cos(yaw) * Math.cos(pitch) * u];
+    // Body: thickest a little behind the head, in three pieces.
+    for (const [u, w, h, l] of [[0.06, 0.035, 0.05, 0.05], [0, 0.05, 0.07, 0.08], [-0.065, 0.035, 0.05, 0.06], [-0.11, 0.02, 0.03, 0.04]] as const) {
+      const [px, py, pz] = fwd(u * s);
+      b.part(px, py, pz, yaw, 1, 0, 0, 0, -pitch, 0, 0, 0, w * s, h * s, l * s, FISH_SILVER);
+    }
+    // Darker back along the top.
+    const [bx, by, bz] = fwd(-0.01 * s);
+    b.part(bx, by + 0.03 * s, bz, yaw, 1, 0, 0, 0, -pitch, 0, 0, 0, 0.03 * s, 0.015 * s, 0.11 * s, FISH_BACK);
+    // Dorsal fin.
+    b.part(bx, by + 0.05 * s, bz, yaw, 1, 0, 0, 0, -pitch - 0.4, 0, 0, 0, 0.008 * s, 0.035 * s, 0.04 * s, FISH_FIN);
+    // Forked tail: two flukes spread up and down.
+    const [tx, ty, tz] = fwd(-0.145 * s);
+    for (const side of [-1, 1]) b.part(tx, ty + side * 0.022 * s, tz, yaw, 1, 0, 0, 0, -pitch + side * 0.7, 0, 0, 0, 0.008 * s, 0.05 * s, 0.03 * s, FISH_FIN);
+    // Eyes.
+    const [ex, ey, ez] = fwd(0.075 * s);
+    for (const side of [-1, 1]) b.box(ex + Math.cos(yaw) * side * 0.019 * s, ey + 0.01 * s, ez - Math.sin(yaw) * side * 0.019 * s, 0.012 * s, 0.012 * s, 0.012 * s, FISH_EYE);
+  }
+
   /** Shoals of fish: silver fish leaping and a darker swirl in the water. */
   private addShoals(sim: Sim): void {
     const W = sim.world.width;
@@ -1505,8 +1531,13 @@ export class Renderer3D {
         const r = 0.15 + 0.1 * k;
         const fx = x + Math.cos(a + t * 0.3) * r;
         const fz = z + Math.sin(a + t * 0.3) * r;
-        // A leap: up and down in an arc, for a third of the time.
-        if (ph < 0.33) this.cubes.box(fx, g + Math.sin((ph / 0.33) * Math.PI) * 0.18 + 0.02, fz, 0.04, 0.04, 0.12, FISH_SILVER, a + t);
+        // A leap: up and down in an arc, for a third of the time, nose up then nose down.
+        if (ph < 0.33) {
+          const q = ph / 0.33;
+          const yaw = a + t * 0.3 + Math.PI / 2;
+          const fy = g + Math.sin(q * Math.PI) * 0.22 + 0.02;
+          this.addFish(fx, fy, fz, yaw, (0.5 - q) * 1.4, k);
+        }
         this.cubes.box(fx, g + 0.005, fz, 0.12, 0.01, 0.12, SHOAL_DARK);
       }
     }

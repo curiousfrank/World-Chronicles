@@ -2137,7 +2137,9 @@ export class Sim {
     // Walking home after finding nowhere: back in their town (or lost on the way, if it is gone).
     if (band.homeward) {
       if (arrived || band.ticksWalked >= CONFIG.expansion.maxWalkTicks) {
-        if (home && home.civId === band.civId) home.population += band.population;
+        if (home && home.civId === band.civId && arrived) home.population += band.population;
+        // Home is gone, or they never got there: they wander and look for somewhere.
+        else this.leavers.wander(band.civId ?? 0, band.fromVillageId ?? 0, band.x, band.y, band.population);
       } else this.bands.push(band);
       return;
     }
@@ -2166,7 +2168,10 @@ export class Sim {
           return;
         }
         home.population += band.population;
+        return;
       }
+      // No home of their own to go back to: they wander and look for somewhere.
+      this.leavers.wander(band.civId ?? 0, band.fromVillageId ?? 0, band.x, band.y, band.population);
       return;
     }
     const from = band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined;
