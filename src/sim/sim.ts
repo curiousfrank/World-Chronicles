@@ -302,6 +302,10 @@ export class Sim {
   readonly royals: RoyalSystem;
   readonly leavers: LeaverSystem;
   readonly fish: FishSystem;
+  /** Towns looted or sacked lately, and the month they were last plundered (for the map's fire badges). */
+  readonly looted = new Map<number, number>();
+  /** Towns taken in war lately, and the month they fell (for the map's breaking-shield badges). */
+  readonly captured = new Map<number, number>();
   readonly nav: Nav;
   readonly notables: NotableSystem;
   readonly seasons: SeasonSystem;

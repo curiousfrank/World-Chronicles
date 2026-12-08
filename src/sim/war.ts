@@ -3282,6 +3282,7 @@ export class WarSystem {
     v.civId = winner.id;
     v.color = winner.color;
     sim.loyalty.captured(v);
+    sim.captured.set(v.id, sim.tick);
     sim.claimVersion++;
     sim.forts.refresh();
     // Soldiers who called it home now belong to nowhere: send them to their nearest village.

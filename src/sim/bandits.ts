@@ -350,6 +350,7 @@ export class BanditSystem {
 
   private strike(camp: BanditCamp, v: Village, how: string, p?: BanditParty): void {
     const sim = this.sim;
+    sim.looted.set(v.id, sim.tick);
     const b = CONFIG.bandits;
     const n = p?.n ?? camp.rogues;
     const food = Math.min(v.food * b.raidFoodShare, n * 2);

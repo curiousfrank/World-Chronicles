@@ -1459,6 +1459,7 @@ export class NavySystem {
   private plunder(r: Raiders, v: Village, ship: Ship | undefined, inside: boolean): void {
     const sim = this.sim;
     const n = CONFIG.navy;
+    sim.looted.set(v.id, sim.tick);
     const defence = this.harbourArchers(v) + this.guards(v) * 2;
     const lost = Math.min(r.men - 1, Math.round(r.men * Math.min(0.7, defence / (defence + r.men * 2))));
     r.men -= lost;

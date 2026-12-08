@@ -338,6 +338,7 @@ export class SackSystem {
           sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Hearing that ${coming} soldiers of ${sim.civ(foe!)?.name ?? 'the enemy'} were coming to relieve ${v.name}, its plunderers loaded what they had taken and made off before they could be caught.` });
         }
       }
+      if (v) sim.looted.set(v.id, sim.tick);
       // Load wagons from the heap in the square: a full one leaves now; at the end, every last scrap.
       if (v) this.loadWagons(sack, v, finished, looters);
       if (!finished) continue;

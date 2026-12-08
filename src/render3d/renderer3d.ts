@@ -3827,6 +3827,8 @@ export class Renderer3D {
 
     this.battles.update(sim, dt);
     this.drawBattleBadges(dt);
+    this.drawLootBadges(sim);
+    this.drawCaptureBadges(sim);
     this.effects.draw(ctx, camera, dt);
 
     if (this.brush) {
@@ -3840,6 +3842,208 @@ export class Renderer3D {
       ctx.ellipse(c.x, c.y, b.r * k, b.r * k * Math.sin(camera.pitch), 0, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
+    }
+  }
+
+  /** Towns looted or sacked lately: a badge with a flickering fire over the town, fading out over the months after. */
+  private drawLootBadges(sim: Sim): void {
+    const ctx = this.overlay;
+    const { canvas, camera } = this;
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
+    const r = CONFIG.battles.badgePx;
+    const now = performance.now() / 1000;
+    const months = CONFIG.battles.lootBadgeMonths;
+    for (const [id, tick] of sim.looted) {
+      const age = sim.tick - tick;
+      if (age > months) continue;
+      const v = sim.village(id);
+      if (!v) continue;
+      const sacking = sim.war.sacks.sacks.some((s) => s.villageId === id && !s.done);
+      const fresh = age <= 1 || sacking;
+      const c = camera.worldToScreen(v.x + 0.5, v.y + 0.5, this.groundAt(v.x + 0.5, v.y + 0.5) + 2.4);
+      // A town both taken and sacked shows the two badges side by side.
+      const both = this.captureShown(sim, id);
+      if (both) c.x += r * 1.15;
+      if (c.x < -r || c.y < -r || c.x > W + r || c.y > H + r) continue;
+      const fade = fresh ? 1 : Math.max(0.35, 1 - age / months);
+      ctx.save();
+      ctx.globalAlpha = fade;
+      // Rings pulsing outward while the plundering goes on.
+      if (fresh) {
+        for (let k = 0; k < 2; k++) {
+          const t = (now / 1.3 + k * 0.5) % 1;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, r * (1 + t * 1.6), 0, Math.PI * 2);
+          ctx.lineWidth = Math.max(1.5, r * 0.16 * (1 - t));
+          ctx.strokeStyle = `rgba(255, 140, 40, ${0.85 * (1 - t)})`;
+          ctx.stroke();
+        }
+      }
+      ctx.beginPath();
+      ctx.arc(c.x, c.y + r * 0.08, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#3a1a10';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, r * 0.13);
+      ctx.strokeStyle = '#f5d27a';
+      ctx.stroke();
+      // The fire: three tongues of flame, outer red, middle orange, inner yellow, each flickering on its own.
+      const layers: [string, number][] = [['#d8321c', 1], ['#ff8a1e', 0.72], ['#ffe15a', 0.42]];
+      for (const [col, k] of layers) {
+        const f1 = 1 + Math.sin(now * 11 + k * 7) * 0.08 + Math.sin(now * 17 + k * 3) * 0.05;
+        const sway = Math.sin(now * 6 + k * 5) * r * 0.08;
+        const h = r * 0.95 * k * f1;
+        const w = r * 0.5 * k;
+        const by = c.y + r * 0.5;
+        ctx.beginPath();
+        ctx.moveTo(c.x - w, by);
+        ctx.bezierCurveTo(c.x - w * 1.1, by - h * 0.55, c.x - w * 0.2 + sway, by - h * 0.7, c.x + sway * 1.5, by - h * 1.25);
+        ctx.bezierCurveTo(c.x + w * 0.3 + sway, by - h * 0.75, c.x + w * 1.1, by - h * 0.5, c.x + w, by);
+        ctx.closePath();
+        ctx.fillStyle = col;
+        ctx.fill();
+      }
+      if (fresh) {
+        const text = sacking ? 'SACKED' : 'LOOTED';
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        // Beside a CAPTURED label, this one goes on the line under it.
+        const ly = c.y + r + 5 + (both ? 13 : 0);
+        const lx = both ? c.x - r * 1.15 : c.x;
+        ctx.strokeText(text, lx, ly);
+        ctx.fillStyle = '#ffb347';
+        ctx.fillText(text, lx, ly);
+      }
+      ctx.restore();
+    }
+  }
+
+  private captureShown(sim: Sim, id: number): boolean {
+    const t = sim.captured.get(id);
+    return t !== undefined && sim.tick - t <= CONFIG.battles.captureBadgeMonths;
+  }
+
+  private lootShown(sim: Sim, id: number): boolean {
+    const t = sim.looted.get(id);
+    return t !== undefined && sim.tick - t <= CONFIG.battles.lootBadgeMonths;
+  }
+
+  /** Towns taken in war lately: a steel shield cracking in two, its halves breaking apart over and over, fading over the months after. */
+  private drawCaptureBadges(sim: Sim): void {
+    const ctx = this.overlay;
+    const { canvas, camera } = this;
+    const W = canvas.clientWidth;
+    const H = canvas.clientHeight;
+    const r = CONFIG.battles.badgePx;
+    const now = performance.now() / 1000;
+    const months = CONFIG.battles.captureBadgeMonths;
+    for (const [id, tick] of sim.captured) {
+      const age = sim.tick - tick;
+      if (age > months) {
+        if (age > months + 12) sim.captured.delete(id);
+        continue;
+      }
+      const v = sim.village(id);
+      if (!v) continue;
+      const fresh = age <= 1;
+      const c = camera.worldToScreen(v.x + 0.5, v.y + 0.5, this.groundAt(v.x + 0.5, v.y + 0.5) + 2.4);
+      const both = this.lootShown(sim, id);
+      if (both) c.x -= r * 1.15;
+      if (c.x < -r || c.y < -r || c.x > W + r || c.y > H + r) continue;
+      const fade = fresh ? 1 : Math.max(0.35, 1 - age / months);
+      ctx.save();
+      ctx.globalAlpha = fade;
+      if (fresh) {
+        for (let k = 0; k < 2; k++) {
+          const t = (now / 1.3 + k * 0.5) % 1;
+          ctx.beginPath();
+          ctx.arc(c.x, c.y, r * (1 + t * 1.6), 0, Math.PI * 2);
+          ctx.lineWidth = Math.max(1.5, r * 0.16 * (1 - t));
+          ctx.strokeStyle = `rgba(200, 215, 235, ${0.85 * (1 - t)})`;
+          ctx.stroke();
+        }
+      }
+      ctx.beginPath();
+      ctx.arc(c.x, c.y + r * 0.08, r, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, r, 0, Math.PI * 2);
+      ctx.fillStyle = '#1c2230';
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, r * 0.13);
+      ctx.strokeStyle = '#f5d27a';
+      ctx.stroke();
+      // The break: whole for a moment, then the crack runs down it and the halves fall apart, again and again.
+      const cyc = (now / 1.8) % 1;
+      const open = cyc < 0.3 ? 0 : cyc < 0.55 ? (cyc - 0.3) / 0.25 : cyc < 0.85 ? 1 : 1 - (cyc - 0.85) / 0.15;
+      const gap = r * 0.2 * open;
+      const tilt = 0.2 * open;
+      const sw = r * 0.62; // half width of the shield
+      const top = c.y - r * 0.62;
+      const bot = c.y + r * 0.72;
+      // The crack's zigzag, top to bottom, a little left and right of the middle.
+      const crack: [number, number][] = [[0.05, 0], [-0.12, 0.22], [0.1, 0.42], [-0.08, 0.62], [0.06, 0.82], [0, 1]];
+      const half = (side: -1 | 1): void => {
+        ctx.save();
+        ctx.translate(c.x + side * gap, c.y + gap * 0.4);
+        ctx.rotate(side * tilt);
+        ctx.translate(-c.x, -c.y);
+        ctx.beginPath();
+        ctx.moveTo(c.x + crack[0][0] * sw, top);
+        ctx.lineTo(c.x + side * sw, top);
+        ctx.lineTo(c.x + side * sw, c.y + r * 0.05);
+        ctx.quadraticCurveTo(c.x + side * sw * 0.9, c.y + r * 0.5, c.x, bot);
+        for (let i = crack.length - 1; i >= 0; i--) ctx.lineTo(c.x + crack[i][0] * sw, top + crack[i][1] * (bot - top));
+        ctx.closePath();
+        const g = ctx.createLinearGradient(c.x - sw, top, c.x + sw, bot);
+        g.addColorStop(0, '#eef2f7');
+        g.addColorStop(0.5, '#9aa6b6');
+        g.addColorStop(1, '#5b6677');
+        ctx.fillStyle = g;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, r * 0.09);
+        ctx.strokeStyle = '#2b313c';
+        ctx.stroke();
+        // A boss rivet on each half and a dent of shading so it reads as metal.
+        ctx.beginPath();
+        ctx.arc(c.x + side * sw * 0.5, top + r * 0.3, Math.max(1, r * 0.07), 0, Math.PI * 2);
+        ctx.fillStyle = '#d9dee6';
+        ctx.fill();
+        ctx.restore();
+      };
+      half(-1);
+      half(1);
+      // Shards flying off as it splits.
+      if (open > 0 && open < 1) {
+        ctx.fillStyle = '#cfd6df';
+        for (let k = 0; k < 4; k++) {
+          const a = -Math.PI / 2 + (k - 1.5) * 0.7;
+          const d = r * (0.3 + open * 0.8);
+          const px = c.x + Math.cos(a) * d;
+          const py = c.y + Math.sin(a) * d * 0.8 + r * 0.1;
+          ctx.fillRect(px - 1, py - 1, 2.2, 2.2);
+        }
+      }
+      if (fresh) {
+        ctx.font = '700 11px system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'top';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        const lx = both ? c.x + r * 1.15 : c.x;
+        ctx.strokeText('CAPTURED', lx, c.y + r + 5);
+        ctx.fillStyle = '#d6e2f2';
+        ctx.fillText('CAPTURED', lx, c.y + r + 5);
+      }
+      ctx.restore();
     }
   }
 

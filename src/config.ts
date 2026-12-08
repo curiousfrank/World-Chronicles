@@ -1421,6 +1421,8 @@ export const CONFIG = {
     groupTiles: 8, // fighters closer than this to each other count as one battle
     lingerMonths: 4, // a battle's icon stays this long after the last blow
     badgePx: 17, // radius of the crossed-swords badge on screen
+    lootBadgeMonths: 6, // a looted or sacked town shows a fire badge this many months
+    captureBadgeMonths: 6, // a captured town shows a breaking-shield badge this many months
     watchTilePx: 70, // how close "Watch" zooms in
     flySeconds: 1.1, // how long the camera takes to fly there
   },
