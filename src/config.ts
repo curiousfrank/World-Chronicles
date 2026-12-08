@@ -32,12 +32,13 @@ export const CONFIG = {
   // Deposits, gathering and village stores.
   resources: {
     // Deposits per 1000 land tiles when the world is made.
-    perThousandLand: { stone: 6, iron: 2, silver: 1, gold: 0.6, copper: 2.5, coal: 1.5 },
-    regionsPerThousandLand: { stone: 0, iron: 0.3, silver: 0.15, gold: 0.1, copper: 0.3, coal: 0.25 } as Record<string, number>, // rich regions where each metal lies
+    perThousandLand: { stone: 6, iron: 5, silver: 1, gold: 0.6, copper: 2.5, coal: 1.5 },
+    regionsPerThousandLand: { stone: 0, iron: 1, silver: 0.15, gold: 0.1, copper: 0.3, coal: 0.25 } as Record<string, number>, // rich regions where each metal lies
     regionTiles: 18, // how far a rich region reaches from its centre
     stoneOnOpenGround: 0.35, // share of stone deposits out on open ground instead of by the mountains
+    ironOnOpenGround: 0.45, // share of iron found as bog iron and ironstone on open ground, anywhere, not just in the rich regions
     knownAtStart: 0.6, // share of deposits people know of from the start; prospectors find the rest
-    depositSize: { stone: [120, 200], iron: [60, 120], silver: [30, 60], gold: [20, 40], copper: [60, 120], coal: [100, 160] } as Record<string, [number, number]>,
+    depositSize: { stone: [120, 200], iron: [100, 180], silver: [30, 60], gold: [20, 40], copper: [60, 120], coal: [100, 160] } as Record<string, [number, number]>,
     gatherShare: 0.12, // share of a village's people who cut wood, quarry and mine
     woodWeight: 2, // woodcutters get this many shares of the gatherers, each worked deposit one share
     woodcuttersPerForest: 2, // at most this many woodcutters per forest tile
@@ -61,7 +62,7 @@ export const CONFIG = {
     toolWearPerPerson: 0.006,
     bronzeToolWear: 1.5,
     metalToolsBonus: 0.25, // woodcutters, miners and farmers with metal tools get this much more done
-    yieldPerWorker: { wood: 3, stone: 2, iron: 1, gold: 0.4, silver: 0.6, copper: 1.2, coal: 1.8 } as Record<string, number>, // per year
+    yieldPerWorker: { wood: 3, stone: 2, iron: 0.6, gold: 0.4, silver: 0.6, copper: 1.2, coal: 1.8 } as Record<string, number>, // per year
     storeBase: { wood: 100, stone: 100, iron: 40, gold: 25, silver: 25, copper: 40, coal: 60, steel: 20, wool: 30, leather: 20, horses: 6 } as Record<string, number>,
     storePerPerson: { wood: 1.5, stone: 1.5, iron: 0.5, gold: 0.25, silver: 0.25, copper: 0.5, coal: 0.6, steel: 0.2, wool: 0.3, leather: 0.15, horses: 0.03 } as Record<string, number>,
     prospectChancePer100People: 0.05, // yearly chance prospectors find something, per 100 people
@@ -756,6 +757,7 @@ export const CONFIG = {
     },
     sack: {
       conquestLootShare: 0.5, // a town taken by storm gives up this share of its goods and coin
+      lootBonus: 1.5, // plunder that reaches home is worth this much more than it was in the town
       joinTiles: 10, // the victors' soldiers this close to the town when it falls go to the sacking
       substepsPerHouse: 2, // how long it takes to break in and go through a house (2 a month)
       resistChance: 0.25, // a household fights back this often (with a full house)...

@@ -23,6 +23,8 @@ export interface Sack {
   id: number;
   warId: number;
   villageId: number;
+  /** Workshops and halls burned to the ground. */
+  razed?: number;
   /** The nation sacking it, and where the wagons go. */
   civId: number;
   homeId: number;
@@ -198,6 +200,9 @@ export class SackSystem {
     if (work !== undefined) {
       if (sack.works[0] === work) sack.works.shift();
       this.stripWorks(sack, v, work);
+      // Stripped, then put to the torch: the workshop is gone and must be built again from nothing.
+      this.sim.buildings.raze(v, work as never);
+      sack.razed = (sack.razed ?? 0) + 1;
     } else this.stripHouse(sack, v, s, s.lootAt);
     s.lootAt = undefined;
     return true;
@@ -249,8 +254,8 @@ export class SackSystem {
       // A father with an axe, a son with a bow: the looter may be hurt, or worse.
       s.hp -= K.resistDamage * (0.5 + sim.rng.next());
     }
-    // On the way out, the torch.
-    if (sim.rng.chance(sack.raid ? CONFIG.war.raids.burnedShare : CONFIG.war.burnedOnCapture)) {
+    // On the way out, the torch: every house the looters go through is fired.
+    {
       sim.fire.ignite(v, i, CONFIG.fire.torchFire, 'war');
       sack.burned++;
       if (v.burnUntil < sim.tick) v.burnedHuts = 0;
@@ -353,7 +358,7 @@ export class SackSystem {
         sim.emit({
           kind: 'roadNews',
           tick: sim.tick,
-          text: `The soldiers of ${sim.civ(sack.civId)?.name ?? '?'} went through ${v.name} house by house for ${sack.months} month${sack.months === 1 ? '' : 's'}: ${sack.killed} townsfolk were killed and ${sack.burned} houses fired, and the plunder went home in ${this.wagonsOf(sack)} wagon${this.wagonsOf(sack) === 1 ? '' : 's'}.`,
+          text: `The soldiers of ${sim.civ(sack.civId)?.name ?? '?'} went through ${v.name} house by house for ${sack.months} month${sack.months === 1 ? '' : 's'}: ${sack.killed} townsfolk were killed, ${sack.burned} houses fired${sack.razed ? ` and ${sack.razed} workshops burned to the ground` : ''}, and the plunder went home in ${this.wagonsOf(sack)} wagon${this.wagonsOf(sack) === 1 ? '' : 's'}.`,
         });
       }
       if (sack.raid) sim.war.sackDone(sack.warId, v ?? null, sack.killed, sack.taken);
@@ -460,11 +465,43 @@ export class SackSystem {
     if (done.size) this.wagons = this.wagons.filter((w) => !done.has(w));
   }
 
+  /**
+   * The town emptied (its last people killed or fled) while the looters were still at it: they take everything
+   * left in the empty houses and load it up, rather than leave it to rot.
+   */
+  emptied(v: Village): void {
+    const sim = this.sim;
+    for (const sack of this.sacks) {
+      if (sack.done || sack.villageId !== v.id) continue;
+      const pile = sack.pile as Record<string, number>;
+      pile.coins = (pile.coins ?? 0) + v.coins;
+      pile.food = (pile.food ?? 0) + v.food;
+      for (const g of GOODS) pile[g] = (pile[g] ?? 0) + v.store[g];
+      sack.taken += v.coins + v.food;
+      v.coins = 0;
+      v.food = 0;
+      for (const g of GOODS) v.store[g] = 0;
+      const looters = sim.war.soldiers.filter((s) => s.sackId === sack.id && s.hp > 0);
+      this.loadWagons(sack, v, true, looters);
+      sack.done = true;
+      for (const s of looters) {
+        s.sackId = undefined;
+        s.lootAt = undefined;
+      }
+      if (sack.raid) sim.war.sackDone(sack.warId, null, sack.killed, sack.taken);
+    }
+  }
+
   /** The wagon reaches home: the plunder goes into the stores, the coin to the treasury, the kit to the armoury. */
-  private unload(w: Wagon, v: Village): void {
+  private unload(w: Wagon, v: Village, plunder = true): void {
     const sim = this.sim;
     const civ = sim.civ(w.civId);
-    for (const [g, n] of Object.entries(w.load)) {
+    // Plunder brought home is worth more than what it was in the town: hidden hoards, ransoms, and goods
+    // sold off on the way. Goods taken back from a captured wagon are just goods.
+    const bonus = plunder ? CONFIG.war.sack.lootBonus : 1;
+    for (const [g0, n0] of Object.entries(w.load)) {
+      const g = g0;
+      const n = g === 'kits' ? n0 : (n0 as number) * bonus;
       if (g === 'kits') {
         const kit = sim.war.kit(v);
         for (const [k, m] of Object.entries(n as Record<string, number>)) kit[k as TroopClass] += m;
@@ -486,7 +523,7 @@ export class SackSystem {
         const d = Math.hypot(v.x - w.x, v.y - w.y);
         if (d < bd) [bd, best] = [d, v];
       }
-      if (best) this.unload({ ...w, civId: foe }, best);
+      if (best) this.unload({ ...w, civId: foe }, best, false);
       sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Soldiers of ${sim.civ(foe ?? -1)?.name ?? 'the enemy'} fell on a wagon of plunder bound for ${sim.village(w.homeId)?.name ?? 'home'} and took it back${best ? ` to ${best.name}` : ''}.` });
       return;
     }

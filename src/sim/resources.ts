@@ -95,7 +95,8 @@ export class ResourceSystem {
       const rich = foot.filter((i) => this.inRegion(kind, i % W, Math.floor(i / W)));
       for (let k = 0; k < n; k++) {
         // Stone also turns up on open rocky ground; metals only by the mountains, and only in their regions.
-        const pool = kind === 'stone' && this.rng.chance(r.stoneOnOpenGround) ? open : kind === 'stone' ? foot : rich;
+        // Iron is commoner: bog iron and ironstone lie on open ground anywhere.
+        const pool = kind === 'stone' && this.rng.chance(r.stoneOnOpenGround) ? open : kind === 'stone' ? foot : kind === 'iron' && this.rng.chance(r.ironOnOpenGround) ? open : rich;
         const i = this.freeSpot(pool);
         if (i < 0) continue;
         this.add(kind, i % W, Math.floor(i / W), this.rng.chance(r.knownAtStart));

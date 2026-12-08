@@ -3424,19 +3424,20 @@ export class WarSystem {
     let haul = 0;
     const coins = v.coins * r.lootShare;
     v.coins -= coins;
-    raider.treasury += coins;
-    haul += coins;
-    for (const g of ['food', 'wood', 'stone', 'iron', 'gold', 'silver', 'wool', 'leather', 'horses'] as const) {
+    const bonus = CONFIG.war.sack.lootBonus;
+    raider.treasury += coins * bonus;
+    haul += coins * bonus;
+    for (const g of ['food', 'wood', 'stone', 'iron', 'copper', 'coal', 'steel', 'gold', 'silver', 'wool', 'leather', 'horses'] as const) {
       if (g === 'food') {
         const n = v.food * r.lootShare;
         v.food -= n;
-        if (home) home.food += n;
+        if (home) home.food += n * bonus;
         continue;
       }
       const n = v.store[g] * r.lootShare;
       v.store[g] -= n;
-      if (home) home.store[g] = Math.min(sim.resources.cap(home, g), home.store[g] + n);
-      haul += n;
+      if (home) home.store[g] = Math.min(sim.resources.cap(home, g), home.store[g] + n * bonus);
+      haul += n * bonus;
     }
     sim.emit({ kind: 'villageRaided', tick: sim.tick, villageName: v.name, raider: raider.name, victim: sim.civ(war.defenderId)?.name ?? '?', killed, loot: Math.round(haul) });
     this.endWar(war, 'raided');

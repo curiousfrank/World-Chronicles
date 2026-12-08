@@ -212,6 +212,18 @@ export class BuildingSystem {
     return w;
   }
 
+  /** A building burned to the ground (in a sack): gone, its lot freed; it must be built again from nothing. */
+  raze(v: Village, id: BuildingId): void {
+    const w = this.byVillage.get(v.id);
+    if (!w || id === 'builders' || !w.built.has(id)) return;
+    w.built.delete(id);
+    w.levels.delete(id);
+    w.staff.delete(id);
+    w.spots.delete(id);
+    w.projects = w.projects.filter((p) => p.id !== id);
+    touchClaims();
+  }
+
   has(v: Village, id: BuildingId): boolean {
     return this.of(v).built.has(id);
   }

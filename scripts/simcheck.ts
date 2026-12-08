@@ -189,7 +189,9 @@ function runWorld(seed: number): Sim {
       for (const v of sim.villages) {
         // Crowding is allowed now (it makes people unhappy and some leave), but not far past what births allow.
         const limit = sim.housing(v) * (1 + CONFIG.migration.crowdMax) + 10;
-        const over = v.population > limit ? (overcrowdedYears.get(v.id) ?? 0) + 1 : 0;
+        // (A new village's people camp while they put up their first houses: see migration.settleYears.)
+        const settling = sim.tick - v.foundedTick < CONFIG.migration.settleYears * CONFIG.time.ticksPerYear;
+        const over = v.population > limit && !settling ? (overcrowdedYears.get(v.id) ?? 0) + 1 : 0;
         overcrowdedYears.set(v.id, over);
         if (over > 5) fail(`Seed ${seed}: village ${v.name} had far more people than its huts hold for over 5 years.`);
       }
