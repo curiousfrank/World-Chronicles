@@ -32,6 +32,8 @@ export function troop(k: TroopClass) {
 
 export interface Soldier {
   id: number;
+  /** A sellsword hired with the treasury's coin: comes armed and seasoned, and costs double to keep. */
+  mercenary?: boolean;
   /** Called up to relieve a besieged town: the town's id. */
   relieving?: number;
   /** A royal guard: the character they keep close to and protect. */
@@ -317,6 +319,8 @@ export class WarSystem {
       if (war.over) continue;
       this.raise(war, war.attackerId);
       this.raise(war, war.defenderId);
+      this.hireMercenaries(war, war.attackerId);
+      this.hireMercenaries(war, war.defenderId);
     }
 
     // Will anyone start a new war?
@@ -333,7 +337,8 @@ export class WarSystem {
         // An outlaw town is fair game: rulers are quicker to march on it.
         const stain = other.stigma ?? 0;
         // Rebels nobody recognises are fair game too.
-        const chance = wc.chance + stain * CONFIG.outlaws.warPerStigma + (sim.isRebel(other.id) ? CONFIG.rebels.warChanceAgainst : 0);
+        // War is bought with coin: an empty treasury keeps a ruler at home, a full one makes them bold.
+        const chance = (wc.chance + stain * CONFIG.outlaws.warPerStigma + (sim.isRebel(other.id) ? CONFIG.rebels.warChanceAgainst : 0)) * this.warChest(civ);
         const cause = stain > CONFIG.outlaws.lawfulBelow && sim.rng.chance(0.5) ? 'outlaws' : wc.cause;
         if (sim.rng.chance(chance)) {
           this.declare(civ, other, cause);
@@ -341,6 +346,16 @@ export class WarSystem {
         }
       }
     }
+  }
+
+  /** How ready the treasury is for a war: 0 with too little to raise and pay an army, up to 1.5 when it overflows. */
+  warChest(civ: Civ): number {
+    const w = CONFIG.war;
+    const people = this.sim.villagesOf(civ.id).reduce((n, v) => n + v.population, 0);
+    const army = people * w.soldierShare;
+    const need = army * (w.conscriptCoins.spear + 12 * w.payPerSoldierMonth * w.warChestYears);
+    const f = civ.treasury / Math.max(1, need);
+    return f < w.warChestMin ? 0 : Math.min(1.5, f);
   }
 
   private neighbours(civ: Civ): Civ[] {
@@ -538,6 +553,12 @@ export class WarSystem {
         // Only those there are arms for.
         const kind = this.armable(v, civId, levy, levied);
         if (!kind) break;
+        // The crown pays every man it calls up: no coin in the treasury (or the town's purse), no army.
+        // Nor does it call up more than it can pay for some months to come.
+        const civNow = sim.civ(civId);
+        if (civNow && civNow.treasury < (this.soldiersOf(civId).length + 1) * w.payPerSoldierMonth * w.payReserveMonths) break;
+        const bounty = CONFIG.war.conscriptCoins[kind] ?? 0;
+        if (!this.payCoins(v, civId, bounty, false)) break;
         raised++;
         v.population--;
         const jx = (sim.rng.next() - 0.5) * 2.5;
@@ -555,6 +576,52 @@ export class WarSystem {
       }
     }
     return raised;
+  }
+
+  /**
+   * A rich nation at war buys swords: sellswords come armed in the best its smiths could hope for and
+   * seasoned in other men's wars, for a heavy price up front and double wages. Coin wins wars.
+   */
+  private hireMercenaries(war: War, civId: number): number {
+    const sim = this.sim;
+    const M = CONFIG.war.mercenaries;
+    const civ = sim.civ(civId);
+    const target = sim.village(war.targetId);
+    if (!civ || !target || civ.treasury < M.minTreasury) return 0;
+    // They gather where the nation's own men do: on the target's land (or the land of the fleet's port).
+    const plan = civId === war.attackerId ? this.navy.planOf(war.id) : undefined;
+    const port = plan ? sim.village(plan.portId) : undefined;
+    const land = this.navy.landOf(port ?? target);
+    const towns = sim.villagesOf(civId).filter((v) => this.navy.landOf(v) === land);
+    if (towns.length === 0) return 0;
+    const at = towns.find((v) => v.id === civ.capitalId) ?? towns.sort((a, b) => b.population - a.population)[0];
+    const kinds: TroopClass[] = (['crossbow', 'sword', 'horse', 'archer', 'spear'] as TroopClass[]).filter((k) => {
+      const t = troop(k).tech;
+      return !t || sim.tech.knows(civId, t as never);
+    });
+    const tier = this.metalAge(civId);
+    let n = Math.min(M.maxPerYear, Math.floor((civ.treasury - M.keepTreasury) / M.hireCoins));
+    let hired = 0;
+    while (n-- > 0) {
+      if (this.soldiersOf(civId).length >= CONFIG.war.maxSoldiersPerCiv || this.soldiers.length >= CONFIG.war.maxSoldiersInWorld) break;
+      civ.treasury -= M.hireCoins;
+      const kind = kinds[hired % Math.min(3, kinds.length)];
+      const x = at.x + 0.5 + (sim.rng.next() - 0.5) * 2;
+      const y = at.y + 0.5 + (sim.rng.next() - 0.5) * 2;
+      const ok = walkable(sim.world, Math.floor(x), Math.floor(y));
+      const s = this.spawn(war, civId, at, ok ? x : at.x + 0.5, ok ? y : at.y + 0.5, null, null);
+      s.kind = kind;
+      s.mercenary = true;
+      s.weapon = tier;
+      s.armour = tier;
+      s.xp = CONFIG.troops.xp.levels[M.level - 1] ?? 0;
+      s.level = this.levelFor(s.xp);
+      s.hp = troop(kind).hp + METAL_HP()[tier] + s.level * CONFIG.troops.xp.hpPerLevel;
+      s.food = CONFIG.war.supply.startMonths;
+      hired++;
+    }
+    if (hired > 0) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${civ.name} emptied its treasury into the hands of ${hired} sellswords, who marched out of ${at.name} to fight for coin.` });
+    return hired;
   }
 
   /** Kit a village keeps for its trained soldiers, by class: weapons put away in peace. */
@@ -804,7 +871,10 @@ export class WarSystem {
         if (r <= 0 || have() >= target) return;
         const w = (work![item] ?? 0) + r;
         let left = w;
-        while (left >= 1 && have() < target && cost()) left--;
+        // Every piece costs the smiths' and fletchers' wages and their charcoal, in coin: no coin, no arms.
+        const coins = (A.coins[item] ?? 0) * (1 - cut * 0.5);
+        const paid = () => this.payCoins(v, civId, coins, true);
+        while (left >= 1 && have() < target && this.canPayCoins(v, civId, coins, true) && cost() && paid()) left--;
         // No piece half-made is carried over past a month's work.
         work![item] = Math.min(left, 1);
       };
@@ -844,6 +914,30 @@ export class WarSystem {
         return true;
       });
     }
+  }
+
+  /** Coins a town (and the crown behind it) can find: the town's purse and the nation's treasury. */
+  canPayCoins(v: Village, civId: number, n: number, _townFirst = false): boolean {
+    if (n <= 0) return true;
+    const civ = this.sim.civ(civId);
+    return v.coins + (civ ? civ.treasury : 0) >= n;
+  }
+
+  /** Pay coins: from the town's purse first (or the treasury first, for the crown's own costs). */
+  payCoins(v: Village, civId: number, n: number, townFirst: boolean): boolean {
+    if (n <= 0) return true;
+    const civ = this.sim.civ(civId);
+    if (!this.canPayCoins(v, civId, n)) return false;
+    const first = townFirst ? Math.min(v.coins, n) : 0;
+    v.coins -= first;
+    let left = n - first;
+    if (civ) {
+      const t = Math.min(civ.treasury, left);
+      civ.treasury -= t;
+      left -= t;
+    }
+    v.coins = Math.max(0, v.coins - left);
+    return true;
   }
 
   /** A soldier home from the war puts their arms away for next time. */
@@ -1055,7 +1149,7 @@ export class WarSystem {
     for (const [civId, list] of byCiv) {
       const civ = sim.civ(civId);
       if (!civ) continue;
-      const due = list.length * w.payPerSoldierMonth;
+      const due = list.reduce((n, s) => n + (s.mercenary ? CONFIG.war.mercenaries.payFactor : 1), 0) * w.payPerSoldierMonth;
       const capital = sim.village(civ.capitalId);
       const fromTreasury = Math.min(civ.treasury, due);
       civ.treasury -= fromTreasury;
@@ -3359,8 +3453,23 @@ export class WarSystem {
         continue;
       }
       if (!sim.village(war.targetId) || sim.village(war.targetId)!.civId !== war.defenderId) {
-        this.endWar(war, 'truce');
-        continue;
+        // The town they marched on is gone (died out or abandoned) or no longer the enemy's: a war of
+        // conquest turns on the enemy's next nearest town rather than ending; a raid just goes home.
+        const next = !war.raid && !sim.village(war.targetId) ? this.pickTarget(a, d) : null;
+        if (!next) {
+          this.endWar(war, 'truce');
+          continue;
+        }
+        war.targetId = next.id;
+        war.siegeFromPop = undefined;
+        war.starving = 0;
+        war.investMonths = undefined;
+        war.lines = undefined;
+        war.engineWork = undefined;
+        war.storm = undefined;
+        war.yielded = undefined;
+        war.camp = null;
+        for (const s of this.soldiers) if (s.warId === war.id && s.civId === war.attackerId && s.relieving === undefined) s.goalId = next.id;
       }
       // The attackers' army is gone. They don't give up at once: they try to raise
       // another, and only call the war off if none has taken the field after a while.

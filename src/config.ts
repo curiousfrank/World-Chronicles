@@ -123,6 +123,8 @@ export const CONFIG = {
     homeJerkins: 0.3, // leather jerkins sewn at home...
     tanneryJerkins: 2, // ...and at a tannery
     cost: { spear: 1, pike: 2, pikeMetal: 0.5, bow: 2, crossbow: 2, metal: 1, jerkin: 1 }, // wood, metal or leather in one piece
+    // ...and coins for each piece made (wages, charcoal, tools), from the town's purse, then the treasury.
+    coins: { spear: 0.5, pike: 1.5, bow: 1, crossbow: 2.5, blade: 3, armour: 4, jerkin: 0.5 } as Record<string, number>,
     stockShare: 1.2, // a town keeps arms for this many times its levy
     spareShare: 0.1, // and this many more blades, armour and bows, for spearmen and the like
     jerkinShare: 0.4,
@@ -143,12 +145,12 @@ export const CONFIG = {
     // tech: needed to train them; hp; damage per blow; pace: marching speed, times a spearman's;
     // ranged: shoots (range in tiles); kit: what one soldier's gear costs, once.
     classes: {
-      spear: { name: 'spearmen', tech: null, hp: 8, damage: [1, 3], pace: 1, kit: { wood: 1 } },
+      spear: { name: 'spearmen', tech: null, hp: 9, damage: [1, 3], pace: 1, kit: { wood: 1 } },
       archer: { name: 'archers', tech: 'archery', hp: 6, damage: [1, 2], pace: 1, ranged: 3, kit: { wood: 2 } },
       sword: { name: 'swordsmen', tech: 'bronze', hp: 10, damage: [2, 3], pace: 1, kit: { wood: 1 } },
       pike: { name: 'pikemen', tech: 'bronze', hp: 9, damage: [1, 3], pace: 0.9, kit: { wood: 3 } },
       horse: { name: 'horsemen', tech: 'horseback', hp: 9, damage: [1, 3], pace: 1.7, kit: { horses: 1 } },
-      crossbow: { name: 'crossbowmen', tech: 'crossbows', hp: 7, damage: [2, 3], pace: 1, ranged: 3.5, kit: { wood: 2 } },
+      crossbow: { name: 'crossbowmen', tech: 'crossbows', hp: 7, damage: [2, 2], pace: 1, ranged: 3, kit: { wood: 2 } },
       knight: { name: 'knights', tech: 'chivalry', hp: 15, damage: [2, 4], pace: 1.5, kit: { horses: 1, coins: 8 } },
       // Townsfolk with pitchforks and cleavers: only a last resort when their own town is attacked.
       militia: { name: 'armed villagers', tech: null, hp: 5, damage: [0, 2], pace: 1, kit: {} },
@@ -175,9 +177,9 @@ export const CONFIG = {
       sword: { spear: 1.5, archer: 1.5, crossbow: 1.5 },
       horse: { archer: 2, crossbow: 2, sword: 1.3 },
       knight: { spear: 1.3, sword: 1.6, archer: 2, crossbow: 1.3 },
-      archer: { spear: 1.3, sword: 1.2 },
+      archer: { sword: 1.1 },
       crossbow: { knight: 2.2, horse: 1.6, sword: 1.3 },
-      pike: { horse: 2.6, knight: 2.4 },
+      pike: { horse: 2.6, knight: 2.4, spear: 1.3, sword: 1.2 },
     } as Record<string, Record<string, number>>,
     leatherArmourHp: 2, // spearmen and archers given a leather jerkin (if the village has leather to spare)
     interceptTiles: 22, // defenders march out to meet an army this close to the town it is marching on...
@@ -263,7 +265,8 @@ export const CONFIG = {
 
   // Everyday buildings.
   buildings: {
-    minPeople: 25, // villages smaller than this build nothing but huts
+    minPeople: 25, // villages smaller than this build nothing but huts...
+    hamletMarketFrom: 10, // ...except a market place, from this many people
     busyFrom: 50, // towns this big start their next building as soon as the last is done
     // The builders' yard: every town starts with one (size 1: one work at a time); each size adds one more.
     yardMaxLevel: 4,
@@ -312,15 +315,15 @@ export const CONFIG = {
     horseInterest: 70,
     siegeInterest: 45, // a nation with walled neighbours leans to Catapults (twice this against stone walls) // how much a people that keeps horses leans toward husbandry, riding and chivalry
     smallLandTiles: 4000, // a nation on less land than this (coast to coast) turns to the sea
-    pointsPerPerson: 0.03, // research points a person earns a year
-    costByAge: [50, 220, 600, 1400], // points to learn a technology of each age
+    pointsPerPerson: 0.045, // research points a person earns a year
+    costByAge: [40, 160, 380, 800], // points to learn a technology of each age
     // Entering a new age is a great undertaking for a nation: it must know this many technologies of
     // the age it is in, and then pay for it out of its towns' stores and the treasury...
     ageTechsNeeded: [4, 4, 4],
     ageCost: [
-      { wood: 120, stone: 80, copper: 20, coins: 40 }, // the Bronze Age
-      { wood: 250, stone: 250, copper: 40, iron: 30, coins: 200 }, // the Iron Age
-      { wood: 400, stone: 500, iron: 100, coal: 40, coins: 600 }, // the Medieval Age
+      { wood: 120, stone: 80, copper: 20, coins: 100 }, // the Bronze Age
+      { wood: 250, stone: 250, copper: 40, iron: 30, coins: 600 }, // the Iron Age
+      { wood: 400, stone: 500, iron: 100, coal: 40, coins: 2000 }, // the Medieval Age
     ] as Record<string, number>[],
     ageMetalInCoins: 3, // ...metal it hasn't got it may buy in, at this many times its price in coin
     ageSaveShare: 0.5, // while saving for the next age, a nation's towns spend at most this share of what is set aside
@@ -380,6 +383,8 @@ export const CONFIG = {
     blockadeReachTiles: 3, // besiegers this close turn back any trader bound for the town they besiege
     horseSpeed: 1.3, // traders with a horse walk this much faster...
     footSpeed: 0.7, // ...and on foot, this much slower
+    // Merchants: a town with a market buys food and goods it lacks for coin, at a markup over the base price.
+    merchants: { everyMonths: 3, markup: 2, loads: 2, keepCoins: 5, crownKeeps: 50, foodBelowYears: 0.5, goodsFromPeople: 40, lowStock: 15, lowMetal: 5 },
     footLoadShare: 0.5, // a trader with no horse to ride and pack carries only this share of a full load
   },
 
@@ -485,7 +490,7 @@ export const CONFIG = {
     perLibrary: 10, // scholars one library holds (more for a bigger one)
     maxShare: 0.05, // never more than this share of a town's people
     pointsEach: 0.8, // research points a scholar earns in a year (an ordinary person: tech.pointsPerPerson)
-    wage: 0.25, // coins a year each, from the town purse
+    wage: 2, // coins a year each, from the town purse
     calm: 0.5, // how keen a nation at peace and fed is on study (0 to 1)
     behind: 0.5, // ...and how much keener when a neighbour is an age ahead
   },
@@ -790,7 +795,14 @@ export const CONFIG = {
     damage: [1, 3],
     substepsPerTick: 2, // soldiers act this many times per month
     moveTilesPerSubstep: 0.28,
-    payPerSoldierMonth: 0.15, // coins a month from the treasury for each soldier in the field
+    payPerSoldierMonth: 0.45, // coins a month from the treasury for each soldier in the field
+    payReserveMonths: 4, // the crown calls up no more men than it can pay this many months
+    warChestYears: 2, // a ruler wants coin enough to raise and pay its levy this long before marching...
+    warChestMin: 0.25, // ...and won't start a war with less than this share of it
+    // A rich nation at war hires sellswords each year from its treasury.
+    mercenaries: { minTreasury: 600, keepTreasury: 300, hireCoins: 25, maxPerYear: 20, payFactor: 2, level: 2 },
+    // Coins the crown pays to call up each soldier, by class (on top of any horse or harness).
+    conscriptCoins: { spear: 2, archer: 3, sword: 4, pike: 3, horse: 5, crossbow: 5, knight: 12, militia: 0 } as Record<string, number>,
     /** Battles nearby send outside workers running. */
     alarm: {
       tiles: 14, // enemy soldiers or fighting this close to a town
@@ -1246,6 +1258,8 @@ export const CONFIG = {
     buildingWorth: 4, // ...and more for what still stands there: each workshop or hall counts as this many houses...
     wallWorth: 0.5, // ...each stretch of wall this many
     settleNearShare: 0.4, // settlers will take over a ruin this much closer to other towns than they would settle fresh land
+    hamletBelow: 15, // a town under this many people...
+    hamletYears: 30, // ...for this many years in a row moves to a bigger town of its own nation nearby
     dwindleAfterYears: 2, // after this many hard years in a row, families start to leave each year...
     dwindleShare: 0.1, // ...this share of the town at first...
     dwindleSharePerYear: 0.05, // ...more each further hard year...

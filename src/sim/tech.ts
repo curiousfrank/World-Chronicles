@@ -53,7 +53,7 @@ export const TECHS: Tech[] = [
   { id: 'writing', name: 'Writing', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'libraries and scholars' },
   { id: 'faith', name: 'Faith', age: 1, lane: 'wealth', needs: ['pottery'], gives: 'chapels and churches' },
   { id: 'shipbuilding', name: 'Shipbuilding', age: 1, lane: 'sea', needs: ['fishing'], gives: 'boats' },
-  { id: 'milling', name: 'Milling', age: 2, lane: 'food', needs: ['pottery'], gives: 'windmills' },
+  { id: 'milling', name: 'Milling', age: 1, lane: 'food', needs: ['pottery'], gives: 'windmills' },
   { id: 'horseback', name: 'Horseback Riding', age: 2, lane: 'animals', needs: ['husbandry'], needsLand: 'wild horses', gives: 'riders' },
   { id: 'stoneWalls', name: 'Stone Walls', age: 2, lane: 'defense', needs: ['watchTowers', 'masonry'], needsLand: 'stone', gives: 'stone walls' },
   { id: 'iron', name: 'Iron Working', age: 2, lane: 'metal', needs: ['bronze'], needsLand: 'iron ore', gives: 'iron weapons and armour' },
@@ -62,7 +62,7 @@ export const TECHS: Tech[] = [
   { id: 'siegeEngines', name: 'Catapults', age: 1, lane: 'war', needs: ['masonry'], gives: 'catapults that batter walls from beyond bowshot' },
   { id: 'steel', name: 'Steelmaking', age: 3, lane: 'metal', needs: ['iron'], needsLand: 'coal, or charcoal burners', gives: 'steel forges: iron and coal made into steel for the best blades and armour' },
   { id: 'castles', name: 'Castles', age: 3, lane: 'defense', needs: ['stoneWalls', 'iron'], needsLand: 'stone and iron', gives: 'a castle keep' },
-  { id: 'crossbows', name: 'Crossbows', age: 3, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
+  { id: 'crossbows', name: 'Crossbows', age: 2, lane: 'war', needs: ['archery', 'iron'], gives: 'crossbowmen' },
   { id: 'chivalry', name: 'Chivalry', age: 2, lane: 'war', needs: ['horseback'], gives: 'knights' },
   { id: 'navigation', name: 'Navigation', age: 3, lane: 'sea', needs: ['shipbuilding'], gives: 'trade ships' },
 ];
@@ -73,7 +73,7 @@ export function tech(id: TechId): Tech {
 }
 
 /** Technologies every people knows from the start. */
-export const STARTING_TECHS: TechId[] = ['stoneTools', 'hunting', 'palisades', 'watchTowers'];
+export const STARTING_TECHS: TechId[] = ['stoneTools', 'hunting', 'palisades', 'watchTowers', 'farming'];
 
 export interface Research {
   known: Set<TechId>;

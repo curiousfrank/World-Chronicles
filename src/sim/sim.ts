@@ -184,6 +184,8 @@ export interface Village {
   firstFields?: boolean;
   /** Years of famine or misery in a row. */
   hardYears?: number;
+  /** Years in a row it has been a hamlet too small to build anything. */
+  smallYears?: number;
   /** Until when a royal visit lifts the town (tick). */
   royalVisit?: number;
   /** Had a famine this year. */
@@ -1693,6 +1695,26 @@ export class Sim {
    * A small town that has had hard year after hard year (famine, or deep misery) gives up: its
    * people pack up together and walk to a better town of their own people, leaving it in ruins.
    */
+  private mergeHamlet(v: Village): boolean {
+    const R = CONFIG.ruins;
+    let to: Village | null = null;
+    let best = Infinity;
+    for (const o of this.villagesOf(v.civId)) {
+      if (o === v || o.population < v.population * 2 || o.population < CONFIG.buildings.minPeople) continue;
+      const d = dist(o, v);
+      if (d <= R.sisterTiles * 1.5 && d < best) {
+        best = d;
+        to = o;
+      }
+    }
+    if (!to) return false;
+    this.emit({ kind: 'roadNews', tick: this.tick, text: `${v.name} had stayed a hamlet of a few families for ${v.smallYears} years. Its last ${v.population} people packed up and moved to ${to.name}.` });
+    this.leavers.send(v, to, v.population, 'last', v.population);
+    v.population = 0;
+    this.removeVillage(v, 'left');
+    return true;
+  }
+
   private abandonHardTowns(): void {
     const R = CONFIG.ruins;
     for (const v of [...this.villages]) {
@@ -1700,6 +1722,9 @@ export class Sim {
       const hard = hungry || v.mood < R.leaveMoodBelow;
       v.famished = false;
       v.hardYears = hard ? (v.hardYears ?? 0) + 1 : 0;
+      // A hamlet that has stayed tiny for a generation gives up and joins a town of its own people nearby.
+      v.smallYears = v.population < R.hamletBelow ? (v.smallYears ?? 0) + 1 : 0;
+      if (v.smallYears >= R.hamletYears && !this.war.besieged(v) && this.civ(v.civId)?.capitalId !== v.id && this.mergeHamlet(v)) continue;
       if (v.hardYears < R.dwindleAfterYears || this.war.besieged(v)) continue;
       const civ = this.civ(v.civId);
       if (!civ) continue;

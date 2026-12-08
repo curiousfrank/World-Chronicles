@@ -87,10 +87,10 @@ export const BUILDINGS: BuildingType[] = [
   { id: 'charcoal', name: "charcoal burners' clamp", tech: 'bronze', cost: { wood: 30 }, work: 20, place: 'edge', minPeople: 60 },
   // Metal: iron goes further.
   { id: 'smelter', name: 'smelter', tech: 'bronze', cost: { stone: 40, wood: 20 }, work: 45, place: 'edge', minPeople: 80 },
-  { id: 'smithy', name: 'smithy', tech: 'bronze', cost: { stone: 20, wood: 20, iron: 5 }, work: 35, place: 'town', minPeople: 60 },
+  { id: 'smithy', name: 'smithy', tech: 'bronze', cost: { stone: 25, wood: 25 }, work: 35, place: 'town', minPeople: 60 }, // works metal; needs none to build
   { id: 'forge', name: 'steel forge', tech: 'steel', cost: { stone: 35, wood: 20, iron: 10 }, work: 45, place: 'town', minPeople: 120, needs: ['smithy'] },
-  { id: 'armourer', name: 'armourer', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
-  { id: 'weaponsmith', name: 'weaponsmith', tech: 'iron', cost: { stone: 25, wood: 15, iron: 10 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
+  { id: 'armourer', name: 'armourer', tech: 'iron', cost: { stone: 35, wood: 20 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
+  { id: 'weaponsmith', name: 'weaponsmith', tech: 'iron', cost: { stone: 35, wood: 20 }, work: 40, place: 'town', minPeople: 150, needs: ['smithy'] },
   { id: 'fletcher', name: 'fletcher', tech: 'archery', cost: { wood: 25 }, work: 25, place: 'town', minPeople: 70 },
   // Cloth and leather.
   { id: 'weaver', name: "weaver's shop", tech: 'husbandry', cost: { wood: 25 }, work: 25, place: 'town', minPeople: 70 },
@@ -98,7 +98,7 @@ export const BUILDINGS: BuildingType[] = [
   // Trade and money.
   { id: 'warehouse', name: 'warehouse', tech: 'currency', cost: { wood: 50, stone: 40 }, work: 50, place: 'town', minPeople: 200, needs: ['storehouse'] },
   { id: 'inn', name: 'roadside inn', tech: 'currency', cost: { wood: 40, stone: 15 }, work: 35, place: 'edge', minPeople: 80, needs: ['market'] },
-  { id: 'mint', name: 'royal mint', tech: 'currency', cost: { stone: 60, iron: 10 }, work: 60, place: 'town', minPeople: 200, capital: true, needs: ['market'] },
+  { id: 'mint', name: 'royal mint', tech: 'currency', cost: { stone: 75 }, work: 60, place: 'town', minPeople: 200, capital: true, needs: ['market'] },
   // Faith, health and the good life.
   { id: 'library', name: 'library', tech: 'writing', cost: { wood: 30, stone: 30 }, work: 40, place: 'town', minPeople: 120 },
   { id: 'chapel', name: 'chapel', tech: 'faith', cost: { wood: 30, stone: 20 }, work: 35, place: 'town', minPeople: 60 },
@@ -513,7 +513,11 @@ export class BuildingSystem {
       this.moveCamps(v, w);
       this.assignStaff(v);
       this.produce(v);
-      if (v.population < CONFIG.buildings.minPeople) continue;
+      if (v.population < CONFIG.buildings.minPeople) {
+        // Even a hamlet puts up a market place, so traders and merchants can reach it.
+        if (v.population >= CONFIG.buildings.hamletMarketFrom) this.hamletMarket(v);
+        continue;
+      }
       this.startNext(v);
     }
   }
@@ -566,6 +570,20 @@ export class BuildingSystem {
   }
 
   /** Pick the next building, pay for it, and (for the newer kinds) set its lot aside. */
+  private hamletMarket(v: Village): void {
+    const w = this.of(v);
+    if (w.built.has('market') || w.projects.length > 0 || !this.payable(v, 'market', 1, -1) || !this.mayStart(v, 'works')) return;
+    const t = buildingType('market');
+    if (!w.spots.has(t.id)) {
+      const spot = this.spotFor(v, t);
+      if (!spot) return;
+      w.spots.set(t.id, spot);
+      touchClaims();
+    }
+    for (const [g, n] of Object.entries(this.costFor(v, 'market', 1, -1))) v.store[g as Good] -= n!;
+    w.projects.push({ id: 'market', depositId: -1, level: 1, progress: 0 });
+  }
+
   private startNext(v: Village): void {
     const w = this.of(v);
     // A bigger yard, once the town is big enough and has saved for it: started whatever else is going on.

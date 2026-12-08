@@ -112,6 +112,51 @@ export class TradeSystem {
 
   // ---------------------------------------------------------------- the year and the month
 
+  /**
+   * Coin buys what the land can't give: a town with a market place, short of food or of what its builders
+   * and smiths need, buys from passing merchants at a dear price, out of its own purse and then the crown's
+   * treasury (which pays for grain in a famine). Not while besieged or blockaded: no merchant gets through.
+   */
+  private merchants(): void {
+    const sim = this.sim;
+    const M = CONFIG.trade.merchants;
+    if (sim.tick % M.everyMonths !== 0) return;
+    for (const v of sim.villages) {
+      if (!sim.buildings.has(v, 'market') || sim.war.besieged(v) || sim.blockaded(v)) continue;
+      const civ = sim.civ(v.civId);
+      const crown = civ ? civ.treasury : 0;
+      const buy = (w: Ware, want: number, crownHelps: boolean): void => {
+        if (want <= 0) return;
+        const each = CONFIG.trade.basePrice[w] * M.markup;
+        const purse = v.coins - M.keepCoins;
+        const can = Math.max(0, purse) + (crownHelps ? Math.max(0, crown - M.crownKeeps) : 0);
+        const n = Math.min(want, can / each, CONFIG.trade.maxLoad[w] * M.loads);
+        if (n < (CONFIG.trade.minLoad[w] ?? 1)) return;
+        let cost = n * each;
+        const fromPurse = Math.min(Math.max(0, purse), cost);
+        v.coins -= fromPurse;
+        cost -= fromPurse;
+        if (civ && cost > 0) civ.treasury -= cost;
+        this.give(v, w, n);
+        this.bought.set(w, (this.bought.get(w) ?? 0) + n);
+      };
+      // Food: up to half a year's eating, when the town has less than that and is not making enough.
+      const eat = v.population * CONFIG.economy.foodEatenPerPerson;
+      if (v.food < eat * M.foodBelowYears && v.surplus <= eat * 0.05) buy('food', eat * M.foodBelowYears - v.food, true);
+      if (v.population < M.goodsFromPeople) continue;
+      // Timber and stone for the builders, when the store is all but bare.
+      for (const w of ['wood', 'stone'] as Ware[]) if (v.store[w as Good] < M.lowStock) buy(w, M.lowStock * 2 - v.store[w as Good], false);
+      // Metal for a town with a smithy and nothing on the anvil.
+      if (sim.buildings.has(v, 'smithy')) {
+        const metal = sim.tech.knows(v.civId, 'iron') ? 'iron' : 'copper';
+        if (v.store[metal] < M.lowMetal) buy(metal, M.lowMetal * 2 - v.store[metal], sim.war.enemyOf(v.civId) !== null);
+      }
+    }
+  }
+
+  /** Goods bought from merchants since the world began (for the reports and testing). */
+  readonly bought = new Map<string, number>();
+
   /** Each month: villages earn, traders set out, caravans walk, robbers strike. */
   monthly(): void {
     const t = CONFIG.trade;
@@ -130,6 +175,7 @@ export class TradeSystem {
       }
       if (this.sim.tick % t.tradeEveryMonths === v.id % t.tradeEveryMonths) this.sendTrader(v);
     }
+    this.merchants();
     this.buildRoads();
     this.payGuards();
     this.walk();
