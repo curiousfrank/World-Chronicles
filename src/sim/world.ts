@@ -19,6 +19,8 @@ export interface World {
   felled?: Uint8Array;
   /** Goes up whenever a tile changes (a forest felled or grown back), so drawing can rebuild the land. */
   version?: number;
+  /** Bumped only when land and water change (felling or replanting forest leaves it alone). */
+  landVersion?: number;
   /** Height of the land above the plain, in tiles: hills, mounds and valleys (0 on water). */
   elev?: Float32Array;
 }

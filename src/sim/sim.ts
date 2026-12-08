@@ -790,7 +790,9 @@ export class Sim {
       const room = this.housing(v);
       // Past what even crammed huts can hold, the homeless go whatever their mood.
       // (A newly founded village is still putting up its first huts: its people wait for them.)
-      const settling = this.tick - v.foundedTick < m.settleYears * CONFIG.time.ticksPerYear;
+      // (Unless it has no timber and no woods to cut: then no huts are coming.)
+      const canBuild = v.store.wood >= 1 || this.resources.forestOf(v) > 0;
+      const settling = canBuild && this.tick - v.foundedTick < m.settleYears * CONFIG.time.ticksPerYear;
       const homeless = settling ? 0 : Math.max(0, v.population - Math.floor(room * (1 + m.crowdMax)));
       // (Even a hamlet's homeless go: with no timber to mend its roofs, nobody can stay.)
       if (v.population <= room || (homeless === 0 && (v.population < 20 || v.mood >= m.leaveBelowMood))) continue;

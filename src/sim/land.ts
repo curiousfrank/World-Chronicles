@@ -10,7 +10,8 @@ const cache = new WeakMap<World, { version: number; ids: Int32Array }>();
 
 /** Landmass id of every tile: -1 for water and anything else no one can walk on. */
 export function landIds(world: World): Int32Array {
-  const v = world.version ?? 0;
+  // Forest felled or replanted is still land: only a change of land and water calls for a new count.
+  const v = world.landVersion ?? 0;
   const c = cache.get(world);
   if (c && c.version === v) return c.ids;
   const W = world.width;

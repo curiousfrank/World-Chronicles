@@ -1116,6 +1116,7 @@ export const CONFIG = {
     // and go ashore to raid), and they come home when she is laid up. A port keeps at least crewLeaves people ashore.
     crew: { transport: 6, warship: 18 } as Record<'transport' | 'warship', number>,
     crewLeaves: 25,
+    harbourMinWater: 80, // a harbour must open on at least this much water (not a pond)
     sailorsStay: 6, // sailors who stay aboard when the marines land
     cargo: { transport: 60, warship: 30 } as Record<'transport' | 'warship', number>, // what a ship's hold takes, by weight
     foodMonths: 24, // food aboard for the crew, taken on in a home port

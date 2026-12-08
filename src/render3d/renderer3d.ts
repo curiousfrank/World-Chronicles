@@ -773,7 +773,7 @@ export class Renderer3D {
       // Settlers crossing the sea go in a boat.
       if (this.onWater(sim, b.x, b.y)) {
         const p = b.path[0];
-        this.addBoat(b.x, b.y, p ? Math.atan2(p.x + 0.5 - b.x, p.y + 0.5 - b.y) : 0, 2.4, color, true, true, b.id);
+        this.addBoat(b.x, b.y, p ? Math.atan2(p.x + 0.5 - b.x, p.y + 0.5 - b.y) : 0, 1.8, color, true, true, b.id);
         continue;
       }
       const count = b.population <= 0 ? 0 : Math.max(v.minCirclesPerVillage, Math.ceil(b.population / perCircle));
@@ -1200,7 +1200,7 @@ export class Renderer3D {
       const y = s.prevY + (s.y - s.prevY) * fr;
       if (!this.onScreen(x, y)) continue;
       const p = s.path[Math.min(s.step, s.path.length - 1)];
-      this.addBoat(x, y, p ? Math.atan2(p.x - s.x, p.y - s.y) : 0, 2.6, '#151515', true, true, s.id);
+      this.addBoat(x, y, p ? Math.atan2(p.x - s.x, p.y - s.y) : 0, 2, '#151515', true, true, s.id);
     }
     for (const p of sim.bandits.posses) {
       const fr = this.tickFraction;
@@ -1317,7 +1317,7 @@ export class Renderer3D {
       const color = sim.civ(ship.civId)?.color ?? '#888888';
       const war = ship.kind === 'warship';
       // A warship is far bigger than a troop ship, and both dwarf the fishing boats.
-      const k = war ? 3.6 : 2.8;
+      const k = war ? 2.6 : 2.1;
       this.addBoat(x, y, yaw, k, color, true, true, ship.id);
       const g = this.groundAt(x, y);
       const along = (u: number, v = 0): [number, number] => [x + Math.sin(yaw) * u + Math.cos(yaw) * v, y + Math.cos(yaw) * u - Math.sin(yaw) * v];
@@ -1338,8 +1338,8 @@ export class Renderer3D {
           }
         }
         const [mx, mz] = along(-0.22 * L);
-        this.cubes.box(mx, g + 0.55, mz, 0.06, 1.0, 0.06, HULL_DARK);
-        this.cubes.box(mx, g + 0.7, mz, Wd * 1.2, 0.5, 0.025, rgb(color), yaw);
+        this.cubes.box(mx, g + 0.45, mz, 0.06, 0.8, 0.06, HULL_DARK);
+        this.cubes.box(mx, g + 0.6, mz, Wd * 1.1, 0.4, 0.025, rgb(color), yaw);
         // Marines on deck, bows in hand: more of them, the bigger the crew.
         const marines = Math.min(8, Math.ceil(Math.max(0, ship.crew - CONFIG.navy.sailorsStay) / 2));
         for (let i = 0; i < marines; i++) {
@@ -1394,7 +1394,7 @@ export class Renderer3D {
       for (const side of [-1, 1]) b.box(cx + Math.cos(yaw) * side * Wd * 0.9, g + 0.06 * k + dip, cz - Math.sin(yaw) * side * Wd * 0.9, 0.3 * k, 0.015 * k, 0.025 * k, HULL_LIGHT, yaw + Math.PI / 2);
       return;
     }
-    const mastH = (big ? 0.9 : 0.55) * k;
+    const mastH = (big ? 0.62 : 0.55) * k;
     b.box(cx, g + mastH / 2 + 0.06 * k, cz, 0.035 * k, mastH, 0.035 * k, HULL_DARK);
     // A square sail across the boat, bellied a little, in the nation's colour.
     const [sx, sz] = along(0.04 * k);
@@ -1485,7 +1485,7 @@ export class Renderer3D {
         yaw = a + Math.PI / 2;
       }
       if (!this.onScreen(x, z)) continue;
-      this.addBoat(x, z, yaw, 1.6, vil.color, yard && i % 2 === 0, false, i + vil.id);
+      this.addBoat(x, z, yaw, 1.3, vil.color, yard && i % 2 === 0, false, i + vil.id);
     }
   }
 
@@ -1886,7 +1886,7 @@ export class Renderer3D {
       const g = this.groundAt(x, z);
       // At sea: a trading ship under sail.
       if (this.onWater(sim, x, z)) {
-        this.addBoat(x, z, yaw, 2.4, color, true, c.kind === 'trade', c.id);
+        this.addBoat(x, z, yaw, 1.8, color, true, c.kind === 'trade', c.id);
         continue;
       }
       // Hired guards walk alongside, one each side, then behind.

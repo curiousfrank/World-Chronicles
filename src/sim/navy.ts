@@ -182,8 +182,50 @@ export class NavySystem {
     return this.sim.trade.sails(v);
   }
 
-  /** The water nearest a coastal village, where its ships tie up. */
+  /** Size of the stretch of water each water tile belongs to (0 for land). */
+  private seaSize: Int32Array | null = null;
+  private seaFor: unknown = null;
+  private harbours = new Map<number, { x: number; y: number; at: Point | null }>();
+
+  private seaSizeAt(x: number, y: number): number {
+    const { width: W, height: H } = this.sim.world;
+    if (!this.seaSize || this.seaFor !== this.sim.world.tiles) {
+      const size = new Int32Array(W * H);
+      const id = new Int32Array(W * H).fill(-1);
+      const sizes: number[] = [];
+      for (let i = 0; i < W * H; i++) {
+        if (id[i] >= 0 || this.sim.world.tiles[i] !== Tile.Water) continue;
+        const k = sizes.length;
+        const q = [i];
+        id[i] = k;
+        for (let qi = 0; qi < q.length; qi++) {
+          const j = q[qi];
+          const jx = j % W;
+          const jy = (j - jx) / W;
+          for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+            const nx = jx + dx;
+            const ny = jy + dy;
+            if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            const n = ny * W + nx;
+            if (id[n] >= 0 || this.sim.world.tiles[n] !== Tile.Water) continue;
+            id[n] = k;
+            q.push(n);
+          }
+        }
+        sizes.push(q.length);
+      }
+      for (let i = 0; i < W * H; i++) if (id[i] >= 0) size[i] = sizes[id[i]];
+      this.seaSize = size;
+      this.seaFor = this.sim.world.tiles;
+    }
+    if (x < 0 || y < 0 || x >= W || y >= H) return 0;
+    return this.seaSize[y * W + x];
+  }
+
+  /** The water nearest a coastal village, where its ships tie up: open water, not a pond in the town. */
   harbour(v: Village): Point | null {
+    const c = this.harbours.get(v.id);
+    if (c && c.x === v.x && c.y === v.y && this.seaFor === this.sim.world.tiles) return c.at;
     let best: Point | null = null;
     let bestD = Infinity;
     const r = 5;
@@ -191,7 +233,7 @@ export class NavySystem {
       for (let dx = -r; dx <= r; dx++) {
         const x = v.x + dx;
         const y = v.y + dy;
-        if (!this.water(x, y)) continue;
+        if (!this.water(x, y) || this.seaSizeAt(x, y) < CONFIG.navy.harbourMinWater) continue;
         const d = dx * dx + dy * dy;
         if (d < bestD) {
           bestD = d;
@@ -199,6 +241,7 @@ export class NavySystem {
         }
       }
     }
+    this.harbours.set(v.id, { x: v.x, y: v.y, at: best });
     return best;
   }
 
@@ -1202,7 +1245,7 @@ export class NavySystem {
     if (!h) return;
     const k = this.ships.filter((s) => s.task === 'moored' && s.homeId === ship.homeId && s.id < ship.id).length;
     const a = k * 2.4;
-    const r = k === 0 ? 0 : 0.7 + 0.25 * Math.floor(k / 3);
+    const r = k === 0 ? 0 : 1.4 + 0.6 * Math.floor(k / 3);
     let tx = h.x + 0.5 + Math.cos(a) * r;
     let ty = h.y + 0.5 + Math.sin(a) * r;
     if (!this.water(Math.floor(tx), Math.floor(ty))) {
