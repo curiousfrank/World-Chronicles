@@ -15,6 +15,7 @@ import { PatrolSystem } from './patrols';
 import { RoyalSystem } from './royals';
 import { LeaverSystem } from './leavers';
 import { FishSystem } from './fish';
+import { sameLand } from './land';
 import { Nav } from './nav';
 import { RuinSystem, type Ruin } from './ruins';
 import { BanditSystem } from './bandits';
@@ -83,6 +84,9 @@ export interface Band {
   /** Set for settlers: the civilization and village that sent them. */
   civId: number | null;
   fromVillageId: number | null;
+  /** Settlers turned away from their site: how many times they have looked again, and whether they are walking home. */
+  retries?: number;
+  homeward?: boolean;
 }
 
 /** A people with one name, one colour and one chief. */
@@ -2130,11 +2134,39 @@ export class Sim {
     const tx = Math.floor(band.x);
     const ty = Math.floor(band.y);
     const home = (band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined) ?? this.villages.find((v) => v.civId === band.civId);
-    const free = this.owner[ty * this.world.width + tx] === 0 && !this.nearForeign(band.civId, ty * this.world.width + tx);
-    const near = this.nearestVillage(tx, ty);
-    const tooClose = near && dist(near, { x: tx, y: ty }) < CONFIG.expansion.minDistance / 2;
-    if (!civ || !civ.alive || !arrived || !free || tooClose || this.villages.length >= CONFIG.expansion.maxVillagesInWorld) {
-      if (home) home.population += band.population; // they walk back home
+    // Walking home after finding nowhere: back in their town (or lost on the way, if it is gone).
+    if (band.homeward) {
+      if (arrived || band.ticksWalked >= CONFIG.expansion.maxWalkTicks) {
+        if (home && home.civId === band.civId) home.population += band.population;
+      } else this.bands.push(band);
+      return;
+    }
+    const allowed = this.settleAllowed(band.civId, tx, ty);
+    if (!civ || !civ.alive || !arrived || !allowed || this.villages.length >= CONFIG.expansion.maxVillagesInWorld) {
+      // Turned away (the land taken, or too near a border or a town): they look about for somewhere else they may settle,
+      // and walk on to it. Only after looking long and finding nothing do they walk home.
+      const E = CONFIG.expansion;
+      if (civ && civ.alive && this.villages.length < E.maxVillagesInWorld && (band.retries ?? 0) < E.settleRetries) {
+        const way = this.nextSettleSpot(band);
+        if (way) {
+          band.retries = (band.retries ?? 0) + 1;
+          band.path = way;
+          band.ticksWalked = 0;
+          this.bands.push(band);
+          return;
+        }
+      }
+      if (home && home.civId === band.civId) {
+        const back = this.nav.path(band.x, band.y, home.x + 0.5, home.y + 0.5, { civId: band.civId });
+        if (back && back.length > 0) {
+          band.homeward = true;
+          band.path = back.map((p) => ({ x: Math.floor(p.x), y: Math.floor(p.y) }));
+          band.ticksWalked = 0;
+          this.bands.push(band);
+          return;
+        }
+        home.population += band.population;
+      }
       return;
     }
     const from = band.fromVillageId !== null ? this.village(band.fromVillageId) : undefined;
@@ -2154,6 +2186,76 @@ export class Sim {
       civName: civ.name,
       distance: from ? Math.round(dist(from, village)) : 0,
     });
+  }
+
+  /**
+   * People out in the wilds with nowhere to go: if there are enough of them and their nation stands, they set out as
+   * settlers for the nearest spot they may settle; otherwise the nearest town with room they can walk to takes them in.
+   */
+  strayed(p: { x: number; y: number; civId: number; fromId: number; people: number }): 'band' | Village | null {
+    const civ = this.civ(p.civId);
+    const E = CONFIG.expansion;
+    if (civ && civ.alive && p.people >= CONFIG.leavers.foundMin && this.villages.length < E.maxVillagesInWorld) {
+      // No more than a usual band of settlers: the rest look for a town.
+      const n = Math.min(p.people, E.settlers);
+      const band: Band = { id: this.nextId++, x: p.x, y: p.y, population: n, path: [], ticksWalked: 0, chiefId: civ.chiefId, heirIds: [], civId: civ.id, fromVillageId: this.village(p.fromId) ? p.fromId : null, retries: 0 };
+      const way = this.nextSettleSpot(band);
+      if (way) {
+        band.path = way;
+        this.bands.push(band);
+        p.people -= n;
+        if (p.people <= 0) return 'band';
+      }
+    }
+    const bx = Math.floor(p.x);
+    const by = Math.floor(p.y);
+    let best: Village | null = null;
+    let bd = Infinity;
+    for (const o of this.villages) {
+      if (this.housing(o) <= o.population + this.walkingTo(o) + p.people * 0.5) continue;
+      if (!sameLand(this.world, bx, by, o.x, o.y)) continue;
+      const d = Math.hypot(o.x - p.x, o.y - p.y) * (o.civId === p.civId ? 1 : 1.5);
+      if (d < bd) {
+        bd = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  /** May this people found a town on this tile: unclaimed land, clear of foreign borders and other towns? */
+  private settleAllowed(civId: number | null, x: number, y: number): boolean {
+    if (!walkable(this.world, x, y)) return false;
+    const i = y * this.world.width + x;
+    if (this.owner[i] !== 0 || this.nearForeign(civId, i)) return false;
+    const near = this.nearestVillage(x, y);
+    return !near || dist(near, { x, y }) >= CONFIG.expansion.minDistance / 2;
+  }
+
+  /** The nearest spot settlers may settle that they can walk to from where they stand, and the way there. */
+  private nextSettleSpot(band: Band): Point[] | null {
+    const R = CONFIG.expansion.settleSearchTiles;
+    const bx = Math.floor(band.x);
+    const by = Math.floor(band.y);
+    const spots: [number, number, number][] = [];
+    for (let dy = -R; dy <= R; dy += 2) {
+      for (let dx = -R; dx <= R; dx += 2) {
+        const d = Math.hypot(dx, dy);
+        if (d > R || d < 3) continue;
+        const x = bx + dx;
+        const y = by + dy;
+        if (x < 0 || y < 0 || x >= this.world.width || y >= this.world.height) continue;
+        if (!sameLand(this.world, bx, by, x, y) || !this.settleAllowed(band.civId, x, y)) continue;
+        // Good land to farm, not desert, if there is a choice.
+        spots.push([x, y, d + (this.world.tiles[y * this.world.width + x] === Tile.Desert ? 8 : 0)]);
+      }
+    }
+    spots.sort((a, b) => a[2] - b[2]);
+    for (const [x, y] of spots.slice(0, 4)) {
+      const way = this.nav.path(band.x, band.y, x + 0.5, y + 0.5, { civId: band.civId ?? undefined });
+      if (way && way.length > 0) return way.map((p) => ({ x: Math.floor(p.x), y: Math.floor(p.y) }));
+    }
+    return null;
   }
 
   /** Write a Chronicle entry the first time two civilizations' lands touch. */

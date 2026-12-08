@@ -253,7 +253,9 @@ export const CONFIG = {
     chaseTiles: 5, // soldiers on the siege lines run after people fleeing this close by
     lineBand: 2, // people slipping out of a besieged town cross the siege lines this close to the ring...
     lineWatchTiles: 7, // ...where each soldier walking the lines watches this much of it...
-    lineCatchMax: 0.85, // ...and are caught at most this often
+    lineCatchMax: 0.85,
+    foundMin: 8, // people out in the wilds, this many or more, set out as settlers to found a hamlet where they may
+    strayTries: 4, // times a party with nowhere to go walks on and looks again // ...and are caught at most this often
     // A besieged town: each month, when the food runs out or the people despair, some try to slip away.
     desertHungry: 0.04, // share a month with no food left
     desertUnhappy: 0.02, // share a month at mood 0 (less the happier they are, none at leaveBelowMood)
@@ -666,7 +668,9 @@ export const CONFIG = {
     minDistance: 30, // settlers look for land at least this far from any village, so towns have room to grow ...
     maxDistance: 50,
     meetTiles: 55, // two peoples know each other once any of their towns are this close // ... up to this far, on foot
-    maxWalkTicks: 120, // settlers give up and go home after this many months
+    maxWalkTicks: 120, // settlers stop walking toward a site after this many months, and look about where they are
+    settleRetries: 6, // times settlers turned away look for another spot before they walk home
+    settleSearchTiles: 24, // how far about them they look
     maxVillagesPerCiv: 20,
     maxVillagesInWorld: 120,
   },

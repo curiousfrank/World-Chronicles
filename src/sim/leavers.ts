@@ -30,6 +30,8 @@ export interface Leavers extends Walker {
   food: number;
   goods: Partial<Record<Good, number>>;
   months: number;
+  /** Times they have gone on looking, after finding nowhere. */
+  strays?: number;
   /** Got past the enemy's siege lines round the town they left. */
   pastLines?: boolean;
   /** Done: arrived, caught or given up. */
@@ -164,7 +166,28 @@ export class LeaverSystem {
   private arrive(p: Leavers, to: Village | undefined): void {
     const sim = this.sim;
     p.gone = true;
-    if (!to) return; // into the wilds: they are gone from the story
+    if (!to) {
+      // Out in the wilds they don't vanish: enough of them found a hamlet where they may, or they make for a town with room,
+      // or walk on and look again.
+      const next = sim.strayed(p);
+      if (next === 'band') return;
+      p.strays = (p.strays ?? 0) + 1;
+      p.months = 0;
+      p.gone = false;
+      if (next) {
+        p.toId = next.id;
+        p.why = next.civId === p.civId ? 'moving' : 'crowded';
+        p.tx = next.x + 0.5;
+        p.ty = next.y + 0.5;
+        return;
+      }
+      if (p.strays > CONFIG.leavers.strayTries) {
+        p.gone = true;
+        return;
+      }
+      [p.tx, p.ty] = this.wilds({ x: Math.floor(p.x), y: Math.floor(p.y) } as Village);
+      return;
+    }
     to.population += p.people;
     to.coins += p.coins;
     to.food += p.food;
