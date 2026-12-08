@@ -71,3 +71,58 @@ html, body { margin: 0; height: 100%; background: #111a2b; color: #e8ecf3;
 @keyframes battle-throb { 0% { box-shadow: 0 0 0 0 rgba(255, 92, 60, 0.85); } 100% { box-shadow: 0 0 0 10px rgba(255, 92, 60, 0); } }
 .gl-view { position: absolute; left: 0; top: 0; display: block; pointer-events: none; }
 #game { position: relative; }
+
+/* Reports: tables comparing the nations */
+.reports { position: absolute; inset: 0; z-index: 5; background: rgba(8, 12, 22, 0.55); display: flex; align-items: flex-start; justify-content: center; padding: 18px; box-sizing: border-box; }
+.reports.hidden { display: none; }
+.reports-card { background: #f3ead6; color: #2b2116; border: 1px solid #6b4f2a; border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+  max-width: 100%; max-height: 100%; display: flex; flex-direction: column; min-width: 0; }
+.reports-head { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid #d6c7a6; }
+.reports-head b { font-family: Georgia, 'Times New Roman', serif; font-size: 19px; }
+.reports-tabs { display: inline-flex; gap: 4px; }
+.reports-tabs button { background: #e5d8b8; color: #2b2116; border: 1px solid #c7b48a; border-radius: 6px; padding: 5px 12px; font-size: 14px; cursor: pointer; }
+.reports-tabs button.active { background: #6b4f2a; color: #fff; border-color: #6b4f2a; }
+.reports-year { flex: 1; color: #7a6a52; font-size: 13px; }
+.reports-close { background: none; border: none; font-size: 24px; line-height: 1; cursor: pointer; color: #6b4f2a; padding: 0 4px; }
+.reports-body { overflow: auto; padding: 8px 14px 12px; min-height: 0; }
+.reports-empty { font-style: italic; color: #7a6a52; }
+.rep { border-collapse: collapse; font-size: 13px; white-space: nowrap; }
+.rep th { font-weight: 600; color: #5a4630; text-align: left; padding: 4px 6px; border-bottom: 1px solid #c7b48a; position: sticky; top: 0; background: #efe3c8; z-index: 1; }
+.rep td { padding: 4px 6px; border-bottom: 1px solid #e2d5b5; }
+.rep tbody tr:hover td { background: #ece0c2; }
+.rep tfoot td { font-weight: 700; border-top: 2px solid #c7b48a; border-bottom: none; }
+.rep .rep-num { text-align: right; font-variant-numeric: tabular-nums; }
+.rep-sort { cursor: pointer; user-select: none; }
+.rep-sort:hover { color: #2b2116; }
+.rep-name a { cursor: pointer; font-weight: 700; color: #2b2116; display: inline-flex; align-items: center; gap: 6px; }
+.rep-name a:hover { text-decoration: underline; }
+.rep-name i { width: 11px; height: 11px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.35); display: inline-block; }
+.rep-rebel { font-size: 11px; color: #9c2a1c; font-weight: 700; text-transform: uppercase; margin-left: 4px; }
+.rep-dim { color: #9a8a72; }
+.rep-war { color: #9c2a1c; font-weight: 600; }
+.rep-ready { color: #2f6b2a; font-weight: 600; }
+.rep-bar { display: inline-block; position: relative; width: 70px; height: 14px; background: #e2d5b5; border-radius: 3px; overflow: hidden; vertical-align: middle; margin-left: 4px; }
+.rep-bar b { position: absolute; left: 0; top: 0; bottom: 0; background: #6aa84f; }
+.rep-bar em { position: relative; font-style: normal; font-size: 11px; display: block; text-align: center; line-height: 14px; color: #1b1b1b; }
+.rep-army { display: inline-flex; width: 90px; height: 10px; border-radius: 3px; overflow: hidden; background: #e2d5b5; vertical-align: middle; }
+.rep-army b { height: 100%; }
+.rep-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 3px 0 8px; vertical-align: middle; }
+.rep-agehead { text-align: center !important; font-size: 12px; }
+.rep-tech .rep-techhead { padding: 4px 1px; vertical-align: bottom; height: 96px; top: 25px; }
+.rep-techhead span { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 11px; font-weight: 500; display: inline-block; }
+.rep-cell { width: 18px; min-width: 18px; height: 18px; padding: 0 !important; text-align: center; font-size: 11px; position: relative; border-left: 1px solid #f3ead6; }
+span.rep-cell { display: inline-block; vertical-align: middle; line-height: 18px; margin: 0 2px 0 10px; }
+.rep-cell.known { color: #fff; font-weight: 700; }
+.rep-cell.cur { background: #e2d5b5; overflow: hidden; }
+.rep-cell.cur b { position: absolute; left: 0; right: 0; bottom: 0; background: #e0b341; }
+.rep-cell.cur span { position: relative; font-size: 9px; font-weight: 700; }
+.rep-cell.open { box-shadow: inset 0 0 0 2px #b9a57a; }
+.rep-cell.locked { background: #e6dbc0; }
+td.age0, .rep-cell.known.age0 { } 
+.rep-cell.known.age0 { background: #8a7a5a; }
+.rep-cell.known.age1 { background: #b0703a; }
+.rep-cell.known.age2 { background: #5f6f86; }
+.rep-cell.known.age3 { background: #7a3f8a; }
+th.age0 { color: #6b5a3a; } th.age1 { color: #9a5a22; } th.age2 { color: #44546c; } th.age3 { color: #6a2f7a; }
+td.age1, span.age1 { color: #9a5a22; font-weight: 600; } td.age2, span.age2 { color: #44546c; font-weight: 600; } td.age3, span.age3 { color: #6a2f7a; font-weight: 600; }
+.rep-key { font-size: 12px; color: #7a6a52; margin: 10px 0 0; white-space: normal; }

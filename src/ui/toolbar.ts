@@ -23,6 +23,7 @@ export interface ToolbarHandlers {
   onSpeed: (speed: Speed) => void;
   onMapType: (type: string) => void;
   onChronicleToggle: (visible: boolean) => void;
+  onReports: () => void;
   onTurn: (dir: number) => void;
 }
 
@@ -71,6 +72,7 @@ export class Toolbar {
         <button id="btn-turn-right" title="Turn the view right (E)">↻</button>
       </span>
       <span class="spacer"></span>
+      <button id="btn-reports" title="Reports comparing every nation: tech tree, kingdoms (R)">Reports</button>
       <button id="btn-chronicle" class="active" title="Show or hide the Chronicle">Chronicle</button>
       <span class="label">Year <b id="year-label">0</b></span>
       <span class="label seed">Seed <b id="seed-label">-</b></span>
@@ -100,6 +102,7 @@ export class Toolbar {
     for (const s of SPEEDS) {
       this.speedBtns[s].addEventListener('click', () => this.setSpeed(s));
     }
+    root.querySelector('#btn-reports')!.addEventListener('click', () => handlers.onReports());
     const chronBtn = root.querySelector('#btn-chronicle') as HTMLButtonElement;
     chronBtn.addEventListener('click', () => {
       const on = !chronBtn.classList.contains('active');

@@ -13,6 +13,7 @@ import { Toolbar, speedFactor, type Speed, type Tool } from './ui/toolbar';
 import { worldOptions, type MapType } from './sim/world';
 import { InfoPanel, type InfoRow } from './ui/infoPanel';
 import { ChroniclePanel } from './ui/chroniclePanel';
+import { ReportsPanel } from './ui/reportsPanel';
 import { BattleAlerts } from './ui/battleAlerts';
 import type { Battle } from './render/battles';
 
@@ -23,6 +24,16 @@ const renderer = new Renderer3D(canvas, camera);
 const info = new InfoPanel(mainEl);
 const chroniclePanel = new ChroniclePanel(mainEl);
 const battleAlerts = new BattleAlerts(mainEl);
+const reports = new ReportsPanel(mainEl);
+reports.onPickNation = (civId) => {
+  const civ = sim.civ(civId);
+  const cap = civ ? sim.village(civ.capitalId) : undefined;
+  if (!cap) return;
+  reports.hide();
+  selection = { kind: 'village', id: cap.id };
+  updateInfo();
+  camera.flyTo(() => ({ x: cap.x + 0.5, y: cap.y + 0.5 }), CONFIG.battles.watchTilePx, CONFIG.battles.flySeconds, canvas.clientWidth, canvas.clientHeight);
+};
 battleAlerts.onWatch = (b) => watchBattle(b);
 chroniclePanel.getText = () => sim.chronicle.asText(`The Chronicle of world ${sim.world.seed}, to year ${sim.year}`);
 
@@ -58,6 +69,7 @@ const toolbar = new Toolbar(document.getElementById('toolbar')!, {
     resize();
   },
   onTurn: (dir: number) => camera.turn(dir),
+  onReports: () => (reports.visible ? reports.hide() : reports.show('tech')),
   onSpeed: (speed: Speed) => {
     const k = speedFactor(speed);
     ticksPerSecond = CONFIG.time.normalTicksPerSecond * k;
@@ -560,7 +572,9 @@ window.addEventListener('keydown', (e) => {
   }
   if (k === 'q' && !e.repeat) camera.turn(-1);
   if (k === 'e' && !e.repeat) camera.turn(1);
-  if (e.key === 'Escape' && toolbar.tool !== 'none') toolbar.setTool('none');
+  if (e.key === 'Escape' && reports.visible) reports.hide();
+  else if (e.key === 'Escape' && toolbar.tool !== 'none') toolbar.setTool('none');
+  if (k === 'r' && !e.repeat && !e.ctrlKey && !e.metaKey) (reports.visible ? reports.hide() : reports.show('tech'));
   if (e.key === ' ') {
     e.preventDefault();
     toolbar.setSpeed(toolbar.speed === 'pause' ? 'x1' : 'pause');
@@ -602,6 +616,7 @@ function frame(now: number): void {
   renderer.tickFraction = ticksPerSecond > 0 ? Math.min(1, tickAccumulator) : 1;
   renderer.draw(sim, dt);
   chroniclePanel.update(sim.chronicle.entries);
+  reports.update(sim, dt);
   infoTimer += dt;
   if (infoTimer > 0.25) {
     infoTimer = 0;
