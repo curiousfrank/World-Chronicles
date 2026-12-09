@@ -10,7 +10,7 @@
 import type { TroopClass } from './war';
 
 export type CommandTraitId =
-  | 'horseLord' | 'bowMaster' | 'quartermaster' | 'ironDiscipline' | 'shieldMaster' | 'tactician' | 'siegeMaster' | 'drillmaster' | 'swiftMarcher'
+  | 'horseLord' | 'bowMaster' | 'quartermaster' | 'ironDiscipline' | 'shieldMaster' | 'tactician' | 'siegeMaster' | 'drillmaster' | 'swiftMarcher' | 'unyielding'
   | 'reckless' | 'glutton' | 'craven' | 'drunkard' | 'plodder' | 'harsh';
 
 export interface CommandEffects {
@@ -38,6 +38,8 @@ export interface CommandEffects {
   xp?: number;
   /** Will not wait for the host to gather before a town. */
   noRally?: boolean;
+  /** Their men never surrender, break or flee in fear, and a town they hold never asks for terms. */
+  noSurrender?: boolean;
 }
 
 export interface CommandTrait {
@@ -59,6 +61,7 @@ export const COMMAND_TRAITS: CommandTrait[] = [
   { id: 'siegeMaster', name: 'Siege master', good: true, says: 'walls and gates take 50% more damage; the host goes in sooner', fx: { walls: 0.5 } },
   { id: 'drillmaster', name: 'Drillmaster', good: true, says: 'soldiers learn 50% faster and hit a little more often', fx: { xp: 0.5, hit: 0.03 } },
   { id: 'swiftMarcher', name: 'Swift marcher', good: true, says: 'the whole army moves 12% faster', fx: { pace: { all: 0.12 } } },
+  { id: 'unyielding', name: 'Unyielding', good: true, says: 'their men never surrender or flee, and desert 80% less; a town they hold fights to the last', fx: { desert: -0.8, noSurrender: true } },
   { id: 'reckless', name: 'Reckless', good: false, says: 'hits 10% harder but takes 15% more, and goes in without waiting for the host', fx: { damage: { all: 0.1 }, taken: 0.15, noRally: true } },
   { id: 'glutton', name: 'Glutton', good: false, says: 'the army eats 20% more', fx: { food: 0.2 } },
   { id: 'craven', name: 'Craven', good: false, says: 'soldiers desert and flee 50% more easily', fx: { desert: 0.5 } },
@@ -74,9 +77,9 @@ export function commandTrait(id: CommandTraitId): CommandTrait {
 
 /** Nature leans command: the brave to horse and recklessness, the wise to supply and tactics, and so on. */
 export const LEAN: Record<string, Partial<Record<CommandTraitId, number>>> = {
-  brave: { horseLord: 2, reckless: 2, swiftMarcher: 1.5 },
+  brave: { horseLord: 2, reckless: 2, swiftMarcher: 1.5, unyielding: 2 },
   wise: { quartermaster: 2, tactician: 2, siegeMaster: 1.5 },
-  cruel: { harsh: 2.5, ironDiscipline: 1.5, siegeMaster: 1.5 },
+  cruel: { harsh: 2.5, ironDiscipline: 1.5, siegeMaster: 1.5, unyielding: 1.5 },
   kind: { quartermaster: 1.5, drillmaster: 2, craven: 1.5 },
   foolish: { drunkard: 2, glutton: 2, plodder: 1.5, reckless: 1.5 },
 };
@@ -89,6 +92,7 @@ export function effectsOf(traits: CommandTraitId[] | undefined): CommandEffects 
     const fx = commandTrait(id).fx;
     for (const k of ['hit', 'rangedHit', 'food', 'desert', 'taken', 'orderRanks', 'flank', 'walls', 'xp'] as const) if (fx[k] !== undefined) out[k] = (out[k] ?? 0) + fx[k]!;
     if (fx.noRally) out.noRally = true;
+    if (fx.noSurrender) out.noSurrender = true;
     for (const k of ['damage', 'pace'] as const) {
       if (!fx[k]) continue;
       out[k] ??= {};

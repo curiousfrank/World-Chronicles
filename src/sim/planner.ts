@@ -79,7 +79,11 @@ export class Planner {
       if (Object.keys(need).length > 0) goals.push({ purpose: 'age', need, blocks: ['works'] });
     }
     // Never more than the store can hold.
-    for (const g of goals) for (const k of Object.keys(g.need) as Good[]) g.need[k] = Math.min(g.need[k]!, sim.resources.cap(v, k) * CONFIG.planner.capShare);
+    // (Each need is copied first: some are shared tables in the config, which must never be changed.)
+    for (const g of goals) {
+      g.need = { ...g.need };
+      for (const k of Object.keys(g.need) as Good[]) g.need[k] = Math.min(g.need[k]!, sim.resources.cap(v, k) * CONFIG.planner.capShare);
+    }
     this.cache.set(v.id, { tick: sim.tick, goals });
     return goals;
   }

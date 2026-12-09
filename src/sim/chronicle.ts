@@ -34,6 +34,11 @@ function titled(c: CharSnap): string {
   return `${c.name} ${EPITHET[c.trait]}`;
 }
 
+/** King or Queen: the only crowned ruler of a nation. */
+function crown(c: CharSnap): string {
+  return c.sex === 'f' ? 'Queen' : 'King';
+}
+
 function full(c: CharSnap): string {
   return `${c.name} ${c.family}`;
 }
@@ -205,11 +210,11 @@ export class Chronicle {
           break;
         case 'royalFell':
           this.add(year, e.kind, e.governor
-            ? `${full(e.who)}, governor, fell leading the defence near ${e.placeName}.`
+            ? `${full(e.who)}, lord of the town, fell leading the defence near ${e.placeName}.`
             : `${e.who.sex === 'f' ? 'Princess' : 'Prince'} ${full(e.who)} of ${e.civName} fell in battle near ${e.placeName}.`);
           break;
         case 'governorLeads':
-          this.add(year, e.kind, `${full(e.governor)}, governor of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
+          this.add(year, e.kind, `${full(e.governor)}, lord of ${e.villageName}, took up a sword and led its people against the raiders of ${e.civName}.`);
           break;
         case 'strongholdBuilt':
           this.add(year, e.kind, e.supply
@@ -227,7 +232,7 @@ export class Chronicle {
           break;
         case 'uprising':
           if (e.won)
-            this.add(year, e.kind, `${e.governor ? `${full(e.governor)}, governor of ${e.villageName}, led the town in revolt` : `${e.villageName} rose up against ${e.civName}`}${e.agitated ? ', egged on by foreign agents' : ''}. ${e.rebels} townsfolk with pitchforks and seized spears fought ${e.soldiers ? `the ${e.soldiers} soldiers in the town` : 'the town watch'} and won${e.soldiersDead ? `: ${e.soldiersDead} soldiers lay dead` : ''}. The town threw off the crown.`);
+            this.add(year, e.kind, `${e.governor ? `${full(e.governor)}, lord of ${e.villageName}, led the town in revolt` : `${e.villageName} rose up against ${e.civName}`}${e.agitated ? ', egged on by foreign agents' : ''}. ${e.rebels} townsfolk with pitchforks and seized spears fought ${e.soldiers ? `the ${e.soldiers} soldiers in the town` : 'the town watch'} and won${e.soldiersDead ? `: ${e.soldiersDead} soldiers lay dead` : ''}. The town threw off the crown.`);
           else
             this.add(year, e.kind, `${e.villageName} rose up against ${e.civName}${e.agitated ? ', egged on by foreign agents' : ''}, but ${e.soldiers ? `the ${e.soldiers} soldiers in the town` : 'the town watch'} put the rising down. ${e.rebelsDead} townsfolk were killed${e.soldiersDead ? `, and ${e.soldiersDead} soldiers` : ''}. The town will not soon forget it.`);
           break;
@@ -333,14 +338,14 @@ export class Chronicle {
           break;
         case 'villageRevolted':
           this.add(year, e.kind, e.wasGovernor
-            ? `${e.villageName} would bear ${e.oldCiv} no longer. Its governor ${full(e.leader)} threw off the crown and ruled it as a people of its own.`
+            ? `${e.villageName} would bear ${e.oldCiv} no longer. Its lord ${full(e.leader)} threw off the crown and ruled it as a people of its own.`
             : `${e.villageName} rose up against ${e.oldCiv}, and ${full(e.leader)} was chosen to lead it as a people of its own.`);
           break;
         case 'civilWar':
           this.add(year, e.kind, `${full(e.claimant)} would not bow to ${full(e.king)}. ${e.villages === 1 ? `${e.seat} took the claimant's side` : `${e.villages} villages took the claimant's side, with ${e.seat} at their head`}, and civil war tore ${e.oldCiv} apart.`);
           break;
         case 'governorFell':
-          this.add(year, e.kind, `When ${e.villageName} fell, its governor ${full(e.governor)} was ${e.how}.`);
+          this.add(year, e.kind, `When ${e.villageName} fell, its lord ${full(e.governor)} was ${e.how}.`);
           break;
         case 'techLearned':
           this.add(year, e.kind, this.pick(TECH_LEARNED, e) + (e.newAge ? ` With it, ${e.civName} entered the ${e.newAge}.` : ''));
@@ -355,7 +360,7 @@ export class Chronicle {
           this.add(year, e.kind, this.pick(e.tax ? TAX_ROBBED : TRADER_ROBBED, e));
           break;
         case 'capitalMoved':
-          this.add(year, e.kind, `With ${e.oldName} gone, the people of ${e.civName} made ${e.newName} their capital, and Chief ${e.chiefName} moved there.`);
+          this.add(year, e.kind, `With ${e.oldName} gone, the people of ${e.civName} made ${e.newName} their capital, and ${e.chiefName} moved the court there.`);
           break;
         default:
           break;
@@ -422,13 +427,13 @@ const VILLAGE_FOUNDED: Template<Ev<'villageFounded'>>[] = [
 ];
 
 const CHIEF_DIED_HEIR: Template<Ev<'chiefDied'>>[] = [
-  (e) => `Chief ${titled(e.chief)} ${deathPhrase(e)}. ${their(e.chief)} ${e.relation} ${e.successor!.name} became chief of ${e.civName}.`,
-  (e) => `${full(e.chief)}, chief of ${e.civName}, ${deathPhrase(e)}. ${e.successor!.name} ${EPITHET[e.successor!.trait]}, ${their(e.chief).toLowerCase()} ${e.relation}, took ${their(e.chief).toLowerCase()} place.`,
+  (e) => `${crown(e.chief)} ${titled(e.chief)} ${deathPhrase(e)}. ${their(e.chief)} ${e.relation} ${e.successor!.name} took the throne of ${e.civName}.`,
+  (e) => `${full(e.chief)}, ${crown(e.chief).toLowerCase()} of ${e.civName}, ${deathPhrase(e)}. ${e.successor!.name} ${EPITHET[e.successor!.trait]}, ${their(e.chief).toLowerCase()} ${e.relation}, took ${their(e.chief).toLowerCase()} place.`,
   (e) => `${e.civName} mourned ${titled(e.chief)}, who ${deathPhrase(e)}. The ${e.chief.family} line went on with ${e.successor!.name}, aged ${e.successor!.age}.`,
 ];
 
 const CHIEF_DIED_NEW_DYNASTY: Template<Ev<'chiefDied'>>[] = [
-  (e) => `Chief ${titled(e.chief)} ${deathPhrase(e)}, leaving no grown heir. The people of ${e.civName} chose ${full(e.successor!)}, and the ${e.successor!.family} dynasty began.`,
+  (e) => `${crown(e.chief)} ${titled(e.chief)} ${deathPhrase(e)}, leaving no grown heir. The people of ${e.civName} chose ${full(e.successor!)}, and the ${e.successor!.family} dynasty began.`,
   (e) => `${full(e.chief)} ${deathPhrase(e)}, and the ${e.chief.family} line ended in ${e.civName}. ${titled(e.successor!)} of the ${e.successor!.family} family was raised up as chief.`,
   (e) => `${titled(e.chief)} ${deathPhrase(e)} with no heir old enough to rule. ${e.civName} turned to ${full(e.successor!)}, founder of a new dynasty.`,
 ];
@@ -449,14 +454,14 @@ function deathPhrase(e: Ev<'chiefDied'>): string {
 }
 
 const CHIEF_RIDES_OUT: Template<Ev<'chiefRidesOut'>>[] = [
-  (e) => `Chief ${titled(e.chief)} took up a spear and rode out at the head of the army of ${e.civName}.`,
-  (e) => `${full(e.chief)} would not stay behind. The chief of ${e.civName} marched with the warriors.`,
-  (e) => `The warriors of ${e.civName} cheered as Chief ${titled(e.chief)} came to lead them in person.`,
+  (e) => `${crown(e.chief)} ${titled(e.chief)} took up a spear and rode out at the head of the army of ${e.civName}.`,
+  (e) => `${full(e.chief)} would not stay behind. The ${crown(e.chief).toLowerCase()} of ${e.civName} marched with the warriors.`,
+  (e) => `The warriors of ${e.civName} cheered as ${crown(e.chief)} ${titled(e.chief)} came to lead them in person.`,
 ];
 
 const ARMY_BROKE: Template<Ev<'armyBroke'>>[] = [
-  (e) => (e.fled > 0 ? `With their chief dead, the warriors of ${e.civName} lost heart. ${e.fled} of them threw down their spears and fled.` : `With their chief dead, the warriors of ${e.civName} lost heart, but none fled.`),
-  (e) => (e.fled > 0 ? `Word of the chief's death ran through the army of ${e.civName}. ${e.fled} warriors broke and ran for home.` : `Word of the chief's death ran through the army of ${e.civName}, and their spirits sank.`),
+  (e) => (e.fled > 0 ? `With their ruler dead, the warriors of ${e.civName} lost heart. ${e.fled} of them threw down their spears and fled.` : `With their ruler dead, the warriors of ${e.civName} lost heart, but none fled.`),
+  (e) => (e.fled > 0 ? `Word of the ruler's death ran through the army of ${e.civName}. ${e.fled} warriors broke and ran for home.` : `Word of the ruler's death ran through the army of ${e.civName}, and their spirits sank.`),
   (e) => `Grief and fear took the army of ${e.civName}${e.fled > 0 ? `, and ${e.fled} fled the field` : ''}.`,
 ];
 
@@ -499,7 +504,7 @@ const VILLAGE_DIED_OUT: Template<Ev<'villageDiedOut'>>[] = [
 const SETTLERS_LEFT: Template<Ev<'settlersLeft'>>[] = [
   (e) => `${e.population} settlers left crowded ${e.fromName} to look for new land.`,
   (e) => `${e.fromName} had grown too full. ${e.population} of its people set out with their tools.`,
-  (e) => `A party of ${e.population} walked out of ${e.fromName}, sent by Chief ${e.chiefName} to find fresh fields.`,
+  (e) => `A party of ${e.population} walked out of ${e.fromName}, sent by ${e.chiefName} to find fresh fields.`,
 ];
 
 const COLONY_FOUNDED: Template<Ev<'colonyFounded'>>[] = [
@@ -636,7 +641,7 @@ function warEndedText(e: Ev<'warEnded'>, rng: Rng): string {
 }
 
 const CIV_ENDED: Template<Ev<'civEnded'>>[] = [
-  (e) => (e.cause === 'conquered' ? `${e.civName} was conquered and its people scattered among the victors.${e.chief ? ` ${full(e.chief)} was its last chief.` : ''}` : `The people of ${e.civName} were no more.${e.chief ? ` ${full(e.chief)} was their last chief.` : ''}`),
+  (e) => (e.cause === 'conquered' ? `${e.civName} was conquered and its people scattered among the victors.${e.chief ? ` ${full(e.chief)} was its last ruler.` : ''}` : `The people of ${e.civName} were no more.${e.chief ? ` ${full(e.chief)} was their last ruler.` : ''}`),
   (e) => `${e.civName} came to an end. Its last village was gone.`,
   (e) => `So ended ${e.civName}${e.chief ? `, last ruled by ${titled(e.chief)}` : ''}.`,
 ];

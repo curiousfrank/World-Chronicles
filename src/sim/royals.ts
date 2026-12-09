@@ -234,7 +234,7 @@ export class RoyalSystem {
     sim.emit({
       kind: 'roadNews',
       tick: sim.tick,
-      text: `${who} came to ${v.name}${t.guards > 0 ? ` with ${t.guards} of the royal guard` : ''}, held court${gov ? ` with its governor ${gov.name} ${gov.family}` : ''} and heard the people's grievances. The town worked the harder for it.`,
+      text: `${who} came to ${v.name}${t.guards > 0 ? ` with ${t.guards} of the royal guard` : ''}, held court${gov ? ` with its ${sim.lords.title(v)} ${gov.name} ${gov.family}` : ''} and heard the people's grievances. The town worked the harder for it.`,
     });
   }
 

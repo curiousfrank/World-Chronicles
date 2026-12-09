@@ -236,7 +236,7 @@ function showChief(id: number): void {
     ...commandRows(ch),
   ];
   if (!ch.alive) rows.unshift({ label: 'Status', value: 'Dead' });
-  if (civ) rows.unshift({ label: isChief ? 'Chief of' : 'Heir of', value: civ.name });
+  if (civ) rows.unshift({ label: isChief ? (ch.sex === 'f' ? 'Queen of' : 'King of') : 'Heir of', value: civ.name });
   if (civ && !isChief && ch.age >= CONFIG.chiefs.adultAge) {
     const r = Math.round(ch.renown ?? 0);
     rows.push({ label: 'Renown', value: `${r} of 100${r >= 50 ? ', a name in every village' : r >= 20 ? ', known in the villages' : ''}` });
@@ -263,7 +263,7 @@ function showChief(id: number): void {
   }
   if (governs) {
     const g = sim.governors.of(governs)!;
-    rows.unshift({ label: 'Governor of', value: governs.name, onClick: () => (selection = { kind: 'village', id: governs.id }, updateInfo()) });
+    rows.unshift({ label: sim.lords.title(governs) === 'lord' ? 'Lord of' : 'Village elder of', value: governs.name, onClick: () => (selection = { kind: 'village', id: governs.id }, updateInfo()) });
     rows.push({ label: 'Rules by', value: GOVERNOR_WORD[ch.trait] });
     if (g.purse >= 1) rows.push({ label: 'Own purse', value: `${Math.floor(g.purse)} coins` });
   }
@@ -287,7 +287,7 @@ function showChief(id: number): void {
       rows.push({ label: i === 0 ? 'Heirs' : '', value: `${h.name} ${h.family}, ${h.age}`, onClick: () => (selection = { kind: 'chief', id: hid }, updateInfo()) });
     });
   }
-  info.show(`${isChief ? 'Chief ' : governs ? (sim.lords.title(governs) === 'elder' ? 'Elder ' : 'Governor ') : heroTown ? 'Hero ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
+  info.show(`${isChief ? (ch.sex === 'f' ? 'Queen ' : 'King ') : governs ? (sim.lords.title(governs) === 'lord' ? 'Lord ' : 'Village Elder ') : heroTown ? 'Hero ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
 }
 
 const BATTLE_WORD: Record<string, string> = {
@@ -524,9 +524,9 @@ const GOVERNOR_WORD: Record<string, string> = {
 
 function governorRow(v: Village): InfoRow {
   const civ = sim.civ(v.civId);
-  if (civ?.capitalId === v.id) return { label: 'Ruled by', value: 'the chief in person' };
+  if (civ?.capitalId === v.id) return { label: 'Ruled by', value: 'the king and queen in person' };
   const p = sim.governors.person(v);
-  const title = sim.lords.title(v) === 'elder' ? 'Elder' : 'Governor';
+  const title = sim.lords.title(v) === 'lord' ? 'Lord' : 'Village Elder';
   if (!p) return { label: title, value: 'none yet' };
   return { label: title, value: `${p.name} the ${TRAIT_WORD[p.trait]}, ${regardWord(sim.lords.regard(v))}`, onClick: () => (selection = { kind: 'chief', id: p.id }, updateInfo()) };
 }
@@ -579,8 +579,8 @@ function heroRows(v: Village): InfoRow[] {
 
 function chiefRow(v: Village): InfoRow {
   const ch = sim.chiefOf(v);
-  if (!ch) return { label: 'Chief', value: 'none' };
-  return { label: 'Chief', value: `${ch.name} the ${TRAIT_WORD[ch.trait]}`, onClick: () => (selection = { kind: 'chief', id: ch.id }, updateInfo()) };
+  if (!ch) return { label: 'Ruler', value: 'none' };
+  return { label: ch.sex === 'f' ? 'Queen' : 'King', value: `${ch.name} the ${TRAIT_WORD[ch.trait]}`, onClick: () => (selection = { kind: 'chief', id: ch.id }, updateInfo()) };
 }
 
 // --- Pan by dragging, zoom with the mouse wheel ---

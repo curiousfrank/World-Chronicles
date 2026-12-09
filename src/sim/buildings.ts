@@ -358,7 +358,7 @@ export class BuildingSystem {
 
   /** What enlarging the builders' yard to a size costs: double each time, and iron later on. */
   yardCost(level: number): Partial<Record<Good, number>> {
-    return (CONFIG.buildings.yardUpgrade[level - 2] ?? {}) as Partial<Record<Good, number>>;
+    return { ...(CONFIG.buildings.yardUpgrade[level - 2] ?? {}) } as Partial<Record<Good, number>>;
   }
 
   /** The next size of builders' yard, if the town is busy enough to want it. */

@@ -31,6 +31,21 @@ export function troop(k: TroopClass) {
   return CONFIG.troops.classes[k];
 }
 
+/** A rising being fought out in a town's streets. */
+export interface Rising {
+  warId: number;
+  crownId: number;
+  rebelId: number;
+  tick: number;
+  rebels: number;
+  soldiers: number;
+  leader: Character;
+  wasGovernor: boolean;
+  agitated: boolean;
+  governor: Character | null;
+  oldCiv: string;
+}
+
 export interface Soldier {
   id: number;
   /** A sellsword hired with the treasury's coin: comes armed and seasoned, and costs double to keep. */
@@ -605,14 +620,14 @@ export class WarSystem {
   }
 
   /** War that doesn't wait on the usual reasons: a rebellion to put down, or a civil war. Any war either side is in ends first. */
-  declareWar(attacker: Civ, defender: Civ, cause: string, target: Village | null): void {
+  declareWar(attacker: Civ, defender: Civ, cause: string, target: Village | null): War | undefined {
     // Any war already between the two ends first; wars with others go on.
     const old = this.warBetween(attacker.id, defender.id);
     if (old) this.endWar(old, 'truce');
-    this.declare(attacker, defender, cause, target);
+    return this.declare(attacker, defender, cause, target);
   }
 
-  private declare(attacker: Civ, defender: Civ, cause: string, aim: Village | null = null, goal?: 'take' | 'sack'): void {
+  private declare(attacker: Civ, defender: Civ, cause: string, aim: Village | null = null, goal?: 'take' | 'sack'): War | undefined {
     const sim = this.sim;
     const target = aim ?? this.pickTarget(attacker, defender);
     if (!target) return;
@@ -673,6 +688,7 @@ export class WarSystem {
         sim.emit({ kind: 'governorLeads', tick: sim.tick, civName: attacker.name, governor: snap(gov), villageName: target.name });
       }
     }
+    return war;
   }
 
   /**
@@ -2212,6 +2228,159 @@ export class WarSystem {
     }
   }
 
+  /** Risings being fought out in a town's streets: town id -> who is fighting, and how it began. */
+  private risings = new Map<number, Rising>();
+
+  /** Is a rising being fought out in this town's streets? */
+  streetFight(v: Village): boolean {
+    return this.risings.has(v.id);
+  }
+
+  /**
+   * A town has risen and declared itself free: the fighting starts in its streets. The rebels take up pitchforks
+   * (and what spears and bows they seize from the armoury); against them stand the crown's soldiers in and near the
+   * town, and the loyal part of the town watch, the keep's guards and the secret police. Both sides fight where
+   * they stand, in the town, until one side is dead or has run.
+   */
+  beginRising(war: War, v: Village, rebels: number, loyalists: number, meta: Omit<Rising, 'warId' | 'crownId' | 'rebelId' | 'tick' | 'rebels' | 'soldiers'>): void {
+    const sim = this.sim;
+    const R = CONFIG.unrest.rising;
+    const near = R.garrisonTiles;
+    const spot = (): [number, number] => {
+      for (let k = 0; k < 6; k++) {
+        const x = v.x + 0.5 + (sim.rng.next() - 0.5) * 3;
+        const y = v.y + 0.5 + (sim.rng.next() - 0.5) * 3;
+        if (walkable(sim.world, Math.floor(x), Math.floor(y))) return [x, y];
+      }
+      return [v.x + 0.5, v.y + 0.5];
+    };
+    // The crown's side: soldiers already in or near the town are drawn into the fight...
+    let soldiers = 0;
+    for (const s of this.soldiers) {
+      if (s.civId !== war.attackerId || s.hp <= 0 || s.aboard !== undefined || s.routed) continue;
+      if (Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) > near) continue;
+      s.warId = war.id;
+      s.goalId = v.id;
+      s.townArms = v.id;
+      s.state = 'fight';
+      soldiers++;
+    }
+    // ...with the loyal watch and guards, who were townsfolk a moment ago.
+    const kinds: TroopClass[] = ['spear', 'spear', 'sword', 'archer'];
+    for (let i = 0; i < loyalists && v.population > 4; i++) {
+      v.population--;
+      const [x, y] = spot();
+      const s = this.spawn(war, war.attackerId, v, x, y, null, null);
+      const k = kinds[i % kinds.length];
+      s.kind = k === 'archer' && !sim.tech.knows(war.attackerId, 'archery') ? 'spear' : k;
+      s.hp = troop(s.kind).hp + this.armourBonus(war.attackerId);
+      s.townArms = v.id;
+      s.state = 'fight';
+      soldiers++;
+    }
+    // The rebels: the armoury's arms for some, pitchforks for the rest.
+    const levy = new Map<TroopClass, number>();
+    let levied = 0;
+    let armed = 0;
+    for (let i = 0; i < rebels && v.population > 2; i++) {
+      v.population--;
+      const [x, y] = spot();
+      const s = this.spawn(war, war.defenderId, v, x, y, null, null);
+      const kind = i < rebels * R.armouryShare ? this.armable(v, war.defenderId, levy, levied) : null;
+      if (kind) {
+        this.arm(s, v, war.defenderId, kind);
+        levy.set(kind, (levy.get(kind) ?? 0) + 1);
+        levied++;
+        armed++;
+      } else {
+        s.kind = 'militia';
+        s.hp = troop('militia').hp;
+      }
+      s.townArms = v.id;
+      s.state = 'guard';
+    }
+    // Their leader fights among them.
+    if (meta.leader.alive && meta.leader.age >= CONFIG.chiefs.adultAge && !this.soldiers.some((s) => s.charId === meta.leader.id)) {
+      const [x, y] = spot();
+      const s = this.spawn(war, war.defenderId, v, x, y, 'chief', meta.leader.id);
+      s.townArms = v.id;
+    }
+    this.risings.set(v.id, { warId: war.id, crownId: war.attackerId, rebelId: war.defenderId, tick: sim.tick, rebels, soldiers, ...meta });
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${v.name} rose up against ${meta.oldCiv}: ${rebels} townsfolk${armed > 0 ? `, ${armed} of them with arms seized from the armoury,` : ' with pitchforks and axes'} fell on ${soldiers} soldiers and loyal guards in the streets.` });
+    // Nobody stood for the crown: the town is free at once.
+    if (soldiers === 0) this.risingDone(v, true);
+  }
+
+  /** Monthly: has the fighting in a risen town's streets been decided? */
+  private streetFights(): void {
+    const sim = this.sim;
+    const R = CONFIG.unrest.rising;
+    for (const [vid, r] of [...this.risings]) {
+      const v = sim.village(vid);
+      const war = this.wars.find((w) => w.id === r.warId);
+      if (!v || !war || war.over) {
+        this.risings.delete(vid);
+        continue;
+      }
+      const near = (s: Soldier) => s.hp > 0 && !s.routed && s.state !== 'return' && s.aboard === undefined && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) <= R.garrisonTiles + 2;
+      const crown = this.soldiers.filter((s) => s.civId === r.crownId && s.townArms === vid && near(s)).length;
+      const rebels = this.soldiers.filter((s) => s.civId === r.rebelId && near(s)).length;
+      if (crown > 0 && rebels > 0 && sim.tick - r.tick < R.maxMonths) continue;
+      // Still both standing after months of it: whoever holds more of the town holds it.
+      this.risingDone(v, rebels >= crown);
+    }
+  }
+
+  /** The street fighting is over: the town is free, or the crown holds it and the rebels are broken. */
+  private risingDone(v: Village, won: boolean): void {
+    const sim = this.sim;
+    const r = this.risings.get(v.id);
+    if (!r) return;
+    this.risings.delete(v.id);
+    const war = this.wars.find((w) => w.id === r.warId);
+    const crown = sim.civ(r.crownId);
+    const rebel = sim.civ(r.rebelId);
+    const rebelsDead = Math.max(0, r.rebels - this.soldiers.filter((s) => s.civId === r.rebelId && s.townArms === v.id && s.hp > 0).length);
+    const soldiersDead = Math.max(0, r.soldiers - this.soldiers.filter((s) => s.civId === r.crownId && s.townArms === v.id && s.hp > 0).length);
+    sim.emit({ kind: 'uprising', tick: sim.tick, villageName: v.name, civName: r.oldCiv, rebels: r.rebels, soldiers: r.soldiers, won, rebelsDead, soldiersDead, agitated: r.agitated, governor: r.governor ? snap(r.governor) : null });
+    sim.unrest.risingOver(v, won);
+    // The crown's men in the town stand down either way (the dead are buried, the living go on as before).
+    for (const s of this.soldiers) if (s.townArms === v.id && s.hp > 0) s.townArms = undefined;
+    if (won) {
+      // The town is free: the crown will have to march on it.
+      sim.emit({ kind: 'villageRevolted', tick: sim.tick, villageName: v.name, oldCiv: r.oldCiv, newCiv: rebel?.name ?? v.name, leader: snap(r.leader), wasGovernor: r.wasGovernor });
+      for (const s of this.soldiers) if (s.civId === r.crownId && s.warId === r.warId && s.hp > 0 && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) <= CONFIG.unrest.rising.garrisonTiles + 2) {
+        // The beaten garrison flees the town, back to the crown's nearest town.
+        s.routed = true;
+        s.state = 'return';
+        s.homeId = -1;
+      }
+      return;
+    }
+    // Crushed: the rebels who live throw down their arms and go back to their houses, and the town is the crown's again.
+    for (const s of this.soldiers) if (s.civId === r.rebelId && s.hp > 0 && s.aboard === undefined && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) <= CONFIG.unrest.rising.garrisonTiles + 4) {
+      if (s.leader) {
+        // Their leader is taken, to answer to the crown.
+        const ch = sim.characters.get(s.charId ?? -1);
+        if (ch) ch.alive = false;
+        s.hp = 0;
+        continue;
+      }
+      this.stowKit(s, v);
+      v.population++;
+      s.hp = -999;
+    }
+    if (crown && crown.alive) sim.changeHands(v, crown);
+    if (war && !war.over) this.endWar(war, 'conquest');
+    // A rebel people with no town left is no more.
+    if (rebel && rebel.alive && sim.villagesOf(rebel.id).length === 0) {
+      rebel.alive = false;
+      const ch = sim.characters.get(rebel.chiefId);
+      if (ch) ch.alive = false;
+      this.scatter(rebel.id, rebel.name);
+    }
+  }
+
   /** When a nation last ended a war (it rests and rebuilds after), if it has. */
   restingSince(civId: number): number | undefined {
     return this.restFrom.get(civId);
@@ -2357,7 +2526,7 @@ export class WarSystem {
   /** Armed villagers struck in a fight may lose their nerve and run for home. */
   private shaken(s: Soldier): void {
     if (s.kind !== 'militia' || s.routed || s.hp <= 0) return;
-    if (this.sim.rng.chance(CONFIG.troops.militiaBreakChance)) {
+    if (this.sim.rng.chance(CONFIG.troops.militiaBreakChance * this.nerve(s, true))) {
       s.routed = true;
       s.state = 'return';
       s.foeId = null;
@@ -2520,10 +2689,14 @@ export class WarSystem {
   }
 
   /** How readily a soldier runs (deserting hungry or unpaid, or fleeing when the chief falls), as a factor. */
-  private nerve(s: Soldier): number {
-    // Fed on salt pork, men stand firmer.
+  private nerve(s: Soldier, fear = false): number {
+    const fx = this.commandOf(s).fx;
+    // Under an unyielding leader, nobody runs from fear.
+    if (fear && fx.noSurrender) return 0;
+    // Fed on salt pork, men stand firmer; and veterans far firmer than raw levies.
     const pork = 1 - CONFIG.animals.porkNerve * this.porkShare(s.civId);
-    return Math.max(0.1, (1 + (this.commandOf(s).fx.desert ?? 0)) * pork);
+    const steady = 1 + CONFIG.troops.xp.moralePerLevel * (s.level ?? 0);
+    return Math.max(0.05, ((1 + (fx.desert ?? 0)) * pork) / steady);
   }
 
   /**
@@ -2621,6 +2794,7 @@ export class WarSystem {
     this.updateNeeds();
     this.feedArmies();
     this.learn();
+    this.streetFights();
     this.callTownArms();
     this.betrayals();
     this.callMilitia();
@@ -3479,7 +3653,7 @@ export class WarSystem {
    * A besieged town gives up before it is starved or worn away to nothing: when it has lost too many
    * of its people, or has gone hungry for months, and no army is on the road to relieve it.
    */
-  private surrender(war: War, v: Village, reach: number, ringers: number): boolean {
+  private surrender(war: War, v: Village, reach: number, ringers: number, garrison: Soldier[]): boolean {
     const S = CONFIG.siege;
     // A town gives itself up only to an army at its gates.
     if (ringers < 3) return false;
@@ -3488,8 +3662,37 @@ export class WarSystem {
     const worn = v.population < from * (relief ? S.surrenderShareRelief : S.surrenderShare);
     const starving = (war.starving ?? 0) >= (relief ? S.surrenderStarveRelief : S.surrenderStarveMonths);
     if (!worn && !starving) return false;
+    // Only when victory is all but impossible: too few defenders left to hope of holding.
+    if (garrison.length >= ringers * S.hopelessRatio) return false;
+    if (this.unyielding(war, v, garrison)) return false;
+    if (!this.sim.rng.chance(this.yieldOdds(garrison))) return false;
     const why = starving ? 'with its granaries empty' : `having lost ${from - v.population} of its ${from} people`;
     this.yieldTown(war, v, `${why}${relief ? '' : ' and no help coming'}`);
+    return false;
+  }
+
+  /** The monthly chance a hopeless garrison gives in: veterans hold on far longer than raw levies. */
+  private yieldOdds(garrison: Soldier[]): number {
+    const S = CONFIG.siege;
+    const rank = garrison.length ? garrison.reduce((n, s) => n + (s.level ?? 0), 0) / garrison.length : 0;
+    return S.yieldChance / (1 + S.levelSteadies * rank);
+  }
+
+  /**
+   * True when a besieged town will never ask for terms: its lord or hero (or, in the seat, its King or Queen),
+   * or a leader among its defenders, is unyielding.
+   */
+  unyielding(war: War, v: Village, garrison: Soldier[]): boolean {
+    const sim = this.sim;
+    if (garrison.some((s) => s.hp > 0 && this.commandOf(s).fx.noSurrender)) return true;
+    const civ = sim.civ(war.defenderId);
+    const keepers = [sim.lords.heroOf(v), sim.governors.person(v), civ && civ.capitalId === v.id ? sim.char(civ.chiefId) : null];
+    for (const c of keepers) {
+      if (!c || !c.alive || c.captive) continue;
+      // A lord who has never led men shows what kind of commander they are the first time it matters.
+      if (!c.command) this.giveCommand(c.id);
+      if (effectsOf(c.command).noSurrender) return true;
+    }
     return false;
   }
 
@@ -4254,7 +4457,7 @@ export class WarSystem {
     let fled = 0;
     for (const o of this.soldiers) {
       if (o.civId !== civ.id || o.hp <= 0 || o.routed || o.leader) continue;
-      if (sim.rng.chance(l.routChance * this.nerve(o))) {
+      if (sim.rng.chance(l.routChance * this.nerve(o, true))) {
         o.routed = true;
         o.state = 'return';
         o.foeId = null;
@@ -4301,13 +4504,14 @@ export class WarSystem {
         war.starving = 0;
         sim.emit({ kind: 'roadNews', tick: sim.tick, text: `No soldiers of ${sim.civ(war.attackerId)?.name ?? 'the enemy'} came to take ${target.name}, and it barred its gates again.` });
       }
-      if ((war.starving ?? 0) >= w.starveSurrenderMonths && war.yielded === undefined && ringers >= 3) {
+      const inside = this.soldiers.filter((s) => s.civId === war.defenderId && inReach(s));
+      if ((war.starving ?? 0) >= w.starveSurrenderMonths && war.yielded === undefined && ringers >= 3 && inside.length < ringers * CONFIG.siege.hopelessRatio && !this.unyielding(war, target, inside) && sim.rng.chance(this.yieldOdds(inside) * 2)) {
         sim.emit({ kind: 'townStarved', tick: sim.tick, villageName: target.name, attacker: sim.civ(war.attackerId)?.name ?? '?' });
         this.yieldTown(war, target, 'starved into submission');
       }
       // How many lived there when the siege began: a town on its knees asks for terms.
       if (ringers >= 3 && war.siegeFromPop === undefined) war.siegeFromPop = target.population;
-      if (war.siegeFromPop !== undefined && this.surrender(war, target, reach, ringers)) continue;
+      if (war.siegeFromPop !== undefined && this.surrender(war, target, reach, ringers, inside)) continue;
       // The ruler hears of it, and weighs sending an army to lift the siege.
       if (ringers >= 3 && !war.raid) this.relieve(war, target, ringers, reach);
       if (investing && fort && war.yielded === undefined) {
@@ -4542,7 +4746,7 @@ export class WarSystem {
       const gov = sim.governors.seize(v);
       if (gov && !gov.captive) {
         sim.bandits.takePrisoner(winner.id, gov.id, loser.id, v.id);
-        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${gov.name} ${gov.family}, governor of ${v.name}, was led out in chains, to be ransomed back to ${loser.name}.` });
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${gov.name} ${gov.family}, ${sim.lords.title(v)} of ${v.name}, was led out in chains, to be ransomed back to ${loser.name}.` });
       }
     }
     v.keepWork = 0;

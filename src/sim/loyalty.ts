@@ -108,8 +108,8 @@ export class LoyaltySystem {
     if (gov) {
       const g = c.governorByTrait[gov.trait];
       t += g;
-      if (g >= 3) reasons.push(`a ${gov.trait} governor`);
-      if (g <= -3) reasons.push(`a ${gov.trait} governor`);
+      if (g >= 3) reasons.push(`a ${gov.trait} lord`);
+      if (g <= -3) reasons.push(`a ${gov.trait} lord`);
     }
     if ((v.royalVisit ?? -1) > sim.tick) {
       t += CONFIG.royals.visitLoyalty * 0.5;
@@ -119,12 +119,12 @@ export class LoyaltySystem {
     if (gov && gov.alive) {
       const r = (sim.lords.regard(v) - 50) * CONFIG.lords.perRegard;
       t += r;
-      if (r >= 4) reasons.push('a governor devoted to the crown');
-      else if (r <= -4) reasons.push('a governor at odds with the crown');
+      if (r >= 4) reasons.push('a lord devoted to the crown');
+      else if (r <= -4) reasons.push('a lord at odds with the crown');
     }
     if (gov?.favour) {
       t += gov.favour;
-      if (gov.favour >= 3) reasons.push('a governor in favour at court');
+      if (gov.favour >= 3) reasons.push('a lord in favour at court');
     }
     const chief = sim.characters.get(civ.chiefId);
     if (chief) {
@@ -172,8 +172,12 @@ export class LoyaltySystem {
     }
   }
 
-  /** A rising won: the town leaves the kingdom under its leader (its governor, or one of its own), and the crown marches on it. */
-  revolt(v: Village, civ: Civ, by: Character | null): void {
+  /**
+   * A town rises: it declares itself free under its leader (its governor, or one of its own), and the crown goes to
+   * war to take it back. The first battle is fought at once, in the town's own streets: the rebels against the
+   * crown's soldiers and loyal townsfolk there. Returns false if no fight could be started.
+   */
+  rebel(v: Village, civ: Civ, by: Character | null, rebels: number, loyalists: number, agitated: boolean, governor: Character | null): boolean {
     const sim = this.sim;
     const gov = by && sim.governors.person(v)?.id === by.id ? by : null;
     const leader = by ?? sim.newCharacter(sim.newFamily(), sim.rng.int(30, 45), null);
@@ -182,8 +186,14 @@ export class LoyaltySystem {
     this.byVillage.delete(v.id);
     this.brink.delete(v.id);
     this.takenTick.delete(v.id);
-    sim.emit({ kind: 'villageRevolted', tick: sim.tick, villageName: v.name, oldCiv: civ.name, newCiv: rebel.name, leader: snap(leader), wasGovernor: gov !== null });
-    sim.war.declareWar(civ, rebel, 'rebellion', v);
+    const war = sim.war.declareWar(civ, rebel, 'rebellion', v);
+    if (!war) {
+      // The crown cannot reach it to fight: the town is simply free.
+      sim.emit({ kind: 'villageRevolted', tick: sim.tick, villageName: v.name, oldCiv: civ.name, newCiv: rebel.name, leader: snap(leader), wasGovernor: gov !== null });
+      return true;
+    }
+    sim.war.beginRising(war, v, rebels, loyalists, { leader, wasGovernor: gov !== null, agitated, governor, oldCiv: civ.name });
+    return true;
   }
 
   /** Heirs win renown: kind and wise ones by dealing well with the villages, brave ones in war. */

@@ -144,6 +144,7 @@ export const CONFIG = {
       hitPerLevel: 0.03, // each rank: this much likelier to land a blow
       damagePerLevel: 0.35, // a little more damage
       hpPerLevel: 1.5, // and a little tougher
+      moralePerLevel: 0.4, // and steadier: deserting, fleeing and breaking is divided by (1 + this x rank)
       vetsKept: 40, // veterans a village remembers between wars
     },
     // tech: needed to train them; hp; damage per blow; pace: marching speed, times a spearman's;
@@ -1128,7 +1129,7 @@ export const CONFIG = {
 
     ringTiles: 3, // besiegers who box a town in stand this far outside its walls
     blockadeRatio: 0.6, // besiegers must number at least this share of the garrison to cut the town off
-    starveSurrenderMonths: 8,
+    starveSurrenderMonths: 14, // a year and more cut off with empty granaries before a town is starved into giving in
     sallyFoodShare: 0.15, // a besieged town with less food than this share of its people (a few weeks) thinks of sallying out
     sallyMinRatio: 0.4, // ...if it has at least this many soldiers for each besieger
     sallyStrongRatio: 1.5, // a garrison this many times the besiegers' numbers sallies out to break the siege, hungry or not
@@ -1712,8 +1713,9 @@ export const CONFIG = {
       governorJoinsBelow: 30, // a governor joins a rising (and leads the new nation) in a town this disloyal
       garrisonTiles: 5, // the crown's soldiers this close fight for it
       watchShare: 0.5, // the town watch: this share of a levy, times loyalty/100
-      keepWorth: 15,
-      policeWorth: 4, // per level of the secret police house
+      maxMonths: 6, // street fighting still undecided after this long goes to whoever holds more of the town
+      keepMen: 6, // the keep's guards turn out against a rising
+      policeMen: 2, // and the secret police, per level of their house
       winnerLoss: 0.2, // share of the winning side killed
       loserLoss: 0.6, // share of the losing side killed
       housesBurned: 0.08,
@@ -1843,10 +1845,13 @@ export const CONFIG = {
     catapultDamage: [10, 16] as [number, number],
     stormOutnumber: 4, // with this many times the defenders, they storm at once with ladders
     maxInvestMonths: 24, // after this long, they storm with whatever they have...
-    surrenderShare: 0.65, // a besieged town asks for terms when it is down to this share of its people...
-    surrenderShareRelief: 0.4, // ...or this, holding on, when a relief army is on the way
-    surrenderStarveMonths: 2, // months without food before it gives up...
-    surrenderStarveRelief: 5, // ...or with help coming
+    surrenderShare: 0.3, // a besieged town only thinks of terms when it is down to this share of its people...
+    surrenderShareRelief: 0.15, // ...or this, holding on, when a relief army is on the way
+    surrenderStarveMonths: 6, // ...or after this many months without food...
+    surrenderStarveRelief: 10, // ...or this many with help coming
+    hopelessRatio: 0.35, // ...and only when its defenders are fewer than this share of the besiegers (victory all but impossible)
+    yieldChance: 0.3, // even then, each month it gives in only with this chance...
+    levelSteadies: 0.35, // ...divided by (1 + this x the garrison's average rank): veterans hold on far longer
     reliefShare: 0.14, // most of its towns' people a nation will call up to relieve a besieged town
     reliefOutnumber: 1.3, // the relief army it aims to send, against the besiegers' numbers
     reliefOdds: 0.8, // a ruler won't send men to certain death: needs at least this share of the besiegers' numbers

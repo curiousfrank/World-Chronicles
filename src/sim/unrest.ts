@@ -14,8 +14,6 @@
 
 import { CONFIG } from '../config';
 import type { Character, Civ, Sim, Village } from './sim';
-import { snap } from './sim';
-import { soldierWorth, townLevy } from './rankings';
 
 export interface Agitator {
   /** The nation that sent them. */
@@ -157,43 +155,38 @@ export class UnrestSystem {
     const R = U.rising;
     const u = this.of(v);
     const agit = this.agitatorsIn(v).length;
-    // The rebels: a share of the people, more the angrier they are, with pitchforks and what they seize from the armoury.
-    const rebels = Math.max(3, Math.round(v.population * R.share * (0.5 + Math.max(u, U.riseFrom) / 100)));
-    let rebelWorth = rebels * soldierWorth('militia') + townLevy(sim, v).worth * R.armouryShare;
-    rebelWorth *= 1 + agit * R.perAgitator + (governor ? R.governorBonus : 0);
-    // The crown's men in the town: soldiers on guard or near, the loyal part of the town watch, the keep, the secret police.
-    const garrison = sim.war.soldiers.filter((s) => s.civId === civ.id && s.hp > 0 && s.aboard === undefined && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) <= R.garrisonTiles);
-    let crown = garrison.reduce((n, s) => n + soldierWorth(s.kind, s.weapon ?? 0, s.armour ?? 0, s.level ?? 0), 0);
-    crown += v.population * CONFIG.war.soldierShare * (sim.loyalty.of(v) / 100) * R.watchShare;
-    if (sim.forts.hasKeep(v)) crown += R.keepWorth;
-    crown += this.police(v) * R.policeWorth;
-    const p = Math.pow(rebelWorth, 1.5) / (Math.pow(rebelWorth, 1.5) + Math.pow(Math.max(0.1, crown), 1.5));
-    const won = sim.rng.chance(p);
-    // The fighting: the losers suffer most.
-    const rebelsDead = Math.round(rebels * (won ? R.winnerLoss : R.loserLoss));
-    const killedPeople = Math.min(v.population - 1, rebelsDead);
-    v.population -= killedPeople;
-    v.deathsThisYear += killedPeople;
-    let soldiersDead = 0;
-    for (const s of garrison) if (sim.rng.chance(won ? R.loserLoss : R.winnerLoss)) {
-      s.hp = 0;
-      soldiersDead++;
-    }
-    sim.fire.igniteOuter(v, Math.max(1, Math.round(v.huts * R.housesBurned)), 'riot');
+    // The rebels: a share of the people, more the angrier they are; some seize spears and bows from the armoury,
+    // the rest take pitchforks. Foreign agents' money and a governor at their head bring more to the cause.
+    const bold = 1 + agit * R.perAgitator + (governor ? R.governorBonus : 0);
+    const rebels = Math.min(v.population - 2, Math.max(3, Math.round(v.population * R.share * (0.5 + Math.max(u, U.riseFrom) / 100) * bold)));
+    // The crown's men in the town: soldiers stationed there or close by, and the loyal part of the town watch,
+    // the keep's guards and the secret police, who turn out against the rebels.
+    const loyalists = Math.round(v.population * CONFIG.war.soldierShare * (sim.loyalty.of(v) / 100) * R.watchShare + (sim.forts.hasKeep(v) ? R.keepMen : 0) + this.police(v) * R.policeMen);
+    if (rebels < 3) return false;
     const leader = governor ?? sim.governors.person(v);
-    this.risings.set(v.id, { tick: sim.tick, kind: 'rising', won });
-    sim.emit({ kind: 'uprising', tick: sim.tick, villageName: v.name, civName: civ.name, rebels, soldiers: garrison.length, won, rebelsDead: killedPeople, soldiersDead, agitated: agit > 0, governor: governor ? snap(governor) : null });
-    if (won) {
-      this.byVillage.set(v.id, R.afterWin);
-      // Agitators have done their work: they go home.
-      for (let i = this.agitators.length - 1; i >= 0; i--) if (this.agitators[i].villageId === v.id) this.agitators.splice(i, 1);
-      sim.loyalty.revolt(v, civ, leader && leader.alive && (governor || sim.loyalty.of(v) < R.governorJoinsBelow) ? leader : null);
-    } else {
-      this.byVillage.set(v.id, R.afterCrushed);
-      this.crushed.set(v.id, sim.tick + R.crushedYears * CONFIG.time.ticksPerYear);
-      sim.loyalty.bump(v, -R.crushedLoyalty);
+    const lead = leader && leader.alive && (governor || sim.loyalty.of(v) < R.governorJoinsBelow) ? leader : null;
+    this.risings.set(v.id, { tick: sim.tick, kind: 'rising', won: true });
+    // The town declares itself free, and the fighting begins in its streets.
+    const started = sim.loyalty.rebel(v, civ, lead, rebels, loyalists, agit > 0, governor);
+    if (!started) {
+      this.risings.delete(v.id);
+      return false;
     }
-    return won;
+    for (let i = this.agitators.length - 1; i >= 0; i--) if (this.agitators[i].villageId === v.id) this.agitators.splice(i, 1);
+    sim.fire.igniteOuter(v, Math.max(1, Math.round(v.huts * R.housesBurned)), 'riot');
+    return true;
+  }
+
+  /** The street fighting is over. Won: the town is free (for now). Lost: the crown holds it, and it is punished. */
+  risingOver(v: Village, won: boolean): void {
+    const R = CONFIG.unrest.rising;
+    this.risings.set(v.id, { tick: this.sim.tick, kind: 'rising', won });
+    if (won) this.byVillage.set(v.id, R.afterWin);
+    else {
+      this.byVillage.set(v.id, R.afterCrushed);
+      this.crushed.set(v.id, this.sim.tick + R.crushedYears * CONFIG.time.ticksPerYear);
+      this.sim.loyalty.bump(v, -R.crushedLoyalty);
+    }
   }
 
   forgetVillage(id: number): void {

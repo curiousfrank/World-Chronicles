@@ -494,7 +494,7 @@ export class BanditSystem {
         from.population -= n;
         this.posses.push({ id: this.nextId++, civId, campId: camp.id, soldiers: n, x: from.x + 0.5, y: from.y + 0.5, prevX: from.x + 0.5, prevY: from.y + 0.5, fromId: from.id, phase: 'arming' });
         const gov = sim.governors.person(from);
-        sim.emit({ kind: 'banditNews', tick: sim.tick, text: `${gov ? `${gov.name} ${gov.family}, governor of ${from.name},` : sim.civ(civId)?.name ?? '?'} sent ${n} soldiers to root out the outlaws of ${camp.name}.` });
+        sim.emit({ kind: 'banditNews', tick: sim.tick, text: `${gov ? `${gov.name} ${gov.family}, ${sim.lords.title(from)} of ${from.name},` : sim.civ(civId)?.name ?? '?'} sent ${n} soldiers to root out the outlaws of ${camp.name}.` });
         break;
       }
     }

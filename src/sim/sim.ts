@@ -1379,7 +1379,7 @@ export class Sim {
     add('cold', -this.seasons.coldMood(v));
     if (this.trade.crossroads.has(v.id)) add('a busy crossroads', CONFIG.trade.crossroadsMood);
     add('heroes', this.heroEffects(v.civId).mood);
-    add('the governor', this.governors.effect(v).mood);
+    add('the lord', this.governors.effect(v).mood);
     // Money in hand makes for good times: coins per person (the capital also has the treasury).
     const civOf = this.civ(v.civId);
     const wealth = v.coins + (civOf?.capitalId === v.id ? civOf.treasury : 0);

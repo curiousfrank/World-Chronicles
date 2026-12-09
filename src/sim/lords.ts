@@ -49,9 +49,9 @@ export class LordSystem {
     return null;
   }
 
-  /** "Elder" for a village, "governor" for a town. */
+  /** "Village elder" for a village, "lord" for a town: the king and queen alone rule the capital. */
   title(v: Village): string {
-    return v.population < CONFIG.lords.elderBelow ? 'elder' : 'governor';
+    return v.population < CONFIG.lords.elderBelow ? 'village elder' : 'lord';
   }
 
   /** How ambitious a person is, 0 to 1, drawn once. */
