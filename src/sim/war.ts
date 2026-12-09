@@ -37,6 +37,16 @@ export interface Soldier {
   mercenary?: boolean;
   /** Called up to relieve a besieged town: the town's id. */
   relieving?: number;
+  /** Put ashore from this warship to raid a town: they fight their way in, plunder, and carry it back aboard. */
+  raidShipId?: number;
+  /** Where their boats wait. */
+  beachX?: number;
+  beachY?: number;
+  /** What a raider carries back to the ship, and by when they must be back aboard. */
+  raidLoad?: Record<string, number>;
+  raidUntil?: number;
+  /** Laid down their arms (their town opened its gates): they walk back into it, and nobody fights them. */
+  disarmed?: boolean;
   /** A royal guard: the character they keep close to and protect. */
   guardOf?: number;
   /** What their weapon and armour are made of: 0 wood and leather, 1 bronze, 2 iron, 3 steel. */
@@ -1299,7 +1309,8 @@ export class WarSystem {
     if (!Number.isFinite(near)) near = 30;
     const march = (near * P.pathFactor) / perMonth;
     const back = Math.max(0, near - w.supply.homeTiles) * P.pathFactor / perMonth;
-    const siege = this.siegeMonths(war, attacker.id, target);
+    // Sieges run long: a prudent commander packs for one well past what they expect.
+    const siege = this.siegeMonths(war, attacker.id, target) * (1 + P.siegeReserve);
     return Math.round(Math.max(P.minMonths, Math.min(P.carryMonths, march + siege + back + P.marginMonths)));
   }
 
@@ -1455,7 +1466,7 @@ export class WarSystem {
       let home = Infinity;
       for (const v of sim.villagesOf(war.attackerId)) home = Math.min(home, Math.hypot(v.x - target.x, v.y - target.y));
       const back = Number.isFinite(home) ? Math.max(0, home - w.supply.homeTiles) : 0;
-      war.needNow = Math.round(((d + back) * P.pathFactor) / perMonth + this.siegeMonths(war, war.attackerId, target) + P.marginMonths);
+      war.needNow = Math.round(((d + back) * P.pathFactor) / perMonth + this.siegeMonths(war, war.attackerId, target) * (1 + P.siegeReserve) + P.marginMonths);
     }
   }
 
@@ -1846,6 +1857,108 @@ export class WarSystem {
   private militiaCalled = new Map<string, number>();
 
   /**
+   * Marines put ashore from a warship to raid a town: real soldiers, who fight whoever stands in their way,
+   * go through the town taking what they can carry (and killing those in the way), and carry it back to
+   * the boats. Called from the navy when the ship anchors off the beach.
+   */
+  landRaiders(shipId: number, warId: number, civId: number, homeId: number, targetId: number, men: number, landX: number, landY: number): number {
+    const war = this.wars.find((w) => w.id === warId && !w.over);
+    const home = this.sim.village(homeId) ?? this.sim.villagesOf(civId)[0];
+    if (!war || !home) return 0;
+    const R = CONFIG.navy.raid;
+    let n = 0;
+    for (let i = 0; i < men; i++) {
+      const x = landX + 0.5 + (this.sim.rng.next() - 0.5) * 0.8;
+      const y = landY + 0.5 + (this.sim.rng.next() - 0.5) * 0.8;
+      const sold = this.spawn(war, civId, home, x, y, null, null);
+      sold.kind = i % 3 === 2 ? 'archer' : 'spear';
+      sold.civId = civId;
+      sold.state = 'march';
+      sold.goalId = targetId;
+      sold.raidShipId = shipId;
+      sold.beachX = landX + 0.5;
+      sold.beachY = landY + 0.5;
+      sold.raidLoad = {};
+      sold.raidUntil = this.sim.tick + R.months;
+      n++;
+    }
+    return n;
+  }
+
+  /** Raiders still ashore from this ship. */
+  raidersOf(shipId: number): number {
+    let n = 0;
+    for (const s of this.soldiers) if (s.raidShipId === shipId && s.hp > 0) n++;
+    return n;
+  }
+
+  /** A raider's turn. False when they are to fight like any soldier this substep. */
+  private raid(s: Soldier, grid: Map<number, Soldier[]>): boolean {
+    const sim = this.sim;
+    const R = CONFIG.navy.raid;
+    const ship = this.navy.shipOf(s.raidShipId!);
+    const v = sim.village(s.goalId);
+    const W = CONFIG.war.sack.weight as Record<string, number>;
+    const carried = Object.entries(s.raidLoad ?? {}).reduce((n, [g, m]) => n + m * (W[g] ?? 1), 0);
+    const goingBack = !ship || ship.hp <= 0 || !v || v.civId === s.civId || carried >= R.carryEach || sim.tick >= (s.raidUntil ?? 0) || s.routed;
+    // Anyone who comes at them is fought, as in any battle.
+    const foe = this.nearestEnemy(s, grid, goingBack ? 1.2 : R.fightTiles);
+    if (foe && !s.routed) return false;
+    if (goingBack) {
+      if (!ship || ship.hp <= 0) {
+        // No ship to go back to: stranded in the enemy's land, they make for home on foot as best they can.
+        s.raidShipId = undefined;
+        s.state = 'return';
+        return false;
+      }
+      s.state = 'return';
+      const bx = s.beachX ?? s.x;
+      const by = s.beachY ?? s.y;
+      if (Math.hypot(bx - s.x, by - s.y) < 1) {
+        // Back to the boats: aboard with what they carry.
+        this.navy.reboard(ship, s.raidLoad ?? {});
+        s.hp = -999; // back aboard ship, not dead
+        return true;
+      }
+      if (!this.moveToward(s, bx, by)) s.x = s.x; // (keep trying)
+      return true;
+    }
+    // In to the town.
+    s.state = 'march';
+    const d = Math.hypot(v!.x + 0.5 - s.x, v!.y + 0.5 - s.y);
+    if (d > R.lootTiles) {
+      this.marchTo(s, v!);
+      return true;
+    }
+    // In among the houses: they take what they can carry, and cut down those in the way.
+    s.state = 'siege';
+    sim.looted.set(v!.id, sim.tick);
+    if (sim.rng.chance(0.3)) this.moveToward(s, v!.x + 0.5 + (sim.rng.next() - 0.5) * 2.5, v!.y + 0.5 + (sim.rng.next() - 0.5) * 2.5);
+    if (!sim.rng.chance(R.grabChance)) return true;
+    const load = (s.raidLoad ??= {});
+    let room = R.carryEach - carried;
+    const take = (g: string, have: number, put: (left: number) => void): void => {
+      if (room <= 0 || have < 0.5) return;
+      const m = Math.min(have * R.grabShare, room / (W[g] ?? 1));
+      if (m <= 0) return;
+      put(have - m);
+      room -= m * (W[g] ?? 1);
+      load[g] = (load[g] ?? 0) + m;
+    };
+    take('coins', v!.coins, (l) => (v!.coins = l));
+    for (const g of ['gold', 'silver', 'steel', 'iron', 'copper', 'leather', 'wool', 'horses', 'coal', 'wood', 'stone'] as const) take(g, v!.store[g], (l) => (v!.store[g] = l));
+    // Weapons and armour from the town's armoury.
+    const kit = this.kit(v!) as Record<string, number>;
+    for (const k of Object.keys(kit)) take(`kit:${k}`, kit[k], (l) => (kit[k] = l));
+    take('food', v!.food, (l) => (v!.food = l));
+    if (v!.population > 1 && sim.rng.chance(R.killChance)) {
+      v!.population--;
+      v!.deathsThisYear++;
+    }
+    return true;
+  }
+
+  /**
    * When enemies reach a town and too few soldiers stand to defend it, the
    * townsfolk take up pitchforks, axes and cleavers. They are weak, and they
    * run when the fighting turns against them.
@@ -1880,6 +1993,40 @@ export class WarSystem {
         const s = this.spawn(war, war.defenderId, v, ok ? x : v.x + 0.5, ok ? y : v.y + 0.5, null, null);
         s.kind = 'militia';
         s.hp = troop('militia').hp;
+        s.goalId = v.id;
+      }
+      sim.emit({ kind: 'militiaRaised', tick: sim.tick, villageName: v.name, count: n });
+    }
+    // Raiders off the ships: the townsfolk turn out against them too.
+    const raided = new Map<number, { war: War; n: number }>();
+    for (const s of this.soldiers) {
+      if (s.raidShipId === undefined || s.hp <= 0) continue;
+      const v = sim.village(s.goalId);
+      const war = this.wars.find((w) => w.id === s.warId && !w.over);
+      if (!v || !war || Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) > 8) continue;
+      const r = raided.get(v.id) ?? { war, n: 0 };
+      r.n++;
+      raided.set(v.id, r);
+    }
+    for (const [vid, r] of raided) {
+      const v = sim.village(vid)!;
+      const key = `raid:${vid}`;
+      if ((this.militiaCalled.get(key) ?? -99) > sim.tick - 6) continue;
+      let def = 0;
+      for (const s of this.soldiers) if (s.civId === v.civId && s.hp > 0 && s.aboard === undefined && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) < 10) def++;
+      if (def >= r.n * t.militiaWhenOutnumbered) continue;
+      const n = Math.min(Math.floor(v.population * t.militiaShare), Math.max(0, Math.ceil(r.n * 1.5) - def), CONFIG.war.maxSoldiersInWorld - this.soldiers.length);
+      if (n < 3) continue;
+      this.militiaCalled.set(key, sim.tick);
+      for (let i = 0; i < n; i++) {
+        v.population--;
+        const x = v.x + 0.5 + (sim.rng.next() - 0.5) * 1.5;
+        const y = v.y + 0.5 + (sim.rng.next() - 0.5) * 1.5;
+        const ok = walkable(sim.world, Math.floor(x), Math.floor(y));
+        const s = this.spawn(r.war, v.civId, v, ok ? x : v.x + 0.5, ok ? y : v.y + 0.5, null, null);
+        s.kind = 'militia';
+        s.hp = troop('militia').hp;
+        s.state = 'guard';
         s.goalId = v.id;
       }
       sim.emit({ kind: 'militiaRaised', tick: sim.tick, villageName: v.name, count: n });
@@ -2304,7 +2451,7 @@ export class WarSystem {
         const list = grid.get((cy + dy) * w + (cx + dx));
         if (!list) continue;
         for (const o of list) {
-          if (o.civId !== enemy || o.hp <= 0) continue;
+          if (o.civId !== enemy || o.hp <= 0 || o.disarmed) continue;
           if (only && !only(o)) continue;
           const d = Math.hypot(o.x - s.x, o.y - s.y);
           if (d < bestD || (d === bestD && best && o.id < best.id)) {
@@ -2324,6 +2471,29 @@ export class WarSystem {
 
     // At sea: the ship carries them.
     if (s.aboard !== undefined) return;
+
+    // Raiders off a warship: in to plunder, back to the boats laden.
+    if (s.raidShipId !== undefined && this.raid(s, grid)) return;
+
+    // Disarmed: they walk back into their town and go back to being townsfolk.
+    if (s.disarmed) {
+      const home = sim.village(s.homeId);
+      if (!home) {
+        sim.leavers.wander(s.civId, s.homeId, s.x, s.y, 1, s.food ?? 0);
+        s.hp = -999; // off into the wilds, not dead
+        return;
+      }
+      if (Math.hypot(home.x + 0.5 - s.x, home.y + 0.5 - s.y) < 1) {
+        home.population++;
+        this.stowKit(s, home);
+        s.hp = -999; // home among the townsfolk, not dead
+        return;
+      }
+      s.state = 'return';
+      s.foeId = null;
+      this.marchTo(s, home);
+      return;
+    }
 
     // Sacking a town: house to house, unless someone comes at them.
     if (s.sackId !== undefined) {
@@ -2929,20 +3099,23 @@ export class WarSystem {
     let laid = 0;
     const taken: string[] = [];
     const civ = sim.civ(war.defenderId);
-    this.soldiers = this.soldiers.filter((s) => {
-      if (s.civId !== war.defenderId || s.hp <= 0 || s.relieving !== undefined) return true;
-      if (Math.hypot(v.x + 0.5 - s.x, v.y + 0.5 - s.y) > reach) return true;
+    for (const s of this.soldiers) {
+      if (s.civId !== war.defenderId || s.hp <= 0 || s.relieving !== undefined || s.disarmed) continue;
+      if (Math.hypot(v.x + 0.5 - s.x, v.y + 0.5 - s.y) > reach) continue;
       if (s.charId !== undefined && s.charId !== null) {
-        if (!civ || civ.chiefId === s.charId) return true; // a ruler does not hand over their sword
+        if (!civ || civ.chiefId === s.charId) continue; // a ruler does not hand over their sword
+        // Led off under guard, to be ransomed.
         sim.bandits.takePrisoner(war.attackerId, s.charId, war.defenderId, s.homeId);
         const ch = sim.char(s.charId);
         taken.push(`${ch.name} ${ch.family}`);
-        return false;
+        s.hp = -999; // a prisoner, not dead
+        continue;
       }
       laid++;
-      v.population++;
-      return false;
-    });
+      s.disarmed = true;
+      s.homeId = v.id;
+      s.foeId = null;
+    }
     // Those who fear the conquerors try to slip away before they march in: to a town of their own people, or into the wilds.
     const before = v.population;
     const fleeing = Math.min(Math.floor(v.population * Y.fleeShare + sim.rng.next()), Math.max(0, v.population - 1));
@@ -4045,7 +4218,7 @@ export class WarSystem {
       chief.alive = false;
       for (const id of loser.heirIds) sim.char(id).alive = false;
       sim.emit({ kind: 'civEnded', tick: sim.tick, civId: loser.id, civName: loser.name, chief: snap(chief), cause: 'conquered', multiVillage: true });
-      this.soldiers = this.soldiers.filter((s) => s.civId !== loser.id);
+      this.scatter(loser.id, loser.name);
     } else if (wasCapital) {
       // The chief falls with the capital. The heir flees to the largest village.
       remaining.sort((a, b) => b.population - a.population || a.id - b.id);
@@ -4094,6 +4267,17 @@ export class WarSystem {
       v.store[g] -= n;
       if (home) home.store[g] = Math.min(sim.resources.cap(home, g), home.store[g] + n * bonus);
       haul += n * bonus;
+    }
+    // Weapons and armour from the armoury go too.
+    if (home) {
+      const from = this.kit(v) as Record<string, number>;
+      const to = this.kit(home) as Record<string, number>;
+      for (const k of Object.keys(from)) {
+        const n = Math.floor(from[k] * r.lootShare);
+        from[k] -= n;
+        to[k] = (to[k] ?? 0) + n;
+        haul += n;
+      }
     }
     sim.emit({ kind: 'villageRaided', tick: sim.tick, villageName: v.name, raider: raider.name, victim: sim.civ(war.defenderId)?.name ?? '?', killed, loot: Math.round(haul) });
     if (this.pressOn(war, v)) return;
@@ -4349,7 +4533,55 @@ export class WarSystem {
   /** A people is gone: its soldiers leave the field at once. */
   disband(civId: number): void {
     this.navy.disband(civId);
+    this.scatter(civId, this.sim.civ(civId)?.name ?? 'the fallen realm');
+  }
+
+  /**
+   * A people is gone, and its soldiers in the field have nothing left to fight for. Nobody simply vanishes:
+   * those with enemy soldiers on top of them are cut down where they stand; the rest throw away their arms
+   * and flee into the wilds in bands, to find somewhere that will take them in.
+   */
+  private scatter(civId: number, civName: string): void {
+    const sim = this.sim;
+    const near = CONFIG.war.scatterCatchTiles;
+    const foes = this.soldiers.filter((o) => o.civId !== civId && o.hp > 0 && o.aboard === undefined && o.state !== 'return');
+    let cut = 0;
+    let fled = 0;
+    const by = new Map<number, number>();
+    const bands = new Map<string, { x: number; y: number; n: number; food: number; home: number }>();
+    for (const s of this.soldiers) {
+      if (s.civId !== civId || s.hp <= 0) continue;
+      if (s.aboard !== undefined) continue; // (gone down with their ships)
+      const foe = foes.find((o) => Math.abs(o.x - s.x) < near && Math.abs(o.y - s.y) < near && Math.hypot(o.x - s.x, o.y - s.y) < near);
+      if (foe) {
+        cut++;
+        by.set(foe.civId, (by.get(foe.civId) ?? 0) + 1);
+        const civ = sim.civ(foe.civId);
+        if (civ) civ.kills = (civ.kills ?? 0) + 1;
+        continue;
+      }
+      if (s.leader) continue; // (a fallen realm's chief and heirs are already gone)
+      fled++;
+      const key = `${Math.floor(s.x / 6)},${Math.floor(s.y / 6)}`;
+      const b = bands.get(key) ?? { x: s.x, y: s.y, n: 0, food: 0, home: s.homeId };
+      b.n++;
+      b.food += s.food ?? 0;
+      bands.set(key, b);
+    }
+    for (const b of bands.values()) sim.leavers.wander(civId, b.home, b.x, b.y, b.n, b.food);
+    const lost = sim.civ(civId);
+    if (lost) lost.lostInBattle = (lost.lostInBattle ?? 0) + cut;
+    // Ships of the fallen realm still at sea: their soldiers go down with them.
+    let drowned = 0;
+    for (const s of this.soldiers) if (s.civId === civId && s.hp > 0 && s.aboard !== undefined) drowned++;
     this.soldiers = this.soldiers.filter((s) => s.civId !== civId);
+    if (cut + fled + drowned >= CONFIG.war.scatterTellFrom) {
+      const parts: string[] = [];
+      if (cut > 0) parts.push(`${cut} ${cut === 1 ? 'was' : 'were'} cut down where they stood`);
+      if (fled > 0) parts.push(`${fled} threw away their arms and fled into the wilds`);
+      if (drowned > 0) parts.push(`${drowned} went down with their ships`);
+      sim.emit({ kind: 'roadNews', tick: sim.tick, text: `With ${civName} fallen, its soldiers in the field had nothing left to fight for: ${listNames(parts)}.` });
+    }
   }
 
   forgetVillage(id: number): void {

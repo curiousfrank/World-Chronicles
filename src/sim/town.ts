@@ -9,7 +9,7 @@
 import { CONFIG } from '../config';
 import type { Sim, Village } from './sim';
 import { walkable } from './world';
-import { sameLand } from './land';
+import { townReach } from './land';
 import { structures, structuresKey } from './claims';
 
 /** Lots for each village, nearest first, as tile-space centres. */
@@ -55,7 +55,7 @@ function rebuild(sim: Sim): void {
         const tx = v.x + gx;
         const ty = v.y + gy;
         // Only land the townsfolk can walk to: never across water.
-        if (!walkable(sim.world, tx, ty) || !sameLand(sim.world, v.x, v.y, tx, ty)) continue;
+        if (!walkable(sim.world, tx, ty) || !townReach(sim.world, v.x, v.y, tx, ty)) continue;
         const d = Math.hypot(gx, gy);
         if (d > R) continue;
         // Belongs to the nearest village (ties to the lower id).
@@ -107,7 +107,12 @@ const freeCache = new Map<number, { key: string; lots: [number, number][] }>();
 let freeSim: Sim | null = null;
 
 /** Lots a house has ever stood on, per village: these stay buildable even near a foreign border. */
-let builtLots = new Map<number, Set<string>>();
+let builtAll = new WeakMap<Sim, Map<number, Set<string>>>();
+const builtOf = (sim: Sim) => {
+  let m = builtAll.get(sim);
+  if (!m) builtAll.set(sim, (m = new Map()));
+  return m;
+};
 
 const lotKey = (p: [number, number]) => `${p[0].toFixed(2)},${p[1].toFixed(2)}`;
 
@@ -121,7 +126,7 @@ export function townLots(sim: Sim, v: Village): [number, number][] {
   }
   const taken = reservedOf(sim).get(v.id);
   // Lots under a wall, a building or a pit are no use for houses either.
-  const built = builtLots.get(v.id);
+  const built = builtOf(sim).get(v.id);
   const key = `${signature.length}|${all.length}|${taken?.size ?? 0}|${structuresKey(sim)}|${sim.claimVersion}|${built?.size ?? 0}`;
   const c = freeCache.get(v.id);
   if (c && c.key === key) return c.lots;
@@ -189,8 +194,8 @@ export function houseTiles(sim: Sim, v: Village): Set<number> {
   if (c && c.lots === lots && c.n === n) return c.tiles;
   const W = sim.world.width;
   const tiles = new Set<number>();
-  let built = builtLots.get(v.id);
-  if (!built) builtLots.set(v.id, (built = new Set()));
+  let built = builtOf(sim).get(v.id);
+  if (!built) builtOf(sim).set(v.id, (built = new Set()));
   for (let i = 0; i < n; i++) {
     tiles.add(Math.floor(lots[i][1]) * W + Math.floor(lots[i][0]));
     built.add(lotKey(lots[i]));
@@ -218,7 +223,7 @@ export function townStreets(sim: Sim, v: Village, within: number): [number, numb
 /** Forget everything (a new world). */
 export function resetTowns(): void {
   reservedAll = new WeakMap();
-  builtLots = new Map();
+  builtAll = new WeakMap();
   freeCache.clear();
   lots.clear();
   streets.clear();

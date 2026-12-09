@@ -99,16 +99,7 @@ export class StrongholdSystem {
           civ.treasury -= due;
           f.garrison = Math.min(this.garrisonCap(f), f.garrison + 1);
         } else f.garrison = Math.max(0, f.garrison - 2);
-        // Stocked from home with what it can spare.
         const home = sim.village(f.homeId);
-        if (home && f.built >= 1) {
-          const spare = Math.max(0, home.food - home.population * C.homeKeepsYears);
-          const add = Math.min(spare, C.foodCap - f.food);
-          if (add > 0) {
-            home.food -= add;
-            f.food += add;
-          }
-        }
         if (f.garrison === 0 && f.built >= 1) this.remove(f, 'abandoned');
         // Once the nation can build in stone, a rich enough town has the palisade rebuilt as stone walls.
         else if (home && f.built >= 1 && f.stone === undefined && sim.tech.knows(civ.id, 'stoneWalls') && home.store.stone >= C.stoneUpgrade.stone && civ.treasury >= C.keepTreasury + C.stoneUpgrade.coins) {
@@ -126,6 +117,7 @@ export class StrongholdSystem {
     const sim = this.sim;
     const C = CONFIG.strongholds;
     for (const f of [...this.forts]) {
+      if (f.built >= 1) this.victual(f);
       // No building goes on with enemy soldiers close by.
       const foe = sim.war.enemyOf(f.civId);
       const unsafe = foe !== null && (f.built < 1 || (f.stone !== undefined && f.stone < 1)) && sim.war.soldiers.some((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - f.x, s.y - f.y) < CONFIG.forts.buildSafeTiles);
@@ -167,6 +159,42 @@ export class StrongholdSystem {
       if (!used.has(name)) return name;
     }
     return `Fort ${FORT_NAMES[id % FORT_NAMES.length]} ${Math.floor(id / FORT_NAMES.length) + 1}`;
+  }
+
+  /**
+   * The garrison eats from the fort's store. Its town keeps it stocked by wagon (escorted, and open to capture
+   * on the road). With the store empty, the hungry slip away home one by one.
+   */
+  private victual(f: Stronghold): void {
+    const sim = this.sim;
+    const C = CONFIG.strongholds;
+    const eat = (f.garrison * CONFIG.economy.foodEatenPerPerson) / CONFIG.time.ticksPerYear;
+    if (f.food >= eat) f.food -= eat;
+    else {
+      f.food = 0;
+      if (f.garrison > 0 && sim.rng.chance(C.hungryLeaveChance)) {
+        f.garrison--;
+        const home = sim.village(f.homeId);
+        if (home) sim.leavers.walkHome(f.civId, home, f.x, f.y, 1);
+        else sim.leavers.wander(f.civId, f.homeId, f.x, f.y, 1);
+      }
+    }
+    // Running low, and nothing on the road: the town sends a wagon, if it can spare the food and an escort.
+    if (f.food >= C.foodCap * C.resupplyBelow || sim.war.sacks.toFort(f.id) > 0) return;
+    const home = sim.village(f.homeId);
+    if (!home || home.civId !== f.civId) return;
+    const per = CONFIG.economy.foodEatenPerPerson;
+    const spare = Math.max(0, home.food - home.population * per * C.homeKeepsYears);
+    const load = Math.min(spare, C.foodCap - f.food, CONFIG.war.supply.wagons.loadFood);
+    if (load < C.minWagonFood) return;
+    const foe = sim.war.enemyOf(f.civId);
+    const W = CONFIG.war.supply.wagons;
+    const danger = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - f.x, s.y - f.y) < W.dangerTiles).length;
+    const guards = Math.min(W.maxGuards, Math.floor(home.population * W.guardShare), W.baseGuards + Math.ceil(danger * W.guardsPerFoe) + (sim.bandits.camps.length > 0 ? W.outlawGuards : 0));
+    if (guards < 1) return;
+    home.food -= load;
+    home.population -= guards;
+    sim.war.sacks.sendToFort(home, f.id, f.civId, load, guards);
   }
 
   /** How many soldiers it can be manned with: stone walls hold more. */

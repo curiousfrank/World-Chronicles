@@ -137,15 +137,9 @@ export class FortSystem {
   /** Enemy soldiers (of a people at war with this one) within this many tiles of the walls of these towns. */
   private foesNear(civId: number, towns: Village[], tiles: number): { x: number; y: number }[] {
     const sim = this.sim;
-    const foes = new Set<number>();
-    for (const w of sim.war.wars) {
-      if (w.over) continue;
-      if (w.attackerId === civId) foes.add(w.defenderId);
-      else if (w.defenderId === civId) foes.add(w.attackerId);
-    }
-    if (foes.size === 0) return [];
+    // Any foreign soldiers count, at war or not: a war that has just ended may still have its soldiers inside.
     const reach = CONFIG.town.maxRadius + tiles + 4;
-    return sim.war.soldiers.filter((s) => s.hp > 0 && foes.has(s.civId) && towns.some((v) => Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) < reach));
+    return sim.war.soldiers.filter((s) => s.hp > 0 && s.civId !== civId && !s.disarmed && s.aboard === undefined && towns.some((v) => Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) < reach));
   }
 
   private build(): void {
@@ -217,9 +211,24 @@ export class FortSystem {
         if (!sack.done || inside) this.heldUntil.set(f.id, this.sim.tick + 1);
         if (!sack.done || inside || this.sim.tick <= (this.heldUntil.get(f.id) ?? -1)) keeper = sack.civId;
       }
+      // Foreign soldiers inside the walls who are on their way out (the sack over, the war done, or beaten):
+      // the gate is opened to let them go, rather than shut them in.
+      const ring = f.tiles.reduce((m, t) => Math.max(m, ...f.villageIds.map((id) => {
+        const v = this.sim.village(id);
+        return v ? Math.hypot(t.x - v.x, t.y - v.y) : 0;
+      })), 0);
+      const leaving = soldiers.some((s) => {
+        if (s.hp <= 0 || s.civId === f.civId) return false;
+        const st = (s as { state?: string; routed?: boolean }).state;
+        if (st !== 'return' && !(s as { routed?: boolean }).routed) return false;
+        return f.villageIds.some((id) => {
+          const v = this.sim.village(id);
+          return !!v && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) < ring - 0.5;
+        });
+      });
       for (const t of f.tiles) {
         if (!t.gate || t.hp <= 0) continue;
-        if (fallen) {
+        if (fallen || leaving) {
           t.open = 1;
           continue;
         }

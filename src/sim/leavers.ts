@@ -87,6 +87,12 @@ export class LeaverSystem {
    * People adrift on the land with nowhere to go (sailors put ashore, soldiers left behind, settlers who lost their
    * home): they become wanderers, who look for a place to settle or a town to take them in.
    */
+  /** A few people walking from a spot out in the country back to their town (a fort's hungry soldiers going home). */
+  walkHome(civId: number, to: Village, x: number, y: number, people: number): void {
+    if (people <= 0) return;
+    this.parties.push({ id: this.nextId++, civId, fromId: to.id, toId: to.id, tx: to.x + 0.5, ty: to.y + 0.5, people, why: 'moving', x, y, prevX: x, prevY: y, coins: 0, food: 0, goods: {}, months: 0 });
+  }
+
   wander(civId: number, fromId: number, x: number, y: number, people: number, food = 0): void {
     if (people <= 0) return;
     this.parties.push({ id: this.nextId++, civId, fromId, toId: 0, tx: x, ty: y, people, why: 'crowded', x, y, prevX: x, prevY: y, coins: 0, food, goods: {}, months: 0, strays: 0 });

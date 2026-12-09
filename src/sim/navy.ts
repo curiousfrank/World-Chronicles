@@ -567,7 +567,12 @@ export class NavySystem {
         if (civ) civ.treasury += n;
         else v.coins += n;
       } else if (g === 'food') v.food += n;
-      else (v.store as Record<string, number>)[g] = Math.min(sim.resources.cap(v, g as never), ((v.store as Record<string, number>)[g] ?? 0) + n);
+      else if (g.startsWith('kit:')) {
+        // Weapons and armour carried off: into the port's armoury.
+        const kit = sim.war.kit(v) as Record<string, number>;
+        const k = g.slice(4);
+        kit[k] = (kit[k] ?? 0) + n;
+      } else (v.store as Record<string, number>)[g] = Math.min(sim.resources.cap(v, g as never), ((v.store as Record<string, number>)[g] ?? 0) + n);
     }
     ship.cargo = {};
   }
@@ -656,6 +661,13 @@ export class NavySystem {
         if (ship.task === 'moored' || ship.task === 'load') this.unload(ship, port);
         continue;
       }
+      // At sea the crew fish as they go: from a shoal nearby they can live off the sea and fill the hold
+      // again; out on empty water a few lines over the side still bring something in.
+      const room = ship.crew * this.eats() * n.foodMonths - ship.stores;
+      const F = n.fishing;
+      let caught = sim.fish.fishAt(ship.x, ship.y, F.reachTiles, Math.min(room + eat, eat * F.shoalFeeds));
+      if (caught < eat * F.openSea) caught = Math.max(caught, eat * F.openSea);
+      ship.stores += caught;
       ship.stores -= eat;
       if (ship.stores < 0) {
         ship.stores = 0;
@@ -1183,6 +1195,9 @@ export class NavySystem {
           }
           if (!ship.raid.landed) {
             if (this.sail(ship)) this.goAshore(ship);
+          } else if (sim.war.raidersOf(ship.id) === 0) {
+            // Everyone who lived is back aboard: home with the plunder.
+            this.sendHome(ship);
           } else this.bombard(ship);
           break;
         case 'out':
@@ -1400,25 +1415,26 @@ export class NavySystem {
       this.sendHome(ship);
       return;
     }
-    ship.crew -= men;
+    // The marines go ashore as soldiers: they fight, plunder and come back aboard (see WarSystem.raid).
+    const landed = sim.war.landRaiders(ship.id, ship.warId, ship.civId, ship.homeId, ship.targetId ?? -1, men, r.landX, r.landY);
+    if (landed <= 0) {
+      this.sendHome(ship);
+      return;
+    }
+    ship.crew -= landed;
     r.landed = true;
-    this.raiders.push({
-      id: this.nextId++,
-      shipId: ship.id,
-      civId: ship.civId,
-      targetId: ship.targetId ?? -1,
-      x: r.landX + 0.5,
-      y: r.landY + 0.5,
-      prevX: r.landX + 0.5,
-      prevY: r.landY + 0.5,
-      men,
-      loot: {},
-      phase: 'in',
-      landX: r.landX,
-      landY: r.landY,
-      substeps: 0,
-    });
-    void sim;
+    const v = sim.village(ship.targetId ?? -1);
+    const key = `${ship.civId}:${ship.targetId}`;
+    if (v && (this.raidTold.get(key) ?? -999) <= sim.tick - 36) {
+      this.raidTold.set(key, sim.tick);
+      sim.emit({ kind: 'roadNews', tick: sim.tick, text: `A warship of ${sim.civ(ship.civId)?.name ?? '?'} anchored off ${v.name} and put ${landed} men ashore to raid it.` });
+    }
+  }
+
+  /** A raider back at the boats: aboard, with what they carry. */
+  reboard(ship: Ship, load: Record<string, number>): void {
+    ship.crew++;
+    for (const [g, m] of Object.entries(load)) ship.cargo[g] = (ship.cargo[g] ?? 0) + m;
   }
 
   /** Raiders ashore run to the town, plunder it, and run back to their ship; soldiers who catch them cut them down. */

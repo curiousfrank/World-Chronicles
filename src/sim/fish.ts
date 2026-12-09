@@ -147,6 +147,39 @@ export class FishSystem {
     return tiles;
   }
 
+  /**
+   * A ship at sea puts out lines and nets: from a shoal within reach it hauls in up to `want`, fishing the shoal down
+   * (a shoal fished out is gone). Returns what it caught.
+   */
+  fishAt(x: number, y: number, r: number, want: number): number {
+    if (want <= 0) return 0;
+    const W = this.sim.world.width;
+    let best = -1;
+    let bestLeft = 0;
+    const cx = Math.floor(x);
+    const cy = Math.floor(y);
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const tx = cx + dx;
+      const ty = cy + dy;
+      if (tx < 0 || ty < 0 || tx >= W || ty >= this.sim.world.height) continue;
+      const i = ty * W + tx;
+      const sh = this.shoals.get(i);
+      if (sh && sh.left > bestLeft) {
+        best = i;
+        bestLeft = sh.left;
+      }
+    }
+    if (best < 0) return 0;
+    const sh = this.shoals.get(best)!;
+    const got = Math.min(want, sh.left);
+    sh.left -= got;
+    if (sh.left <= 0) {
+      this.shoals.delete(best);
+      this.version++;
+    }
+    return got;
+  }
+
   /** The town's boats bring in this much food, from the shoals in its grounds; a shoal fished out is gone. */
   take(v: Village, food: number): void {
     const tiles = this.shoalsIn(v);

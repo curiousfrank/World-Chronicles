@@ -804,6 +804,7 @@ export const CONFIG = {
         siegeMax: 18,
         raidSiege: 0.4, // raiders burn and loot and go: this share of a siege's months
         marginMonths: 2,
+        siegeReserve: 0.5, // and food for a siege this much longer than expected, in case the town holds out
         minMonths: 6,
         carryMonths: 30, // the most an army takes, soldiers' packs and baggage wagons together
         maxReachTiles: 60, // a town further than this from every town of the nation's own is out of reach of its supply wagons: no war on it
@@ -822,9 +823,9 @@ export const CONFIG = {
       hungryDesert: 0.08, // and may slip away home
     },
     sack: {
-      conquestLootShare: 0.5, // a town taken by storm gives up this share of its goods and coin
+      conquestLootShare: 0.75, // a town taken by storm gives up this share of its goods and coin
       lootBonus: 1.5, // plunder that reaches home is worth this much more than it was in the town
-      joinTiles: 10, // the victors' soldiers this close to the town when it falls go to the sacking
+      joinTiles: 14, // the victors' soldiers this close to the town when it falls go to the sacking
       substepsPerHouse: 2, // how long it takes to break in and go through a house (2 a month)
       resistChance: 0.25, // a household fights back this often (with a full house)...
       resistDamage: 6, // ...and hurts a looter this much
@@ -834,6 +835,7 @@ export const CONFIG = {
       wagonGuards: 2, // soldiers who walk beside each wagon
       reliefSightTiles: 18, // the plunderers hear of an enemy army this close...
       reliefFear: 0.8, // ...and leave early if it is this big against them (bigger the sooner they arrived)
+      reliefMin: 6, // (a handful of stragglers frightens nobody)
       penTaken: 0.6, // looters drive off this share of each penned herd: horses kept as horses, cattle and sheep slaughtered for meat
       packMen: 4, // with no wagon, this many soldiers carry the plunder home on their backs...
       carryEach: 5, // ...this much each
@@ -907,6 +909,8 @@ export const CONFIG = {
     },
     regroupMonths: 14, // an attacker with no army left tries to raise another for this long before giving up
     peaceYears: 12, // after a war, the same two peoples keep the peace this long
+    scatterCatchTiles: 4, // when a people falls, its soldiers this close to an enemy soldier are cut down; the rest flee
+    scatterTellFrom: 3,
     maxWarYears: 25, // wars that drag on this long end in a truce
 
     soldierShare: 0.15, // share of a village's people who go to war
@@ -1264,6 +1268,9 @@ export const CONFIG = {
     cargo: { transport: 60, warship: 30 } as Record<'transport' | 'warship', number>, // what a ship's hold takes, by weight
     foodMonths: 24, // food aboard for the crew, taken on in a home port
     returnMonths: 2, // with less than this left, a ship makes for home
+    // Crews fish at sea: from a shoal this close they haul in up to this many months' food a month (filling the
+    // hold again), and on open water lines over the side still feed this share of the crew.
+    fishing: { reachTiles: 4, shoalFeeds: 3, openSea: 0.6 },
     starveShare: 0.15, // with none left, this share of the crew is lost each month
     minCrew: 3, // fewer than this and the ship is lost
     shipMonths: { transport: 3, warship: 6 } as Record<'transport' | 'warship', number>, // months on the slipway at a level-1 yard (each level faster)
@@ -1300,6 +1307,9 @@ export const CONFIG = {
     raidMaxSubsteps: 40,
     raidShare: 0.3, // of the town's stores they take, at most...
     raidCarryEach: 3, // ...what each can carry, and what the ship's hold takes
+    // Marines ashore on a raid, as soldiers: at most this many months ashore, what each carries back, how near
+    // a foe must be for them to turn and fight it, how close in they plunder, and how fast they strip the houses.
+    raid: { months: 4, carryEach: 3, fightTiles: 1.5, lootTiles: 2.2, grabChance: 0.4, grabShare: 0.1, killChance: 0.03 },
   },
   // A town that breaks away from its nation: rebels for some years, then a kingdom in its own right.
   rebels: {
@@ -1481,7 +1491,10 @@ export const CONFIG = {
     maxFromTown: 30, // ...and no further than this from the town that builds it
     minApart: 15,
     sight: 12, // its lookouts see this far: armies marching past are spotted
-    foodCap: 60, // food it keeps for armies passing
+    foodCap: 60, // food it keeps for its garrison and armies passing
+    resupplyBelow: 0.5, // its town sends a supply wagon when the store falls below this share of the cap...
+    minWagonFood: 8, // ...if it can spare at least this much
+    hungryLeaveChance: 0.35, // with the store empty, each month one of the garrison may slip away home
     homeKeepsYears: 0.75, // its town sends food only above this many years of its own
     stormTiles: 2.5, // enemies this close attack it...
     stormRatio: 2, // ...and take it when they outnumber the garrison this many times over

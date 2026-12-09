@@ -16,7 +16,7 @@ import { campHasWoods, claimed, newCampSpot, ownSpot, pastureSpot, shipyardSpot 
 import { reserveLot } from './town';
 import { footprintTiles, touchClaims } from './claims';
 import { houseTiles, townSpread } from './town';
-import { sameLand } from './land';
+import { townReach } from './land';
 import { walkable } from './world';
 import { pairKey } from './war';
 
@@ -667,7 +667,7 @@ export class BuildingSystem {
           const x = i % W;
           const y = Math.floor(i / W);
           const o = sim.owner[i];
-          return walkable(sim.world, x, y) && !taken.has(i) && !houses.has(i) && (o === 0 || o === v.id) && !sim.nearForeign(v.civId, i) && sameLand(sim.world, v.x, v.y, x, y);
+          return walkable(sim.world, x, y) && !taken.has(i) && !houses.has(i) && (o === 0 || o === v.id) && !sim.nearForeign(v.civId, i) && townReach(sim.world, v.x, v.y, x, y);
         });
         if (!ok) continue;
         best = p;
