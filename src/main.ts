@@ -242,6 +242,25 @@ function showChief(id: number): void {
     rows.push({ label: 'Renown', value: `${r} of 100${r >= 50 ? ', a name in every village' : r >= 20 ? ', known in the villages' : ''}` });
   }
   const governs = ch.alive ? sim.governors.villageOf(id) : null;
+  const heroTown = ch.alive ? sim.lords.townOfHero(id) : null;
+  if (heroTown) rows.unshift({ label: 'Hero of', value: heroTown.name, onClick: () => (selection = { kind: 'village', id: heroTown.id }, updateInfo()) });
+  // Lords, town heroes and heirs: their ambition, and what they think of the people who matter to them.
+  const lordTown = governs ?? heroTown;
+  if (ch.alive && (lordTown || (civ && !isChief && ch.age >= CONFIG.chiefs.adultAge))) {
+    rows.push({ label: 'Ambition', value: ambitionWord(sim.lords.ambition(ch)) });
+    if (ch.captive) rows.unshift({ label: 'Status', value: 'In chains' });
+  }
+  if (ch.alive && lordTown) {
+    const lc = sim.civ(lordTown.civId);
+    const king = lc ? sim.characters.get(lc.chiefId) : undefined;
+    if (king) rows.push({ label: 'Thinks of king', value: `${tieWord(sim.lords.tie(id, king.id))} (${king.name})` });
+    for (const hid of lc?.heirIds ?? []) {
+      const h = sim.characters.get(hid);
+      if (!h || !h.alive || h.age < CONFIG.chiefs.adultAge) continue;
+      rows.push({ label: 'Thinks of heir', value: `${tieWord(sim.lords.tie(id, hid))} (${h.name})`, onClick: () => (selection = { kind: 'chief', id: hid }, updateInfo()) });
+    }
+    if (lordTown.civId !== -1) rows.push({ label: 'Plotting', value: governs && sim.lords.plotting(governs) ? 'whispers of treason' : 'no rumours' });
+  }
   if (governs) {
     const g = sim.governors.of(governs)!;
     rows.unshift({ label: 'Governor of', value: governs.name, onClick: () => (selection = { kind: 'village', id: governs.id }, updateInfo()) });
@@ -254,6 +273,12 @@ function showChief(id: number): void {
     if (leading) rows.unshift({ label: 'Status', value: 'Leading the army' });
   }
   if (isChief && civ) {
+    if (ch.epithet) rows.unshift({ label: 'Known as', value: `${ch.name} ${ch.epithet}` });
+    rows.push({ label: 'Good name', value: sim.diplomacy.standing(civ.id) });
+    const allies = sim.diplomacy.alliesOf(civ.id);
+    rows.push({ label: 'Allies', value: allies.length ? allies.map((a) => a.name).join(', ') : 'none' });
+    const seen = sim.livingCivs().filter((o) => o.id !== civ.id && sim.metPairs.has(o.id < civ.id ? `${o.id}-${civ.id}` : `${civ.id}-${o.id}`));
+    for (const o of seen.slice(0, 6)) rows.push({ label: `${o.name} thinks`, value: tieWord(sim.diplomacy.opinionOf(o.id, civ.id)) });
     const q = civ.consortId !== undefined ? sim.char(civ.consortId) : null;
     rows.push({ label: q ? (q.sex === 'f' ? 'Queen' : 'King') : 'Married to', value: q && q.alive ? `${q.name} ${q.family}, ${q.age}` : 'nobody (widowed)' });
     if (civ.heirIds.length === 0) rows.push({ label: 'Heirs', value: 'none' });
@@ -262,7 +287,7 @@ function showChief(id: number): void {
       rows.push({ label: i === 0 ? 'Heirs' : '', value: `${h.name} ${h.family}, ${h.age}`, onClick: () => (selection = { kind: 'chief', id: hid }, updateInfo()) });
     });
   }
-  info.show(`${isChief ? 'Chief ' : governs ? 'Governor ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
+  info.show(`${isChief ? 'Chief ' : governs ? (sim.lords.title(governs) === 'elder' ? 'Elder ' : 'Governor ') : heroTown ? 'Hero ' : ''}${ch.name} ${ch.family}`, rows, '#ffd34d');
 }
 
 const BATTLE_WORD: Record<string, string> = {
@@ -341,6 +366,7 @@ function updateInfo(): void {
       { label: 'Civilization', value: civ ? `${civ.name}, ${sim.villagesOf(civ.id).length} village${sim.villagesOf(civ.id).length > 1 ? 's' : ''}` : '-' },
       chiefRow(v),
       governorRow(v),
+      ...townHeroRow(v),
       { label: 'Population', value: String(v.population) },
       { label: 'Food', value: `${Math.floor(v.food)} (${v.surplus >= 0 ? '+' : ''}${v.surplus.toFixed(0)}/yr)` },
       { label: 'Huts', value: `${v.huts} (room for ${sim.housing(v)})` },
@@ -500,8 +526,30 @@ function governorRow(v: Village): InfoRow {
   const civ = sim.civ(v.civId);
   if (civ?.capitalId === v.id) return { label: 'Ruled by', value: 'the chief in person' };
   const p = sim.governors.person(v);
-  if (!p) return { label: 'Governor', value: 'none yet' };
-  return { label: 'Governor', value: `${p.name} the ${TRAIT_WORD[p.trait]}`, onClick: () => (selection = { kind: 'chief', id: p.id }, updateInfo()) };
+  const title = sim.lords.title(v) === 'elder' ? 'Elder' : 'Governor';
+  if (!p) return { label: title, value: 'none yet' };
+  return { label: title, value: `${p.name} the ${TRAIT_WORD[p.trait]}, ${regardWord(sim.lords.regard(v))}`, onClick: () => (selection = { kind: 'chief', id: p.id }, updateInfo()) };
+}
+
+/** How a lord stands with the crown, in a word (what the king's court would say of them). */
+function regardWord(r: number): string {
+  return r >= 75 ? 'devoted to the crown' : r >= 55 ? 'loyal' : r >= 40 ? 'lukewarm' : r >= 25 ? 'resentful' : 'hostile to the crown';
+}
+
+/** What someone thinks of another, in a word. */
+function tieWord(n: number): string {
+  return n >= 50 ? 'devoted' : n >= 20 ? 'friendly' : n > -20 ? 'indifferent' : n > -50 ? 'cold' : 'hostile';
+}
+
+function ambitionWord(a: number): string {
+  return a >= 0.75 ? 'burning ambition' : a >= 0.55 ? 'ambitious' : a >= 0.35 ? 'content with their lot' : 'no ambition';
+}
+
+/** The town's own hero, if it has one. */
+function townHeroRow(v: Village): InfoRow[] {
+  const h = sim.lords.heroOf(v);
+  if (!h) return [];
+  return [{ label: 'Town hero', value: `${h.name} ${h.family}, ${h.age}, renown ${Math.round(h.renown ?? 0)}`, onClick: () => (selection = { kind: 'chief', id: h.id }, updateInfo()) }];
 }
 
 function groundsRow(v: Village): { label: string; value: string } {

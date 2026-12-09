@@ -84,11 +84,23 @@ export class GovernorSystem {
       const civ = sim.civ(v.civId);
       if (!civ || civ.capitalId === v.id || this.byVillage.has(v.id)) continue;
       const g = CONFIG.governors;
+      // The town's own hero, famous and ambitious and in good standing with the crown, may be raised to the post.
+      const hero = sim.lords.promote(v, civ);
+      if (hero) {
+        this.byVillage.set(v.id, { charId: hero.id, villageId: v.id, civId: v.civId, purse: 0 });
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${hero.name} ${hero.family}, hero of ${v.name}, was made its ${sim.lords.title(v)} by ${sim.char(civ.chiefId).name} of ${civ.name}.` });
+        continue;
+      }
       const p = sim.newCharacter(sim.char(civ.chiefId).family, sim.rng.int(g.startAge[0], g.startAge[1]), null);
       // Most governors come from other families, not the chief's own.
       if (!sim.rng.chance(g.chiefFamilyShare)) p.family = sim.newFamily();
       this.byVillage.set(v.id, { charId: p.id, villageId: v.id, civId: v.civId, purse: 0 });
     }
+  }
+
+  /** The crown takes the governorship away (a recall or an arrest): a new governor will be chosen. */
+  dismiss(v: Village): void {
+    this.byVillage.delete(v.id);
   }
 
   /** The village has gone over to another people, and its governor with it. */

@@ -174,6 +174,11 @@ function drawStar(ctx: CanvasRenderingContext2D, x: number, y: number, r: number
   ctx.fill();
 }
 
+/** How far a frontier fort's palisade stands from its keep: wider the more soldiers are stationed there. */
+function fortRadius(garrison: number): number {
+  return 2.0 + 0.12 * Math.min(CONFIG.strongholds.stoneUpgrade.garrison, Math.max(0, garrison));
+}
+
 /** A little fort, centred at (x, y), w wide: a crenellated wall with a tower and a pennant in the nation's colour. */
 function drawFortIcon(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, stone: boolean, flag: string): void {
   const h = w * 0.7;
@@ -750,7 +755,7 @@ export class Renderer3D {
     const world = sim.world;
     // Forests felled or grown back: rebuild the land now and then (not every frame).
     // Forts clear the woods inside their palisade: when one goes up, grows or is gone, the trees are redrawn.
-    const forts = sim.strongholds.forts.map((f) => ({ x: f.x, y: f.y, r: 1.0 + 0.09 * Math.min(CONFIG.strongholds.stoneUpgrade.garrison, Math.max(0, f.garrison)) + 0.3 }));
+    const forts = sim.strongholds.forts.map((f) => ({ x: f.x, y: f.y, r: fortRadius(f.garrison) + 0.3 }));
     const key = forts.map((c) => `${c.x},${c.y},${c.r.toFixed(2)}`).join(';');
     if (key !== this.clearingsKey) {
       this.clearingsKey = key;
@@ -3047,74 +3052,13 @@ export class Renderer3D {
         addFigure(this.cubes, s.x + ox, this.groundAt(s.x + ox, s.y + oz), s.y + oz, yaw, this.figSize('wanderer'), color, { role: 'wanderer', moving: this.walkSpeed > 0, phase: t * 7 + k });
       }
     }
-    // Frontier forts: a stone-footed timber keep in the middle with the nation's flag on top, the garrison's tents
-    // round it, and a square palisade of stakes round the lot. The more soldiers stationed there, the more
-    // tents, and the wider the palisade is drawn to hold them.
+    // Frontier forts: a walled compound. A broad keep in the middle with the nation's flag on its tower, a gatehouse,
+    // corner towers, a wall-walk behind the walls, a barracks and a storehouse, and the garrison's tents in rows.
+    // The more soldiers stationed there, the wider it is drawn and the more tents fill it. Timber at first; once the
+    // masons have been at work, stone, stretch by stretch.
     for (const f of sim.strongholds.forts) {
       if (!this.onScreen(f.x, f.y)) continue;
-      const g = this.groundAt(f.x, f.y);
-      const color = sim.civ(f.civId)?.color ?? BAND_COLOR;
-      const men = Math.max(0, f.garrison);
-      const R = 1.0 + 0.09 * Math.min(CONFIG.strongholds.stoneUpgrade.garrison, men);
-      const h = 0.5 * Math.max(0.15, f.built);
-      const posts = Math.max(4, Math.round(R * 4));
-      // Timber stakes, or (once the masons have been at work) stone: the stretches rebuilt so far are stone.
-      const stoneShare = f.stone ?? 0;
-      const side = (k: number, sideNo: number): boolean => ((k + posts) / (2 * posts) + sideNo) / 4 < stoneShare;
-      for (let k = -posts; k <= posts; k++) {
-        const o = (k / posts) * R;
-        const lines: [number, number, number][] = [[f.x + o, f.y - R, 0], [f.x + o, f.y + R, 1], [f.x - R, f.y + o, 2]];
-        if (Math.abs(k) > 1) lines.push([f.x + R, f.y + o, 3]); // the gate side
-        for (const [px, pz, n] of lines) {
-          if (side(k, n)) {
-            const sh = 0.62 + (k % 2 ? 0.1 : 0); // stone, with merlons on every other block
-            this.cubes.box(px, g + sh / 2, pz, 0.26, sh, 0.26, k % 2 ? STONE : STONE_DARK);
-          } else {
-            this.cubes.box(px, g + h / 2, pz, 0.2, h + ((k + n) % 2 ? 0.06 : 0), 0.2, k % 2 ? LOG : LOG_DARK);
-          }
-        }
-      }
-      // Corner towers once it is finished.
-      if (f.built >= 1) for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-        const tx = f.x + sx * R;
-        const tz = f.y + sz * R;
-        const st = stoneShare >= 1;
-        this.cubes.box(tx, g + (st ? 0.5 : 0.4), tz, st ? 0.38 : 0.28, st ? 1.0 : 0.8, st ? 0.38 : 0.28, st ? STONE_DARK : LOG_DARK);
-        this.cubes.box(tx, g + (st ? 1.04 : 0.84), tz, st ? 0.46 : 0.36, 0.08, st ? 0.46 : 0.36, st ? STONE : PLANK);
-      }
-      // The keep: a square timber tower on a stone footing, rising as the fort is built.
-      const kh = 1.25 * Math.max(0.2, f.built);
-      this.cubes.box(f.x, g + 0.06, f.y, 0.7, 0.12, 0.7, STONE_DARK);
-      const rows = Math.max(1, Math.round(kh / 0.1));
-      for (let r = 0; r < rows; r++) {
-        const y = g + 0.16 + r * 0.1;
-        const c = r % 2 ? LOG : LOG_DARK;
-        this.cubes.box(f.x, y, f.y - 0.28, 0.6, 0.1, 0.07, c);
-        this.cubes.box(f.x, y, f.y + 0.28, 0.6, 0.1, 0.07, c);
-        this.cubes.box(f.x - 0.28, y, f.y, 0.07, 0.1, 0.6, c);
-        this.cubes.box(f.x + 0.28, y, f.y, 0.07, 0.1, 0.6, c);
-      }
-      if (f.built < 1) continue;
-      const top = g + 0.16 + rows * 0.1;
-      this.cubes.box(f.x, top, f.y, 0.76, 0.06, 0.76, PLANK_DARK);
-      for (const [mx, mz] of [[-0.35, -0.35], [0.35, -0.35], [-0.35, 0.35], [0.35, 0.35], [0, -0.35], [0, 0.35], [-0.35, 0], [0.35, 0]]) this.cubes.box(f.x + mx, top + 0.09, f.y + mz, 0.08, 0.12, 0.08, LOG_DARK);
-      this.cubes.box(f.x, g + 0.3, f.y + 0.32, 0.14, 0.24, 0.02, DOOR);
-      this.cubes.box(f.x + 0.2, top + 0.4, f.y + 0.2, 0.03, 0.75, 0.03, LOG_DARK);
-      this.cubes.box(f.x + 0.2 + 0.15, top + 0.66, f.y + 0.2, 0.28, 0.18, 0.02, rgb(color));
-      if (men > 0) addFigure(this.cubes, f.x - 0.15, top + 0.03, f.y - 0.15, t * 0.3 + f.id, this.figSize('soldier'), color, { role: 'soldier', moving: false, phase: f.id });
-      // The garrison's tents, one for each soldier, in a ring between the keep and the palisade.
-      const ringR = (0.55 + R) / 2 + 0.05;
-      for (let k = 0; k < men; k++) {
-        const a = (k / Math.max(1, men)) * Math.PI * 2 + f.id * 0.7 + 0.4;
-        const x = f.x + Math.cos(a) * ringR;
-        const z = f.y + Math.sin(a) * ringR;
-        if (x > f.x + R - 0.45 && Math.abs(z - f.y) < 0.5) continue; // keep the gateway clear
-        const tg = this.groundAt(x, z);
-        const yaw = -a;
-        this.cubes.box(x, tg + 0.1, z, 0.42, 0.2, 0.32, k % 2 ? TENT : TENT_DARK, yaw);
-        this.cubes.box(x, tg + 0.23, z, 0.28, 0.08, 0.34, k % 2 ? TENT : TENT_DARK, yaw);
-        this.cubes.box(x, tg + 0.3, z, 0.1, 0.06, 0.36, TENT_DARK, yaw);
-      }
+      this.addStronghold(sim, f, t);
     }
     // Spies: lone hooded figures on the roads (out of sight while they take ship).
     const fr = this.tickFraction;
@@ -3126,6 +3070,188 @@ export class Renderer3D {
       const moving = (m.x !== m.prevX || m.y !== m.prevY) && this.walkSpeed > 0;
       const yaw = ax !== x || ay !== y ? Math.atan2(ax - x, ay - y) : Math.atan2(m.x - m.prevX, m.y - m.prevY);
       addFigure(this.cubes, x, this.groundAt(x, y), y, yaw, this.figSize('wanderer'), sim.civ(m.civId)?.color ?? BAND_COLOR, { role: 'spy', moving, phase: t * 7 + m.id });
+    }
+  }
+
+  private addStronghold(sim: Sim, f: { id: number; x: number; y: number; civId: number; garrison: number; built: number; stone?: number }, t: number): void {
+    const b = this.cubes;
+    const g = this.groundAt(f.x, f.y);
+    const color = sim.civ(f.civId)?.color ?? BAND_COLOR;
+    const flag = rgb(color);
+    const men = Math.max(0, f.garrison);
+    const R = fortRadius(men);
+    const done = f.built >= 1;
+    const up = Math.max(0.15, Math.min(1, f.built));
+    const stoneShare = f.stone ?? 0;
+    const allStone = stoneShare >= 1;
+    const wallH = (allStone ? 0.72 : 0.6) * up;
+    // The walls: four sides, each in segments; a stretch is stone once the masons have reached it.
+    const seg = 0.5;
+    const n = Math.max(4, Math.round((2 * R) / seg));
+    for (let side = 0; side < 4; side++) {
+      for (let k = 0; k < n; k++) {
+        const o = -R + (k + 0.5) * ((2 * R) / n);
+        const len = (2 * R) / n + 0.02;
+        // The gate: a gap in the middle of the east wall.
+        if (side === 3 && Math.abs(o) < 0.45) continue;
+        const stone = (side + (k + 0.5) / n) / 4 < stoneShare;
+        const [px, pz, w, d] = side === 0 ? [f.x + o, f.y - R, len, 0.2] : side === 1 ? [f.x + o, f.y + R, len, 0.2] : side === 2 ? [f.x - R, f.y + o, 0.2, len] : [f.x + R, f.y + o, 0.2, len];
+        const h = stone ? wallH * 1.08 : wallH;
+        b.box(px, g + h / 2, pz, stone ? w + 0.04 : w, h, stone ? d + 0.06 : d, stone ? (k % 2 ? STONE : STONE_DARK) : k % 2 ? LOG : LOG_DARK);
+        if (!done) continue;
+        if (stone) {
+          // Battlements.
+          b.box(px, g + h + 0.06, pz, side < 2 ? len * 0.45 : 0.24, 0.12, side < 2 ? 0.24 : len * 0.45, STONE_LIGHT);
+        } else {
+          // Sharpened stake tips along the top.
+          for (const q of [-0.3, 0, 0.3]) {
+            const qx = side < 2 ? px + q * len : px;
+            const qz = side < 2 ? pz : pz + q * len;
+            b.box(qx, g + h + 0.05, qz, 0.09, 0.1, 0.09, LOG_DARK, 0.785);
+          }
+        }
+        // The wall-walk behind it, where the archers stand.
+        const ix = side === 2 ? 0.17 : side === 3 ? -0.17 : 0;
+        const iz = side === 0 ? 0.17 : side === 1 ? -0.17 : 0;
+        b.box(px + ix, g + h * 0.72, pz + iz, side < 2 ? len : 0.16, 0.04, side < 2 ? 0.16 : len, PLANK_DARK);
+      }
+    }
+    // Corner towers.
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+      const tx = f.x + sx * R;
+      const tz = f.y + sz * R;
+      const th = (allStone ? 1.15 : 0.95) * up;
+      const tw = allStone ? 0.5 : 0.42;
+      b.box(tx, g + th / 2, tz, tw, th, tw, allStone ? STONE_DARK : LOG_DARK);
+      if (!done) continue;
+      if (allStone) {
+        b.box(tx, g + th + 0.03, tz, tw + 0.08, 0.06, tw + 0.08, STONE);
+        for (const [mx, mz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.box(tx + mx * tw * 0.42, g + th + 0.12, tz + mz * tw * 0.42, 0.1, 0.12, 0.1, STONE_LIGHT);
+      } else {
+        // A timber tower with a little shingled roof.
+        b.box(tx, g + th + 0.02, tz, tw + 0.1, 0.05, tw + 0.1, PLANK);
+        for (const [mx, mz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.box(tx + mx * tw * 0.45, g + th + 0.12, tz + mz * tw * 0.45, 0.05, 0.18, 0.05, LOG_DARK);
+        for (let r = 0; r < 3; r++) b.box(tx, g + th + 0.24 + r * 0.06, tz, tw + 0.12 - r * 0.17, 0.06, tw + 0.12 - r * 0.17, r % 2 ? PLANK_DARK : PLANK);
+      }
+    }
+    // The gatehouse: two towers flanking the gate on the east wall, a beam (or arch) over it, and the gates open.
+    {
+      const gx = f.x + R;
+      const gh = (allStone ? 1.05 : 0.9) * up;
+      for (const s of [-1, 1]) {
+        b.box(gx, g + gh / 2, f.y + s * 0.5, 0.42, gh, 0.32, allStone ? STONE_DARK : LOG_DARK);
+        if (done) b.box(gx, g + gh + 0.05, f.y + s * 0.5, 0.48, 0.1, 0.38, allStone ? STONE_LIGHT : PLANK);
+      }
+      if (done) {
+        b.box(gx, g + gh * 0.78, f.y, 0.36, gh * 0.3, 0.7, allStone ? STONE : LOG);
+        b.box(gx + 0.12, g + 0.22, f.y - 0.3, 0.22, 0.4, 0.04, DOOR, 0.6);
+        b.box(gx + 0.12, g + 0.22, f.y + 0.3, 0.22, 0.4, 0.04, DOOR, -0.6);
+        b.box(gx, g + gh + 0.4, f.y, 0.03, 0.6, 0.03, LOG_DARK);
+        b.box(gx, g + gh + 0.6, f.y + 0.13, 0.02, 0.16, 0.24, flag);
+      }
+    }
+    // The keep: a broad two-storey hall on a stone footing, with a tower at one corner flying the flag.
+    {
+      const kw = 1.25;
+      const kd = 0.95;
+      const kh = 0.75 * up;
+      b.box(f.x, g + 0.06, f.y, kw + 0.12, 0.12, kd + 0.12, STONE_DARK);
+      if (allStone) b.box(f.x, g + 0.12 + kh / 2, f.y, kw, kh, kd, STONE);
+      else {
+        const rows = Math.max(1, Math.round(kh / 0.1));
+        for (let r = 0; r < rows; r++) {
+          const y = g + 0.17 + r * 0.1;
+          const c = r % 2 ? LOG : LOG_DARK;
+          b.box(f.x, y, f.y - kd / 2, kw, 0.1, 0.08, c);
+          b.box(f.x, y, f.y + kd / 2, kw, 0.1, 0.08, c);
+          b.box(f.x - kw / 2, y, f.y, 0.08, 0.1, kd, c);
+          b.box(f.x + kw / 2, y, f.y, 0.08, 0.1, kd, c);
+        }
+        b.box(f.x, g + 0.12 + kh / 2, f.y, kw - 0.1, kh, kd - 0.1, PLANK_DARK);
+      }
+      if (done) {
+        const top = g + 0.12 + kh;
+        if (allStone) {
+          b.box(f.x, top + 0.03, f.y, kw + 0.06, 0.06, kd + 0.06, STONE_DARK);
+          for (let i = -2; i <= 2; i++) {
+            b.box(f.x + i * kw * 0.2, top + 0.12, f.y - kd / 2, 0.1, 0.12, 0.1, STONE_LIGHT);
+            b.box(f.x + i * kw * 0.2, top + 0.12, f.y + kd / 2, 0.1, 0.12, 0.1, STONE_LIGHT);
+          }
+        } else {
+          // A pitched shingle roof, stepped.
+          for (let r = 0; r < 4; r++) b.box(f.x, top + 0.04 + r * 0.07, f.y, kw + 0.12, 0.07, kd + 0.12 - r * 0.28, r % 2 ? PLANK_DARK : PLANK);
+        }
+        // Door and windows.
+        b.box(f.x + kw / 2 + 0.03, g + 0.3, f.y, 0.02, 0.3, 0.18, DOOR);
+        for (const wz of [-0.28, 0.28]) b.box(f.x + kw / 2 + 0.03, g + 0.62 * up + 0.1, f.y + wz, 0.02, 0.1, 0.08, DOOR);
+        // The tower.
+        const tx = f.x - kw / 2 + 0.2;
+        const tz = f.y - kd / 2 + 0.2;
+        const th = kh + 0.65;
+        b.box(tx, g + 0.12 + th / 2, tz, 0.44, th, 0.44, allStone ? STONE_DARK : LOG_DARK);
+        const tt = g + 0.12 + th;
+        b.box(tx, tt + 0.03, tz, 0.52, 0.06, 0.52, allStone ? STONE : PLANK);
+        for (const [mx, mz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.box(tx + mx * 0.21, tt + 0.12, tz + mz * 0.21, 0.08, 0.12, 0.08, allStone ? STONE_LIGHT : LOG_DARK);
+        b.box(tx, tt + 0.45, tz, 0.03, 0.85, 0.03, LOG_DARK);
+        const wave = Math.sin(t * 3 + f.id) * 0.04;
+        b.box(tx + 0.17, tt + 0.74, tz, 0.3, 0.2, 0.02, flag, wave);
+        if (men > 0) addFigure(b, tx + 0.08, tt + 0.06, tz + 0.08, t * 0.3 + f.id, this.figSize('soldier'), color, { role: 'archer', moving: false, phase: f.id });
+      }
+    }
+    if (!done) return;
+    // A barracks along the north wall and a storehouse along the west wall: long timber halls with shingled roofs.
+    const hall = (x: number, z: number, w: number, d: number): void => {
+      b.box(x, g + 0.16, z, w, 0.32, d, LOG);
+      b.box(x, g + 0.16, z, w + 0.02, 0.06, d + 0.02, LOG_DARK);
+      for (let r = 0; r < 3; r++) b.box(x, g + 0.35 + r * 0.06, z, w + 0.08 - (w < d ? r * (w / 3) : 0), 0.06, d + 0.08 - (w >= d ? r * (d / 3) : 0), r % 2 ? PLANK_DARK : PLANK);
+    };
+    const bl = Math.max(1.2, 2 * R - 2.0);
+    hall(f.x - 0.3, f.y - R + 0.5, bl, 0.5);
+    if (R >= 2.4) hall(f.x - R + 0.5, f.y + 0.5, 0.5, Math.max(0.9, R - 1.0));
+    // A well and a haystack by the keep.
+    b.box(f.x + 0.95, g + 0.08, f.y + 0.75, 0.22, 0.16, 0.22, STONE);
+    b.box(f.x + 0.95, g + 0.3, f.y + 0.75, 0.26, 0.04, 0.04, LOG_DARK);
+    b.box(f.x - 0.95, g + 0.12, f.y - 0.05, 0.26, 0.24, 0.22, THATCH);
+    // The garrison's tents, in rows across the yard south of the keep: one for each soldier.
+    const x0 = f.x - R + (R >= 2.4 ? 1.05 : 0.5);
+    const x1 = f.x + R - 0.85;
+    const z0 = f.y + 0.85;
+    const z1 = f.y + R - 0.35;
+    let k = 0;
+    for (let z = z0; z <= z1 && k < men; z += 0.5) {
+      for (let x = x0; x <= x1 && k < men; x += 0.52) {
+        const c = k % 2 ? TENT : TENT_DARK;
+        b.box(x, g + 0.09, z, 0.36, 0.18, 0.3, c);
+        b.box(x, g + 0.21, z, 0.24, 0.07, 0.32, c);
+        b.box(x, g + 0.27, z, 0.08, 0.05, 0.34, TENT_DARK);
+        k++;
+      }
+    }
+    // Soldiers on the walls and in the yard.
+    const archers = Math.min(4, men);
+    for (let i = 0; i < archers; i++) {
+      const side = (i + f.id) % 4;
+      const o = ((i * 0.37 + f.id * 0.13) % 1) * 1.6 - 0.8;
+      const h = wallH * 0.72 + 0.02;
+      const [px, pz] = side === 0 ? [f.x + o, f.y - R + 0.17] : side === 1 ? [f.x + o, f.y + R - 0.17] : side === 2 ? [f.x - R + 0.17, f.y + o] : [f.x + R - 0.17, f.y + o + (o > 0 ? 0.5 : -0.5)];
+      const yaw = side === 0 ? Math.PI : side === 1 ? 0 : side === 2 ? -Math.PI / 2 : Math.PI / 2;
+      addFigure(b, px, g + h, pz, yaw, this.figSize('soldier'), color, { role: 'archer', moving: false, phase: f.id + i });
+    }
+    // Patrols: pairs of the garrison walking a wide loop round the fort, watching the country.
+    if (men >= 3) {
+      const pairs = Math.min(2, Math.floor(men / 3));
+      for (let p = 0; p < pairs; p++) {
+        const a = (t * 0.15 + p * Math.PI + f.id) % (Math.PI * 2);
+        const pr = R + 3.5;
+        for (let q = 0; q < 2; q++) {
+          const aa = a - q * 0.12;
+          const px = f.x + Math.cos(aa) * pr;
+          const pz = f.y + Math.sin(aa) * pr;
+          if (!walkable(sim.world, Math.floor(px), Math.floor(pz))) continue;
+          const yaw = Math.atan2(-Math.sin(aa), Math.cos(aa));
+          addFigure(b, px, this.groundAt(px, pz), pz, yaw, this.figSize('soldier'), color, { role: q ? 'archer' : 'soldier', moving: this.walkSpeed > 0, phase: t * 7 + q + p });
+        }
+      }
     }
   }
 
@@ -3813,7 +3939,7 @@ export class Renderer3D {
       const riding = !so.leader && (so.kind === 'horse' || so.kind === 'knight');
       if (riding) {
         const hs = s * 1.25;
-        const civColor = sim.civ(so.civId)?.color ?? '#888888';
+        const civColor = sim.civ(so.auxOf ?? so.civId)?.color ?? '#888888';
         addAnimal(this.cubes, x, g + lift, y, yaw, hs, 'horse', performance.now() / 110 + so.id, moving && this.walkSpeed > 0, false, so.id);
         // A saddle cloth in the people's colour (a long caparison for a knight).
         this.cubes.part(x, g + lift, y, yaw, hs, 0, so.kind === 'knight' ? 0.5 : 0.66, 0, 0, 0, 0, 0, 0.26, so.kind === 'knight' ? 0.3 : 0.06, so.kind === 'knight' ? 0.6 : 0.3, rgb(civColor));
@@ -3823,7 +3949,7 @@ export class Renderer3D {
       const camp = so.state === 'siege' && !moving && !riding && !so.leader ? ws.wars.find((w) => w.id === so.warId && w.camp && w.attackerId === so.civId)?.camp : undefined;
       const sitting = !!camp && so.id % 3 !== 0 && Math.hypot(camp.x - x, camp.y - y) < ws.campRadius(ws.wars.find((w) => w.id === so.warId)!);
       if (sitting) lift -= 0.07;
-      addFigure(this.cubes, x, g + lift, y, yaw, s * (sitting ? 0.82 : 1), sim.civ(so.civId)?.color ?? '#888888', {
+      addFigure(this.cubes, x, g + lift, y, yaw, s * (sitting ? 0.82 : 1), sim.civ(so.auxOf ?? so.civId)?.color ?? '#888888', {
         role,
         moving: moving && this.walkSpeed > 0 && !riding,
         phase: performance.now() / 110 + so.id,

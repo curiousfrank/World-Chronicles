@@ -223,6 +223,134 @@ export const CONFIG = {
     backClaimantBelow: 50, // villages less loyal than this to the crown back the claimant...
     backPerRenown: 0.3, // ...and more for a famous one
   },
+  // Lords and heroes: governors and the towns' own heroes, their ambitions, and what they think of the crown.
+  lords: {
+    elderBelow: 40, // a village this small has an elder, not a governor
+    ambitionSpread: 0.8,
+    affinitySpread: 20, // a fixed liking or dislike between two people, up to this much either way
+    firstMeeting: 0.7, // a first impression is this share of what they will come to think
+    driftPerYear: 0.25,
+    sameFamily: 20,
+    kingBase: 30, // what a lord thinks of the king before anything else counts (0 is indifferent)
+    kingByTrait: { kind: 12, cruel: -15, wise: 10, foolish: -10, brave: 4 } as Record<string, number>,
+    perFavour: 1.5, // won by royal visits
+    perLevyShare: 200, // resentment for each whole share of the town's people taken as soldiers lately
+    levyMax: 30,
+    perTaxShare: 150,
+    ambitionChafe: 30, // an ambitious lord chafes at any master
+    foreignChafe: 35, // a conquered town's lord is slow to love the conquerors
+    purgeMemoryYears: 8,
+    purgeFear: 5, // every arrest or recall of an innocent lord sours the others
+    purgeDeserved: 3, // but justice on a real traitor is respected
+    perHeirRenown: 0.4,
+    heirCourts: 18, // an ambitious heir courts the lords
+    heirByTrait: { kind: 8, cruel: -8, wise: 6, foolish: -6, brave: 4 } as Record<string, number>,
+    townBase: 10,
+    fullFrom: 50, // a lord who thinks this well of the crown (0-100) sends all that is asked...
+    refuseBelow: 22, // ...and below this, nothing
+    plotBelow: 30, // resentful below this...
+    plotAmbition: 0.55, // ...and this ambitious, a governor plots
+    betrayBelow: 24, // a plotting governor this resentful may open a besieged town's gates to the enemy
+    betrayChancePerMonth: 0.06,
+    turncoatStart: 30, // and starts out this well with the new master
+    plotRiseLoyalty: 45, // a plotter raises a town only this disloyal...
+    plotRiseChance: 0.06, // ...with this chance a year...
+    atWarRise: 2, // ...more while the crown is busy with a war
+    heroRiseHate: 30, // a hero who thinks this badly of the king may lead a rising
+    heroRiseRenown: 35,
+    // How a king judges their lords: noise is how far off their reading is, bias how trusting (+) or suspicious (-).
+    suspect: {
+      kind: { noise: 8, bias: 8, arrest: 0.1 },
+      cruel: { noise: 12, bias: -10, arrest: 0.85 },
+      wise: { noise: 4, bias: 0, arrest: 0.3 },
+      foolish: { noise: 25, bias: -4, arrest: 0.5 },
+      brave: { noise: 10, bias: 0, arrest: 0.6 },
+    } as Record<string, { noise: number; bias: number; arrest: number }>,
+    suspectBelow: 25, // a king acts on a lord they believe this resentful
+    whisperBelow: 40, // whispers reach the king about a lord this sour...
+    whisperChance: 0.25, // ...this often a year
+    purgeGapYears: 5, // a king acts against at most one lord in this many years
+    plotLeak: 0.35, // a real plot may reach the king's ears...
+    plotLeakPerPolice: 0.1,
+    plotLeakWeight: 15, // ...and darkens their reading this much
+    escapeChance: 0.35, // a plotter may slip the arrest and raise the town
+    escapeLoyalty: 40,
+    escapeDisloyal: 0.25,
+    popularLoss: 12, // a town's loyalty lost when its well-liked governor is taken away
+    cruelExecutes: 0.5,
+    heroMinPeople: 20,
+    heroChancePerYear: 0.1,
+    heroAge: [18, 30] as [number, number],
+    heroStartRenown: 10,
+    heroRenownPerYear: 1,
+    promoteRenown: 30, // a hero this famous and ambitious may be made governor
+    promoteAmbition: 0.4,
+    promoteTie: 20,
+    sideMargin: 8, // in a fight for the throne a lord backs the contender they like this much better
+    claimSupport: 0.3, // an ambitious heir with lords behind this share of the kingdom's people claims the throne
+    claimAmbition: 0.55,
+    perRegard: 0.3, // town loyalty moves this much per point of its governor's regard for the crown above or below 50
+    townArmsShare: 0.12, // a town under threat calls up this share of its people with its own arms...
+    townArmsTiles: 10, // ...when enemies come this close...
+    townArmsOutnumbered: 1, // ...and its defenders are fewer than this many per enemy
+    townArmsRenown: 4, // a hero who sees the enemy off wins this much renown
+    heroJoinsLevy: 3, // a town sending this many men to the king's army sends its hero to lead them
+    heroJoinsTie: 15, // if the hero thinks this well of the king
+  },
+  // Diplomacy: opinions between nations, alliances, calls to arms, brokered peace and backstabs.
+  diplomacy: {
+    trustStart: 60,
+    trustInherited: 0.5, // a new ruler keeps this share of the nation's name above or below the start
+    driftPerYear: 0.3,
+    byTrait: { kind: 12, cruel: -12, wise: 8, foolish: -2, brave: 2 } as Record<string, number>,
+    byEpithet: { 'the Faithful': 12, 'the Peacemaker': 15, 'the Oathbreaker': -15, 'the Treacherous': -30 } as Record<string, number>,
+    perTrust: 0.4, // opinion per point of the other's trust above or below the start
+    wronged: 60, // a people attacked remembers it this bitterly...
+    wrongedYears: 30, // ...fading over this long
+    fought: 20, // any war between two peoples, either way
+    foughtYears: 15,
+    alliedBonus: 12,
+    sharedEnemy: 25,
+    fearRatio: 1.8, // a neighbour this much stronger is feared
+    fear: 12,
+    threatRatio: 1.4, // a third nation this much stronger than both draws them together
+    commonThreat: 18,
+    kin: 15, // rulers of one family
+    peaceful: 10, // neighbours long at peace with each other come to think well of each other
+    peacefulYears: 20,
+    aggression: 10, // others' opinion of an attacker falls this much (scaled by how much they liked the victim)
+    maxAllies: 2,
+    allyAt: 15, // both must think at least this well of each other to swear an alliance
+    allyMinTrust: 30,
+    allyChance: 0.45,
+    lapseBelow: 5,
+    defendChance: 0.55, // the base chance an ally answers a call to defend...
+    joinAttackChance: 0.2, // ...or to join an attack
+    perOpinion: 0.004,
+    perTrustHonour: 0.006,
+    honourByTrait: { kind: 0.1, cruel: -0.1, wise: 0.05, foolish: 0, brave: 0.15 } as Record<string, number>,
+    dareRatio: 2, // an enemy this much stronger than the ally makes it think twice
+    fearful: 0.2,
+    friendOfFoe: 30, // an ally that likes the enemy this much is less willing
+    honourTrust: 6,
+    honourOpinion: 20,
+    refuseTrust: 15,
+    refuseOpinion: 45,
+    aidShare: 0.06, // an ally sends this share of its people as soldiers...
+    aidMax: 30, // ...up to this many
+    aidGoldShare: 0.2, // or this share of its treasury, if its men cannot reach the war
+    brokerAfterYears: 2,
+    brokerRespect: 10, // both sides must think this well of a broker
+    brokerByTrait: { kind: 0.25, cruel: 0.02, wise: 0.3, foolish: 0.08, brave: 0.08 } as Record<string, number>,
+    brokerTrust: 8,
+    brokerOpinion: 15,
+    stabByTrait: { kind: 0, cruel: 0.12, wise: 0.02, foolish: 0.06, brave: 0.04 } as Record<string, number>,
+    stabRatio: 1.8, // only on an ally this much weaker
+    stabWornYears: 3,
+    stabTrust: 40,
+    stabOthers: 25,
+    names: { faithful: 2, peacemaker: 2, oathbreaker: 2 },
+  },
   governors: {
     startAge: [28, 50],
     chiefFamilyShare: 0.3, // chance a new governor is of the chief's own family
@@ -295,6 +423,7 @@ export const CONFIG = {
     // Buildings that cover more than one tile: width x depth in tiles (odd numbers, centred on the spot).
     footprint: { arena: [7, 5], fair: [3, 3], yard: [5, 3] } as Partial<Record<string, [number, number]>>,
     edgeLots: 4, // workshops and yards that want room go up this many lots out past the last house
+    crewPerJob: 8, // builders on each job: each place in the builders' yard has one crew, and a builder works one job at a time
     builderShareOnWorks: 0.8, // while a building goes up, this share of the builders work on it (as well as on huts)
     campBonus: 0.5, // woodcutters' camp: this much more wood
     windmillBonus: 0.15, // windmill: this much more food from the fields
@@ -702,13 +831,16 @@ export const CONFIG = {
   war: {
     // Each year, the chance that a civilization starts a war with a neighbour
     // whose borders touch its own. Traits, hunger and crowding change it.
-    baseChancePerYear: 0.03,
+    // Every nation's aim is to rule the whole land: wars come steadily, and are fought to take and keep towns.
+    baseChancePerYear: 0.06,
+    restYears: 2, // after a war, a nation rests and rebuilds this long before starting another
     cruelBonus: 0.05,
     braveBonus: 0.03,
     kindPenalty: 0.02,
     wisePenalty: 0.015,
     hungryBonus: 0.04, // when its villages are short of food or land
-    maxStrengthRatio: 3, // won't fight anyone 3x stronger (or weaker) than itself
+    maxStrengthRatio: 3, // won't fight anyone 3x stronger than itself...
+    maxWeakerRatio: 8, // ...but a weaker people is fair game (only one this much weaker is beneath notice)
     /** Fighting from higher ground: blows land harder and more often downhill. */
     hills: {
       damagePerTile: 0.35, // per tile of height above the foe
@@ -852,11 +984,19 @@ export const CONFIG = {
       brokeTreasury: 300,
       big: 1.2, // a big town is worth more kept, for its taxes and hands (bigTown people is halfway)
       bigTown: 150,
-      capital: 0.5, // the enemy's capital is a prize to hold
+      capital: 1.5, // the enemy's capital is a prize to hold
+      infra: 1.2, // its workshops, halls and yards (infraHalf of them is halfway)
+      infraHalf: 8,
+      youngTowns: 5, // a realm with fewer towns than this is young: it takes towns to grow, rather than sacking them
+      young: 2,
+      cantHold: 2, // a town they expect to lose again soon is stripped instead...
+      holdRatio: 0.6, // ...when their host at hand is less than this share of what the enemy can bring against it
+      holdTiles: 15,
+      threatTiles: 40,
       terms: 1, // a town that surrendered on terms: breaking one's word is shameful
       trait: { cruel: 0.8, foolish: 0.3, brave: 0.1, wise: -0.3, kind: -0.8 } as Record<string, number>,
       whim: 0.6, // the ruler's mood on the day
-      above: 0.6, // sacked when the weighing comes out above this
+      above: 1.0, // sacked when the weighing comes out above this (conquerors mostly keep what they take)
       aim: 0.6, // a war fought for plunder leans to the sack, one fought for land to keeping the town
     },
     // How a ruler with spies' reports picks a war: the town with the most to gain for the least risk.
@@ -895,7 +1035,7 @@ export const CONFIG = {
       secondAt: 1.3, // a second town if the attacker has this many times the defender's people...
       thirdAt: 2.2, // ...a third at this many times
       boldExtra: 1, // brave and cruel rulers aim one town further (within the most)
-      keepGoingShare: 0.55, // the host presses on only while it has this share of its greatest strength
+      keepGoingShare: 0.45, // the host presses on only while it has this share of its greatest strength
       nextTiles: 35, // and only to a town this close to the one it just took
       minHost: 12, // nor with fewer soldiers than this
       reinforceBelow: 0.65, // a campaign host below this share of its greatest strength is sent fresh levies...
@@ -983,6 +1123,15 @@ export const CONFIG = {
     holdMonths: 4, // a town falls once the enemy has held its square (and keep) unopposed this many months (longer with a keep)
     holdMin: 3, // soldiers it takes to hold the square
     sackedShare: 0.3, // share of people lost when a village is captured
+    // A town taken and kept is fed by its new masters while it finds its feet.
+    takenRelief: {
+      months: 4, // its stores are topped up to feed its people this many months...
+      forMonths: 12, // ...for this long after it is taken
+      hostTiles: 15, // the host this close shares out its packs at once...
+      keepMonths: 4, // ...keeping this many months' food for each man
+      fromTiles: 60, // a town of its new people this close sends food on the roads...
+      spareMonths: 8, // ...if it holds more than this many months for its own
+    },
     burnChancePerMonth: 0.25, // chance each month of siege that besiegers burn a hut
     cruelBurnBonus: 0.2, // ...more under a cruel chief
     outskirtBurnChance: 0.45, // ...and far more when houses stand outside the walls
@@ -1418,6 +1567,7 @@ export const CONFIG = {
 
   // Empty towns: what is left standing, who gives up and leaves, and who moves back in.
   ruins: {
+    takenGraceYears: 5, // a town lately taken does not give up on itself for this long
     crumbleYears: 60, // an empty town has fallen in completely after this long
     roomShare: 1.3, // newcomers patch up roofs for this many times their number
     staffShare: 1, // ...and run the workshops their numbers would call for
@@ -1490,16 +1640,18 @@ export const CONFIG = {
     minFromTown: 8, // at least this far from any town...
     maxFromTown: 30, // ...and no further than this from the town that builds it
     minApart: 15,
-    sight: 12, // its lookouts see this far: armies marching past are spotted
+    sight: 16, // its lookouts and patrols see this far: armies marching past are spotted, and the fog lifts for its nation
+    archerTiles: 6, // its archers shoot at enemies passing this close...
     foodCap: 60, // food it keeps for its garrison and armies passing
     resupplyBelow: 0.5, // its town sends a supply wagon when the store falls below this share of the cap...
     minWagonFood: 8, // ...if it can spare at least this much
     hungryLeaveChance: 0.35, // with the store empty, each month one of the garrison may slip away home
     homeKeepsYears: 0.75, // its town sends food only above this many years of its own
-    stormTiles: 2.5, // enemies this close attack it...
+    stormTiles: 2.5, // enemies this close storm it...
     stormRatio: 2, // ...and take it when they outnumber the garrison this many times over
-    shotsPerMan: 1, // each month each defender shoots...
-    shotDamage: 2, // ...for this much
+    shotsPerMan: 2, // each month each defender shoots this many arrows...
+    shotDamage: 3, // ...for this much...
+    hitChance: 0.6, // ...when it hits
     // Rebuilding the palisade in stone (needs Stone Walls): costs, months of work, and what it buys:
     // room for more soldiers, more shots from the walls, and harder to storm.
     stoneUpgrade: { stone: 40, coins: 30, months: 12, garrison: 10, shots: 1.5, holds: 1.75 },
@@ -1655,6 +1807,7 @@ export const CONFIG = {
   // ring the town with their own palisade so nothing gets in, build rams and siege towers (and catapults,
   // once they know how), and only then storm, through a breach or over the wall.
   siege: {
+    starveFloor: 8, // hunger alone never takes a besieged town below this many people
     // A town that opens its gates: some townsfolk try to slip away first (soldiers outside run them down), the
     // war waits this long for the army to march in, and the gates shut again if no army is there this long.
     yielding: { fleeShare: 0.12, graceMonths: 12, reopenMonths: 6 },

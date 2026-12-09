@@ -440,7 +440,9 @@ export class SpySystem {
       // Close and big: a town to take and hold. Far, or rich and the ruler short of coin: a town to sack.
       const K = CONFIG.war.sackOrKeep;
       const greedy = civ.treasury < K.brokeTreasury || trait === 'cruel';
-      const aim: 'take' | 'sack' = other.rebelOf === civ.id ? 'take' : near > R.farTiles || (greedy && loot > K.richLoot * G.sackLootShare) ? 'sack' : 'take';
+      // A young realm of a few towns wants land and people above all: it marches to take, not to plunder.
+      const young = sim.villagesOf(civ.id).length < CONFIG.war.sackOrKeep.youngTowns;
+      const aim: 'take' | 'sack' = other.rebelOf === civ.id || young ? 'take' : near > R.farTiles || (greedy && loot > K.richLoot * G.sackLootShare) ? 'sack' : 'take';
       // A town that brings more of the enemy within reach of supply is a foothold for the next war.
       let foothold = 0;
       if (aim === 'take') for (const o of sim.villagesOf(other.id)) if (o !== v && sim.knowsOf(civ.id, o) && !sim.war.suppliable(civ.id, o) && Math.hypot(o.x - v.x, o.y - v.y) <= CONFIG.war.supply.plan.maxReachTiles) foothold++;

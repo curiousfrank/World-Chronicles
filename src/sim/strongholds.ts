@@ -134,15 +134,28 @@ export class StrongholdSystem {
       // Enemies close by: the garrison shoots, and if outnumbered the fort is stormed.
       const enemy = sim.war.enemyOf(f.civId);
       if (enemy === null) continue;
-      const near = sim.war.soldiers.filter((s) => s.civId === enemy && s.hp > 0 && s.aboard === undefined && Math.hypot(s.x - f.x, s.y - f.y) <= C.stormTiles);
-      if (near.length === 0) continue;
+      // Its archers shoot at any enemy passing within bowshot; those who come right up to it may storm it.
+      const inRange = sim.war.soldiers.filter((s) => s.civId === enemy && s.hp > 0 && s.aboard === undefined && !s.disarmed && Math.hypot(s.x - f.x, s.y - f.y) <= C.archerTiles);
+      if (inRange.length === 0) continue;
+      const near = inRange.filter((s) => Math.hypot(s.x - f.x, s.y - f.y) <= C.stormTiles);
       const stone = (f.stone ?? 0) >= 1;
       let shots = f.garrison * C.shotsPerMan * (stone ? C.stoneUpgrade.shots : 1);
-      for (const s of near) {
-        if (shots <= 0) break;
-        s.hp -= C.shotDamage;
+      inRange.sort((a, b) => Math.hypot(a.x - f.x, a.y - f.y) - Math.hypot(b.x - f.x, b.y - f.y));
+      let drawn = 0;
+      for (let k = 0; shots > 0 && inRange.length > 0; k++) {
+        const s = inRange[k % inRange.length];
         shots--;
+        const hit = sim.rng.chance(C.hitChance);
+        if (drawn++ < 6) sim.war.seaArrow(f.x, f.y, 1.4, s.x, s.y, hit);
+        if (!hit || s.hp <= 0) continue;
+        s.hp -= C.shotDamage;
+        if (s.hp <= 0 && s.killedBy === undefined) {
+          s.killedBy = f.civId;
+          const civ = sim.civ(f.civId);
+          if (civ) civ.kills = (civ.kills ?? 0) + 1;
+        }
       }
+      if (near.length === 0) continue;
       if (near.filter((s) => s.hp > 0).length > f.garrison * C.stormRatio * (stone ? C.stoneUpgrade.holds : 1)) {
         const civ = sim.civ(f.civId);
         sim.emit({ kind: 'strongholdFell', tick: sim.tick, civName: civ?.name ?? '?', fortName: f.name, enemy: sim.civ(enemy)?.name ?? '?', garrison: f.garrison });

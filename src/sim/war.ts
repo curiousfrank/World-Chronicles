@@ -7,7 +7,7 @@
 
 import { COMMAND_TRAITS, LEAN, effectsOf, type CommandEffects } from './command';
 import { CONFIG } from '../config';
-import type { Civ, Sim, Village } from './sim';
+import type { Character, Civ, Sim, Village } from './sim';
 import { listNames, snap } from './sim';
 import { elevationAt, walkable } from './world';
 import { sameLand } from './land';
@@ -47,6 +47,10 @@ export interface Soldier {
   raidUntil?: number;
   /** Laid down their arms (their town opened its gates): they walk back into it, and nobody fights them. */
   disarmed?: boolean;
+  /** Sent by an ally (its civ id) to fight on this side: they go home to the ally's town after. */
+  auxOf?: number;
+  /** Called out by their own town to defend it (the town's id): they stand at home and go back to their trades after. */
+  townArms?: number;
   /** A royal guard: the character they keep close to and protect. */
   guardOf?: number;
   /** What their weapon and armour are made of: 0 wood and leather, 1 bronze, 2 iron, 3 steel. */
@@ -384,11 +388,13 @@ export class WarSystem {
     const G = w.strategy;
     for (const civ of sim.livingCivs()) {
       if (this.warOf(civ.id)) continue;
+      // Every ruler means to rule the whole land in the end, but a nation rests and rebuilds a few years between wars.
+      if (sim.tick - (this.restFrom.get(civ.id) ?? -1e9) < w.restYears * CONFIG.time.ticksPerYear) continue;
       // With spies' reports on a people, a ruler weighs its towns one by one and goes for the best
       // prize it can take at good odds, or leaves that people alone. Without, it marches blind on the
       // nearest town, and only against a people about its own size.
       const options = this.neighbours(civ)
-        .filter((o) => !this.warOf(o.id) && (this.peaceUntil.get(pairKey(civ.id, o.id)) ?? 0) <= sim.tick)
+        .filter((o) => !this.warOf(o.id) && !sim.diplomacy.allied(civ.id, o.id) && (this.peaceUntil.get(pairKey(civ.id, o.id)) ?? 0) <= sim.tick)
         .map((o) => ({ other: o, spied: !!sim.spies.realmIntel(civ.id, o.id), plan: sim.spies.plan(civ, o) }))
         .filter((o) => !o.spied || o.plan);
       options.sort((x, y) => (y.plan?.score ?? -1) - (x.plan?.score ?? -1));
@@ -396,7 +402,8 @@ export class WarSystem {
         if (!plan) {
           const a = this.strength(civ);
           const b = this.strength(other);
-          if (a === 0 || b === 0 || a / b > w.maxStrengthRatio || b / a > w.maxStrengthRatio) continue;
+          // A weaker people is a prize to swallow, not one to spare; only a far stronger one is left alone.
+          if (a === 0 || b === 0 || a / b > w.maxWeakerRatio || b / a > w.maxStrengthRatio) continue;
         }
         const wc = this.warChance(civ);
         // An outlaw town is fair game: rulers are quicker to march on it.
@@ -527,6 +534,8 @@ export class WarSystem {
     this.raise(war, defender.id);
     this.callLeaders(war, attacker);
     this.callLeaders(war, defender);
+    // Each side's allies are called to its aid.
+    sim.diplomacy.warBegun(attacker, defender, cause);
     // Against a raid, a governor may take up a sword and lead the defence of their own town.
     if (war.raid) {
       const gov = sim.governors.person(target);
@@ -634,6 +643,9 @@ export class WarSystem {
       // A disloyal village sends fewer men, or none; and every man taken costs the crown some loyalty.
       let want = Math.floor(v.population * share * sim.loyalty.compliance(v)) - already;
       if (want > 0) sim.loyalty.conscripted(v, want);
+      // A lord who resents the crown may refuse the call outright.
+      else if (sim.lords.willing(v) <= 0 && v.civId === civId && sim.civ(civId)?.capitalId !== v.id) sim.lords.refused(war.id, v);
+      const before = raised;
       const levy = new Map<TroopClass, number>();
       let levied = 0;
       for (const s of this.soldiers) if (s.homeId === v.id && !s.leader) {
@@ -669,8 +681,21 @@ export class WarSystem {
         levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
         levied++;
       }
+      // A town that sends a good body of men sends its hero (or its governor) to lead them, if they think well of the king.
+      if (raised - before >= CONFIG.lords.heroJoinsLevy) this.lordLeads(war, civId, v);
     }
     return raised;
+  }
+
+  /** A town's hero or governor rides out at the head of its men, to join the king's host. */
+  private lordLeads(war: War, civId: number, v: Village): void {
+    const sim = this.sim;
+    const civ = sim.civ(civId);
+    if (!civ || civ.capitalId === v.id) return;
+    const lead = sim.lords.leaderFor(v);
+    if (!lead || sim.lords.tie(lead.who.id, civ.chiefId) < CONFIG.lords.heroJoinsTie) return;
+    this.spawn(war, civId, v, v.x + 0.5, v.y + 0.5, 'hero', lead.who.id);
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${lead.who.name} ${lead.who.family}, ${lead.role === 'hero' ? 'hero' : sim.lords.title(v)} of ${v.name}, rode out at the head of the town's men to join ${sim.char(civ.chiefId).name}'s host.` });
   }
 
   /**
@@ -2033,6 +2058,169 @@ export class WarSystem {
     }
   }
 
+  /**
+   * Monthly: a besieged town whose governor has been plotting against the crown may be sold to the besiegers:
+   * the gates are opened in the night, and the governor keeps their post under the new master.
+   */
+  private betrayals(): void {
+    const sim = this.sim;
+    for (const war of this.wars) {
+      if (war.over || war.raid) continue;
+      const v = sim.village(war.targetId);
+      if (!v || v.civId !== war.defenderId || !this.besieged(v) || (this.siege.get(v.id) ?? 0) < 1) continue;
+      const gov = sim.lords.turncoat(v);
+      if (!gov) continue;
+      const loser = sim.civ(war.defenderId);
+      const winner = sim.civ(war.attackerId);
+      if (!loser || !winner) continue;
+      sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${gov.name} ${gov.family}, ${sim.lords.title(v)} of ${v.name}, betrayed ${sim.char(loser.chiefId).name} of ${loser.name}: in the night the gates were opened to the army of ${winner.name}.` });
+      this.capture(war, v, `betrayed by its ${sim.lords.title(v)}`, gov);
+    }
+  }
+
+  /** When a nation last ended a war (it rests and rebuilds after), if it has. */
+  restingSince(civId: number): number | undefined {
+    return this.restFrom.get(civId);
+  }
+
+  /**
+   * An ally answers the call: it sends a body of its soldiers, armed from its own armouries, to fight on its
+   * friend's side (they are paid by the side they fight for, and go home after). If none of its towns can reach
+   * the war on foot, it sends gold instead.
+   */
+  sendAid(ally: Civ, side: Civ, foe: Civ): { men: number; gold: number } {
+    const sim = this.sim;
+    const D = CONFIG.diplomacy;
+    const war = this.warOf(side.id);
+    const target = war ? sim.village(war.targetId) : undefined;
+    if (!war || !target) return { men: 0, gold: 0 };
+    // Toward the fight: the attacker's men gather with the host; the defender's at the threatened town.
+    const land = this.navy.landOf(side.id === war.attackerId ? sim.village(side.capitalId) ?? target : target);
+    const towns = sim.villagesOf(ally.id).filter((v) => this.navy.landOf(v) === land && v.population >= CONFIG.war.minVillageToRaise);
+    const people = sim.villagesOf(ally.id).reduce((n, v) => n + v.population, 0);
+    let want = Math.min(D.aidMax, Math.floor(people * D.aidShare));
+    let men = 0;
+    if (towns.length > 0 && want > 0) {
+      towns.sort((a, b) => Math.hypot(a.x - target.x, a.y - target.y) - Math.hypot(b.x - target.x, b.y - target.y));
+      for (const v of towns) {
+        const levy = new Map<TroopClass, number>();
+        let levied = 0;
+        while (want > 0 && v.population > CONFIG.war.minVillageToRaise) {
+          if (this.soldiers.length >= CONFIG.war.maxSoldiersInWorld) break;
+          const kind = this.armable(v, ally.id, levy, levied);
+          if (!kind) break;
+          v.population--;
+          const s = this.spawn(war, side.id, v, v.x + 0.5 + (sim.rng.next() - 0.5) * 2, v.y + 0.5 + (sim.rng.next() - 0.5) * 2, null, null);
+          if (!walkable(sim.world, Math.floor(s.x), Math.floor(s.y))) {
+            s.x = s.prevX = v.x + 0.5;
+            s.y = s.prevY = v.y + 0.5;
+          }
+          this.arm(s, v, ally.id, kind);
+          this.provision(s, v, war);
+          s.auxOf = ally.id;
+          levy.set(kind, (levy.get(kind) ?? 0) + 1);
+          levied++;
+          want--;
+          men++;
+        }
+        if (want <= 0) break;
+      }
+    }
+    if (men > 0) return { men, gold: 0 };
+    const gold = ally.treasury * D.aidGoldShare;
+    ally.treasury -= gold;
+    side.treasury += gold;
+    void foe;
+    return { men: 0, gold };
+  }
+
+  /** Towns that have called out their own arms: war:town -> when, and who led them. */
+  private townArmed = new Map<string, { tick: number; leaderId: number | null; told: boolean }>();
+
+  /**
+   * Any town of a nation at war, not only the one the enemy marches on, has its own arms to call on. When enemy
+   * soldiers come near and too few of its own stand to meet them, the town turns out its men with the spears,
+   * bows and armour from its own armoury, led by its hero or its governor (or the village elder's sons, if
+   * neither can fight). They stand at home to defend it, and go back to their trades once the danger is past.
+   */
+  private callTownArms(): void {
+    const sim = this.sim;
+    const L = CONFIG.lords;
+    const near = L.townArmsTiles;
+    for (const war of this.wars) {
+      if (war.over || war.raid && sim.tick < war.marchTick) continue;
+      for (const [civId, foeId] of [[war.attackerId, war.defenderId], [war.defenderId, war.attackerId]]) {
+        const foes = this.soldiers.filter((s) => s.civId === foeId && s.warId === war.id && s.hp > 0 && !s.routed && !s.disarmed && s.aboard === undefined && s.state !== 'return' && s.kind !== 'militia');
+        if (foes.length === 0) continue;
+        const own = this.soldiers.filter((s) => s.civId === civId && s.hp > 0 && !s.routed && s.aboard === undefined && s.state !== 'return');
+        for (const v of sim.villagesOf(civId)) {
+          const key = `${war.id}:${v.id}`;
+          let atk = 0;
+          for (const f of foes) if (Math.abs(f.x - v.x) < near && Math.abs(f.y - v.y) < near && Math.hypot(f.x - v.x - 0.5, f.y - v.y - 0.5) < near) atk++;
+          const was = this.townArmed.get(key);
+          // The danger has passed: the town's men go home, and whoever led them is honoured for it.
+          if (atk === 0) {
+            if (was && !was.told && sim.tick - was.tick >= 2) {
+              was.told = true;
+              const ld = was.leaderId !== null ? sim.characters.get(was.leaderId) : undefined;
+              for (const s of this.soldiers) if (s.townArms === v.id && s.civId === civId && s.hp > 0) s.state = 'return';
+              if (ld && ld.alive) {
+                sim.lords.honour(ld, L.townArmsRenown);
+                sim.emit({ kind: 'roadNews', tick: sim.tick, text: `The enemy turned away from ${v.name}, and ${ld.name} ${ld.family}, who had called its men to arms, was cheered in the square.` });
+              }
+            }
+            continue;
+          }
+          if (atk < 3 || (was && sim.tick - was.tick < 12)) continue;
+          let def = 0;
+          for (const s of own) if (Math.abs(s.x - v.x) < near && Math.abs(s.y - v.y) < near && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) < near) def++;
+          if (def >= atk * L.townArmsOutnumbered) continue;
+          let n = Math.min(Math.floor(v.population * L.townArmsShare), Math.ceil(atk * 1.5) - def, CONFIG.war.maxSoldiersInWorld - this.soldiers.length);
+          if (n < 3) continue;
+          const lead = sim.lords.leaderFor(v);
+          this.townArmed.set(key, { tick: sim.tick, leaderId: lead?.who.id ?? null, told: false });
+          const levy = new Map<TroopClass, number>();
+          let levied = 0;
+          for (const s of this.soldiers) if (s.homeId === v.id && !s.leader) {
+            levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
+            levied++;
+          }
+          let armed = 0;
+          const spot = () => {
+            const x = v.x + 0.5 + (sim.rng.next() - 0.5) * 1.6;
+            const y = v.y + 0.5 + (sim.rng.next() - 0.5) * 1.6;
+            return walkable(sim.world, Math.floor(x), Math.floor(y)) ? [x, y] : [v.x + 0.5, v.y + 0.5];
+          };
+          while (n-- > 0 && v.population > 4) {
+            const kind = this.armable(v, civId, levy, levied);
+            if (!kind) break;
+            v.population--;
+            const [x, y] = spot();
+            const s = this.spawn(war, civId, v, x, y, null, null);
+            this.arm(s, v, civId, kind);
+            this.provision(s, v, war);
+            s.state = 'guard';
+            s.goalId = v.id;
+            s.townArms = v.id;
+            levy.set(s.kind, (levy.get(s.kind) ?? 0) + 1);
+            levied++;
+            armed++;
+          }
+          if (armed === 0) continue;
+          if (lead) {
+            const [x, y] = spot();
+            const s = this.spawn(war, civId, v, x, y, 'hero', lead.who.id);
+            s.state = 'guard';
+            s.goalId = v.id;
+            s.townArms = v.id;
+          }
+          const who = lead ? `${lead.who.name} ${lead.who.family}, ${lead.role === 'hero' ? 'hero' : sim.lords.title(v)} of ${v.name},` : `The elders of ${v.name}`;
+          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${who} called the town to arms: ${armed} men turned out with ${v.name}'s own spears and bows to meet the enemy.` });
+        }
+      }
+    }
+  }
+
   /** Armed villagers struck in a fight may lose their nerve and run for home. */
   private shaken(s: Soldier): void {
     if (s.kind !== 'militia' || s.routed || s.hp <= 0) return;
@@ -2300,7 +2488,10 @@ export class WarSystem {
     this.updateNeeds();
     this.feedArmies();
     this.learn();
+    this.callTownArms();
+    this.betrayals();
     this.callMilitia();
+    this.reliefForTaken();
     this.foodRaids();
     this.rally();
     for (const war of this.wars) if (!war.over && !war.columns && this.sim.tick >= war.marchTick && !this.navy.planOf(war.id)) this.formColumns(war);
@@ -2679,6 +2870,16 @@ export class WarSystem {
         return;
       }
       this.marchTo(s, home);
+      return;
+    }
+
+    // A town's own men stand at home: they meet the enemy only when it comes to them.
+    if (s.townArms !== undefined) {
+      const d = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
+      if (d < 1.8) {
+        s.state = 'guard';
+        if (sim.rng.chance(0.15)) this.moveToward(s, goal.x + 0.5 + (sim.rng.next() - 0.5) * 3, goal.y + 0.5 + (sim.rng.next() - 0.5) * 3);
+      } else if (!this.march(s, goal) && d < 5) s.state = 'guard';
       return;
     }
 
@@ -3491,6 +3692,11 @@ export class WarSystem {
     return this.wars.some((w) => !w.over && w.targetId === v.id);
   }
 
+  /** Any army of a war is marching on or besieging this town: the main host, or a second army split off against it. */
+  underAttack(v: Village): boolean {
+    return this.wars.some((w) => !w.over && (w.targetId === v.id || (w.columns ?? []).some((c) => !c.done && c.goalId === v.id)));
+  }
+
   /** A blow pushes the soldier back a little and leaves them reeling. */
   private knockBack(s: Soldier, from: Soldier): void {
     const w = CONFIG.war;
@@ -3999,7 +4205,7 @@ export class WarSystem {
         continue;
       }
       // The village suffers while it is besieged.
-      const killed = Math.min(target.population - 1, Math.max(1, Math.round(attackers * w.siegeDeathsPerAttacker)));
+      const killed = Math.min(target.population - CONFIG.siege.starveFloor, Math.max(1, Math.round(attackers * w.siegeDeathsPerAttacker)));
       if (killed > 0) {
         target.population -= killed;
         target.deathsThisYear += killed;
@@ -4156,13 +4362,27 @@ export class WarSystem {
     // Its own rebel towns, taken back: brought home whole, never put to the sack.
     if (reclaim) return false;
     const capital = loser?.capitalId === v.id;
-    let score = K.far * far + K.rich * rich + K.broke * broke - K.big * big + (K.trait[trait] ?? 0) - (capital ? K.capital : 0) - (reclaim ? 10 : 0) - (terms ? K.terms : 0);
+    // A town full of workshops, halls and yards is worth far more kept than burned.
+    const works = sim.buildings.peek(v)?.built.size ?? 0;
+    const infra = works / (works + K.infraHalf);
+    // Can they hold it? Their host at hand against what the enemy can still bring to take it back. A town
+    // they expect to lose again soon is stripped of all it has instead.
+    const host = this.soldiers.filter((s) => s.civId === winner.id && s.hp > 0 && Math.hypot(s.x - v.x, s.y - v.y) < K.holdTiles).length;
+    let threat = 0;
+    if (loser) {
+      threat += this.soldiers.filter((s) => s.civId === loser.id && s.hp > 0 && !s.disarmed && Math.hypot(s.x - v.x, s.y - v.y) < K.threatTiles).length;
+      for (const o of sim.villagesOf(loser.id)) if (o.id !== v.id && Math.hypot(o.x - v.x, o.y - v.y) < K.threatTiles) threat += o.population * CONFIG.war.soldierShare;
+    }
+    const cantHold = host < threat * K.holdRatio ? 1 : 0;
+    // A young realm of a few towns wants land and people: it keeps what it takes.
+    const young = mine.length + 1 < K.youngTowns ? 1 : 0;
+    let score = K.far * far + K.rich * rich + K.broke * broke - K.big * big - K.infra * infra + (K.trait[trait] ?? 0) - (capital ? K.capital : 0) - (reclaim ? 10 : 0) - (terms ? K.terms : 0) + K.cantHold * cantHold - K.young * young;
     if (war.aim) score += war.aim === 'sack' ? K.aim : -K.aim;
     score += (sim.rng.next() - 0.5) * K.whim;
     return score > K.above;
   }
 
-  private capture(war: War, v: Village, terms?: string): void {
+  private capture(war: War, v: Village, terms?: string, turncoat?: Character): void {
     const sim = this.sim;
     const winner = sim.civ(war.attackerId);
     const loser = sim.civ(war.defenderId);
@@ -4184,7 +4404,7 @@ export class WarSystem {
     if (keep && !terms) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${winner.name} took ${v.name} and forbade its soldiers to sack it: the town was kept whole, its stores and workshops now the crown's.` });
     // A timber keep often goes up in flames with the town; the work on a new one is lost.
     // A town that gave itself up hands over its governor too: held for ransom, not cut down.
-    if (terms ?? war.yielded) {
+    if ((terms ?? war.yielded) && !turncoat) {
       const gov = sim.governors.seize(v);
       if (gov && !gov.captive) {
         sim.bandits.takePrisoner(winner.id, gov.id, loser.id, v.id);
@@ -4204,8 +4424,17 @@ export class WarSystem {
     v.color = winner.color;
     sim.loyalty.captured(v);
     sim.captured.set(v.id, sim.tick);
+    // A governor who sold the town keeps their post under the new master.
+    if (turncoat) {
+      sim.governors.transfer(v, winner.id);
+      sim.lords.turned(turncoat, winner);
+      sim.loyalty.bump(v, CONFIG.lords.turncoatStart / 2);
+    }
     sim.claimVersion++;
     sim.forts.refresh();
+    // A town kept whole is the crown's now, and its people the crown's subjects: the host shares out what it can
+    // spare from its packs, so a town starved into surrender does not die of hunger in the weeks after.
+    if (keep) this.feedTaken(v, winner.id, true);
     // Soldiers who called it home now belong to nowhere: send them to their nearest village.
     for (const s of this.soldiers) if (s.homeId === v.id && s.civId === loser.id) s.homeId = -1;
 
@@ -4228,6 +4457,65 @@ export class WarSystem {
       sim.emit({ kind: 'capitalMoved', tick: sim.tick, civName: loser.name, oldName: v.name, newName: remaining[0].name, chiefName: `${chief.name} ${chief.family}` });
     }
     if (!going) this.endWar(war, 'conquest');
+  }
+
+  /**
+   * A town taken and kept: its new masters see it fed. At once, the host near it hands over what it can spare from
+   * its packs; then for some months after, its new people's own towns send food on the roads when it runs short.
+   */
+  private feedTaken(v: Village, civId: number, atOnce: boolean): void {
+    const sim = this.sim;
+    const R = CONFIG.war.takenRelief;
+    const per = CONFIG.economy.foodEatenPerPerson / CONFIG.time.ticksPerYear;
+    const want = v.population * per * R.months - v.food;
+    if (want <= 0) return;
+    let got = 0;
+    if (atOnce) {
+      for (const s of this.soldiers) {
+        if (got >= want) break;
+        if (s.civId !== civId || s.hp <= 0 || s.leader || s.aboard !== undefined || Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) > R.hostTiles) continue;
+        const spare = Math.max(0, (s.food ?? 0) - R.keepMonths);
+        const give = Math.min(spare, (want - got) / per);
+        s.food = (s.food ?? 0) - give;
+        got += give * per;
+      }
+    }
+    // The nearest town of the new masters with food to spare sends a cart on the roads (some is eaten on the way).
+    if (got < want) {
+      let best: Village | undefined;
+      let bd = R.fromTiles;
+      for (const o of sim.villagesOf(civId)) {
+        if (o === v || this.navy.landOf(o) !== this.navy.landOf(v)) continue;
+        const d = Math.hypot(o.x - v.x, o.y - v.y);
+        if (d < bd && o.food > o.population * per * R.spareMonths) {
+          bd = d;
+          best = o;
+        }
+      }
+      if (best) {
+        const cost = 1 + bd / CONFIG.war.supply.trainCostPerTiles;
+        const n = Math.min((want - got), (best.food - best.population * per * R.spareMonths) / cost);
+        if (n > 0) {
+          best.food -= n * cost;
+          got += n;
+        }
+      }
+    }
+    if (got <= 0) return;
+    v.food += got;
+    if (atOnce && got >= v.population * per) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `The new masters of ${v.name} opened their stores to its hungry people.` });
+  }
+
+  /** Monthly: towns lately taken and kept are fed by their new people while they find their feet. */
+  private reliefForTaken(): void {
+    const sim = this.sim;
+    const R = CONFIG.war.takenRelief;
+    for (const [vid, t] of sim.captured) {
+      if (sim.tick - t > R.forMonths) continue;
+      const v = sim.village(vid);
+      if (!v || this.sacks.of(v)) continue;
+      this.feedTaken(v, v.civId, false);
+    }
   }
 
   /** A raid's sack is over: the war ends and the raiders march home. */
@@ -4495,6 +4783,9 @@ export class WarSystem {
     }
   }
 
+  /** When each nation's last war ended: it rests a few years before the next. */
+  private restFrom = new Map<number, number>();
+
   private endWar(war: War, result: string): void {
     const sim = this.sim;
     war.over = true;
@@ -4505,6 +4796,8 @@ export class WarSystem {
       war.sally = null;
     }
     this.peaceUntil.set(pairKey(war.attackerId, war.defenderId), sim.tick + CONFIG.war.peaceYears * CONFIG.time.ticksPerYear);
+    this.restFrom.set(war.attackerId, sim.tick);
+    this.restFrom.set(war.defenderId, sim.tick);
     // The winning side's generals learn the most from a war.
     const winner = result === 'conquest' || result === 'raided' ? war.attackerId : result === 'repelled' || result === 'attackerFell' ? war.defenderId : null;
     for (const s of this.soldiers) {
@@ -4515,8 +4808,10 @@ export class WarSystem {
     for (const s of this.soldiers) if (s.warId === war.id) {
       s.state = 'return';
       s.foeId = null;
-      if (!sim.village(s.homeId) || sim.village(s.homeId)!.civId !== s.civId) s.homeId = -1;
+      const hv = sim.village(s.homeId);
+      if (!hv || (hv.civId !== s.civId && hv.civId !== s.auxOf)) s.homeId = -1;
     }
+    sim.diplomacy.warEnded(war.attackerId, war.defenderId);
     sim.emit({
       kind: 'warEnded',
       tick: sim.tick,
@@ -4552,6 +4847,14 @@ export class WarSystem {
     for (const s of this.soldiers) {
       if (s.civId !== civId || s.hp <= 0) continue;
       if (s.aboard !== undefined) continue; // (gone down with their ships)
+      // An ally's soldiers have a home of their own to go back to.
+      if (s.auxOf !== undefined && sim.civ(s.auxOf)?.alive && sim.village(s.homeId)?.civId === s.auxOf) {
+        s.civId = s.auxOf;
+        s.auxOf = undefined;
+        s.state = 'return';
+        s.foeId = null;
+        continue;
+      }
       const foe = foes.find((o) => Math.abs(o.x - s.x) < near && Math.abs(o.y - s.y) < near && Math.hypot(o.x - s.x, o.y - s.y) < near);
       if (foe) {
         cut++;

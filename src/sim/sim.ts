@@ -29,6 +29,8 @@ import { NotableSystem } from './notables';
 import { Planner } from './planner';
 import { SeasonSystem } from './seasons';
 import { GovernorSystem } from './governors';
+import { LordSystem } from './lords';
+import { DiplomacySystem } from './diplomacy';
 import { BuildingSystem } from './buildings';
 import { SpySystem } from './spies';
 import { UnrestSystem } from './unrest';
@@ -73,6 +75,10 @@ export interface Character {
   captive?: boolean;
   /** A governor's favour with the crown, won by royal visits: adds to the town's loyalty. */
   favour?: number;
+  /** Lords, heroes and heirs: how much they want, 0 to 1. */
+  ambition?: number;
+  /** Rulers: the name their deeds have earned them (the Faithful, the Treacherous...). */
+  epithet?: string;
 }
 
 export interface Band {
@@ -343,6 +349,8 @@ export class Sim {
   readonly animals: AnimalSystem;
   readonly tech: TechSystem;
   readonly governors: GovernorSystem;
+  readonly lords: LordSystem;
+  readonly diplomacy: DiplomacySystem;
   readonly loyalty: LoyaltySystem;
   readonly buildings: BuildingSystem;
   /** Per tile: the tick a drought there ends (0 = no drought). */
@@ -495,6 +503,8 @@ export class Sim {
     this.animals = new AnimalSystem(this, seed);
     this.tech = new TechSystem(this, seed);
     this.governors = new GovernorSystem(this);
+    this.lords = new LordSystem(this);
+    this.diplomacy = new DiplomacySystem(this);
     this.loyalty = new LoyaltySystem(this);
     this.buildings = new BuildingSystem(this);
     this.fire = new FireSystem(this);
@@ -633,6 +643,8 @@ export class Sim {
       for (const v of this.villages) v.deathsThisYear = 0;
       this.yearlyCharacters();
       this.governors.yearly();
+      this.lords.yearly();
+      this.diplomacy.yearly();
       this.loyalty.yearly();
       this.unrest.yearly();
       this.strongholds.yearly();
@@ -837,7 +849,8 @@ export class Sim {
       // Past what even crammed huts can hold, the homeless go whatever their mood.
       // (A newly founded village is still putting up its first huts: its people wait for them.)
       // (With no timber they put up mud huts instead, slowly, but they still stay and build.)
-      const settling = this.tick - v.foundedTick < m.settleYears * CONFIG.time.ticksPerYear;
+      // (Nor do the people of a town lately taken: they patch up what the war left and wait to see.)
+      const settling = this.tick - v.foundedTick < m.settleYears * CONFIG.time.ticksPerYear || this.tick - (this.captured.get(v.id) ?? -1e9) < CONFIG.ruins.takenGraceYears * CONFIG.time.ticksPerYear;
       const homeless = settling ? 0 : Math.max(0, v.population - Math.floor(room * (1 + m.crowdMax)));
       // (Even a hamlet's homeless go: with no timber to mend its roofs, nobody can stay.)
       if (v.population <= room || (homeless === 0 && (v.population < 20 || v.mood >= m.leaveBelowMood))) continue;
@@ -964,7 +977,7 @@ export class Sim {
     if (v.mood < h.stoneHouseMinMood || v.alarm > 0.2) return;
     if (this.planner.free(v, 'stone', 'works') < h.stoneHouseStone + h.stoneHouseReserve || this.planner.free(v, 'wood', 'works') < h.stoneHouseWood) return;
     // A new start needs room in the builders' yard.
-    if (!(v.stoneWork ?? 0) && !this.buildings.mayStart(v, 'works')) return;
+    if (this.forts.locked(v) || (!(v.stoneWork ?? 0) && !this.buildings.mayStart(v, 'works'))) return;
     v.stoneWork = (v.stoneWork ?? 0) + hands;
     if (v.stoneWork < h.stoneHouseWork) return;
     v.stoneWork = 0;
@@ -1196,7 +1209,7 @@ export class Sim {
   private buildKeep(v: Village): void {
     const K = CONFIG.keep;
     const civ = this.civ(v.civId);
-    if (!civ || civ.capitalId !== v.id || v.keepLevel >= 2 || v.alarm > 0.3) return;
+    if (!civ || civ.capitalId !== v.id || v.keepLevel >= 2 || v.alarm > 0.3 || this.forts.locked(v)) return;
     const stone = v.keepLevel === 1;
     if (stone ? v.huts < K.stoneHuts || !this.tech.knows(v.civId, 'castles') : v.huts < K.woodHuts) return;
     // The materials are gathered before work starts.
@@ -1208,7 +1221,7 @@ export class Sim {
         v.store.iron -= K.iron;
       } else v.store.wood -= K.wood;
     }
-    v.keepWork += Math.max(1, v.population * K.builderShare);
+    v.keepWork += Math.max(1, Math.min(CONFIG.buildings.crewPerJob, v.population * K.builderShare));
     if (v.keepWork < (stone ? K.stoneWork : K.woodWork)) return;
     v.keepWork = 0;
     v.keepLevel++;
@@ -1252,12 +1265,15 @@ export class Sim {
     if (v.food < 0) {
       const unfed = Math.min(v.population, (-v.food / e.foodEatenPerPerson) * months);
       // An almshouse feeds some of the poorest through the worst of it.
-      const deaths = Math.min(v.population, Math.max(1, Math.round((unfed * e.famineDeathShare * (1 - CONFIG.works.hospitalFamine * this.buildings.gain(v, 'hospital'))) / months)));
+      let deaths = Math.min(v.population, Math.max(1, Math.round((unfed * e.famineDeathShare * (1 - CONFIG.works.hospitalFamine * this.buildings.gain(v, 'hospital'))) / months)));
+      // A besieged town eats its horses, its dogs and the rats before the last of it starve: it gives itself up
+      // to the besiegers (or is relieved) before hunger empties it.
+      if (this.war.underAttack(v)) deaths = Math.min(deaths, Math.max(0, Math.floor(v.population) - CONFIG.siege.starveFloor));
       v.population -= deaths;
       v.deathsThisYear += deaths;
       v.food = 0;
       v.famished = true;
-      this.emit({ kind: 'famine', tick: this.tick, villageId: v.id, villageName: v.name, deaths });
+      if (deaths > 0) this.emit({ kind: 'famine', tick: this.tick, villageId: v.id, villageName: v.name, deaths });
     }
 
     // Growth: only with food to spare and room in the huts.
@@ -1301,7 +1317,7 @@ export class Sim {
     const wantsHouse = lotsLeft > 0 && (crowded || (nearlyFull && v.surplus > 0 && v.food > 0));
     this.buildings.of(v).wantsHouse = wantsHouse;
     // A new house waits for room in the builders' yard (one already going up carries on).
-    if (wantsHouse && v.buildProgress <= 0 && !this.buildings.mayStart(v, 'house')) {
+    if (wantsHouse && (this.forts.locked(v) || (v.buildProgress <= 0 && !this.buildings.mayStart(v, 'house')))) {
       // Nothing to do on houses this month.
     } else if (wantsHouse) {
       v.stoneWork = 0; // a house to build: a half-done stone rebuild waits
@@ -1423,6 +1439,7 @@ export class Sim {
     this.trade.forgetVillage(v.id);
     this.animals.forgetVillage(v.id);
     this.governors.forgetVillage(v.id);
+    this.lords.forgetVillage(v.id);
     this.loyalty.forgetVillage(v.id);
     this.unrest.forgetVillage(v.id);
     this.buildings.forgetVillage(v.id);
@@ -1802,7 +1819,9 @@ export class Sim {
       v.hardYears = hard ? (v.hardYears ?? 0) + 1 : 0;
       // A hamlet that has stayed tiny for a generation gives up and joins a town of its own people nearby.
       v.smallYears = v.population < R.hamletBelow ? (v.smallYears ?? 0) + 1 : 0;
-      if (v.smallYears >= R.hamletYears && !this.war.besieged(v) && this.civ(v.civId)?.capitalId !== v.id && this.mergeHamlet(v)) continue;
+      if (v.smallYears >= R.hamletYears && !this.war.besieged(v) && this.tick - (this.captured.get(v.id) ?? -1e9) >= R.takenGraceYears * CONFIG.time.ticksPerYear && this.civ(v.civId)?.capitalId !== v.id && this.mergeHamlet(v)) continue;
+      // A town lately taken is given time to find its feet under its new masters before anyone gives up on it.
+      if (this.tick - (this.captured.get(v.id) ?? -1e9) < R.takenGraceYears * CONFIG.time.ticksPerYear) v.hardYears = 0;
       if (v.hardYears < R.dwindleAfterYears || this.war.besieged(v)) continue;
       const civ = this.civ(v.civId);
       if (!civ) continue;

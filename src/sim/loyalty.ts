@@ -40,7 +40,8 @@ export class LoyaltySystem {
     const l = this.of(v);
     const c = CONFIG.loyalty;
     // A restless town holds back some of what it would give.
-    const calm = this.sim.unrest.calmShare(v);
+    // And a lord who resents the crown holds back what they can.
+    const calm = this.sim.unrest.calmShare(v) * this.sim.lords.willing(v);
     if (l >= c.fullFrom) return calm;
     if (l <= c.refuseBelow) return 0;
     return ((l - c.refuseBelow) / (c.fullFrom - c.refuseBelow)) * calm;
@@ -113,6 +114,13 @@ export class LoyaltySystem {
     if ((v.royalVisit ?? -1) > sim.tick) {
       t += CONFIG.royals.visitLoyalty * 0.5;
       reasons.push('a royal visit');
+    }
+    // What the governor thinks of the crown spreads to the town they run.
+    if (gov && gov.alive) {
+      const r = (sim.lords.regard(v) - 50) * CONFIG.lords.perRegard;
+      t += r;
+      if (r >= 4) reasons.push('a governor devoted to the crown');
+      else if (r <= -4) reasons.push('a governor at odds with the crown');
     }
     if (gov?.favour) {
       t += gov.favour;
@@ -199,13 +207,29 @@ export class LoyaltySystem {
   succession(civ: Civ, successor: Character, rivals: Character[]): void {
     const sim = this.sim;
     const c = CONFIG.loyalty;
-    const rival = rivals.filter((r) => r.alive).sort((a, b) => (b.renown ?? 0) - (a.renown ?? 0))[0];
-    if (!rival || (rival.renown ?? 0) < (successor.renown ?? 0) + c.claimRenownLead) return;
-    // The villages least loyal to the crown back the claimant, up to half the kingdom.
+    const L = CONFIG.lords;
+    // Each lord sides with the contender they think better of. A rival claims the throne if they are far more
+    // famous than the new ruler, or if they are ambitious and enough of the kingdom's lords stand behind them.
     const villages = sim.villagesOf(civ.id).filter((v) => v.id !== civ.capitalId && !sim.war.yielded(v));
-    const backers = villages.filter((v) => this.of(v) < c.backClaimantBelow + (rival.renown ?? 0) * c.backPerRenown).sort((a, b) => this.of(a) - this.of(b));
-    const take = backers.slice(0, Math.floor((villages.length + 1) / 2));
-    if (take.length === 0) return;
+    const people = sim.villagesOf(civ.id).reduce((n, v) => n + v.population, 0);
+    let rival: Character | undefined;
+    let take: Village[] = [];
+    let best = -1;
+    for (const r of rivals) {
+      if (!r.alive || r.captive) continue;
+      const backers = sim.lords.backers(successor, r, villages);
+      if (backers.length === 0) continue;
+      const share = sim.lords.support(backers) / Math.max(1, people);
+      const famous = (r.renown ?? 0) >= (successor.renown ?? 0) + c.claimRenownLead;
+      const rallied = sim.lords.ambition(r) >= L.claimAmbition && share >= L.claimSupport;
+      if (!famous && !rallied) continue;
+      if (share > best) {
+        best = share;
+        rival = r;
+        take = backers;
+      }
+    }
+    if (!rival || take.length === 0) return;
     civ.heirIds = civ.heirIds.filter((id) => id !== rival.id);
     // The biggest backer becomes the claimant's seat; the rest go with it.
     take.sort((a, b) => b.population - a.population || a.id - b.id);
@@ -218,6 +242,8 @@ export class LoyaltySystem {
       this.brink.delete(v.id);
     }
     sim.emit({ kind: 'civilWar', tick: sim.tick, oldCiv: civ.name, newCiv: rebel.name, king: snap(successor), claimant: snap(rival), seat: take[0].name, villages: take.length });
+    const lords = take.map((v) => ({ v, p: sim.governors.person(v) })).filter((x) => x.p && x.p.alive).slice(0, 3);
+    if (lords.length > 0) sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${lords.map((x) => `${x.p!.name} ${x.p!.family} of ${x.v.name}`).join(', ')} declared for ${rival.name} ${rival.family} and contended for the throne against ${successor.name}.` });
     sim.war.declareWar(rebel, civ, 'civil war', null);
   }
 

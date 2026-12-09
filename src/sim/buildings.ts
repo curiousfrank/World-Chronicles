@@ -309,6 +309,11 @@ export class BuildingSystem {
     return this.need(v, cat);
   }
 
+  /** The builders on one job: a crew from the yard (fewer in a small town that hasn't the hands). */
+  crew(v: Village): number {
+    return Math.max(1, Math.min(CONFIG.buildings.crewPerJob, v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks));
+  }
+
   /** Size of the builders' yard: how many works can go up at once. */
   yardLevel(v: Village): number {
     return Math.max(1, this.level(v, 'builders'));
@@ -327,6 +332,8 @@ export class BuildingSystem {
    * (homeless families first, and walls first in a town that feels threatened).
    */
   mayStart(v: Village, kind: 'house' | 'works'): boolean {
+    // Nobody builds with an enemy army at the walls or in the streets.
+    if (this.sim.forts.locked(v)) return false;
     const w = this.of(v);
     const free = this.yardLevel(v) - this.occupied(v);
     // Families badly crowded in come first: the builders set other works aside to raise a house.
@@ -481,7 +488,10 @@ export class BuildingSystem {
   private work(v: Village, w: Works, p: Project): void {
     // Set aside while the builders raise a house for the homeless.
     if (v.buildProgress > 0 && this.occupied(v) > this.yardLevel(v)) return;
-    p.progress += v.population * CONFIG.huts.builderShare * CONFIG.buildings.builderShareOnWorks * (1 - v.alarm) * this.sim.notables.buildGain(v);
+    // Downed tools while an enemy army is at the walls or in the streets.
+    if (this.sim.forts.locked(v)) return;
+    // One crew of builders to each place in the yard: a bigger town doesn't put more hands on one job.
+    p.progress += this.crew(v) * (1 - v.alarm) * this.sim.notables.buildGain(v);
     const t = buildingType(p.id);
     if (p.progress < this.workAt(t.id, p.level)) return;
     w.projects = w.projects.filter((o) => o !== p);

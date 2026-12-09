@@ -148,11 +148,16 @@ export class FortSystem {
     for (const fort of this.forts.values()) {
       const towns = fort.villageIds.map((id) => sim.village(id)).filter((v): v is Village => !!v);
       if (towns.length === 0) continue;
-      if (towns.some((v) => sim.war.besieged(v) || v.alarm > 0.3)) continue;
+      // No wall work at all while a town is besieged, being sacked, alarmed, or has any enemy soldier in or near it
+      // (a second army's siege counts as much as the main one's; so do looters in the streets).
+      if (towns.some((v) => this.locked(v) || v.alarm > 0.3)) continue;
+      if (this.foesNear(fort.civId, towns, f.buildSafeTiles).length > 0) continue;
       const lastHit = Math.max(-1e9, ...fort.tiles.map((t) => t.hitTick ?? -1e9));
       const people = towns.reduce((n, v) => n + v.population, 0);
       const stone = fort.level === 2;
-      let work = people * f.wallBuilderShare * (stone ? f.stoneHpPerBuilder : f.palisadeHpPerBuilder);
+      // The walls take one place in the builders' yard: one crew, however big the town.
+      const crew = Math.min(people * f.wallBuilderShare, CONFIG.buildings.crewPerJob);
+      let work = crew * (stone ? f.stoneHpPerBuilder : f.palisadeHpPerBuilder);
       const store = [...towns].sort((a, b) => b.population - a.population)[0].store;
       const good = stone ? 'stone' : 'wood';
       const perHp = (stone ? f.stoneWallPerTile : f.palisadeWoodPerTile) / (stone ? f.stoneHp : f.palisadeHp);
@@ -330,7 +335,7 @@ export class FortSystem {
       // (Paying for stone walls and a keep in the same year needs stone for both.)
       // The keep is the crown's own work now (Sim.buildKeep); walls no longer build one.
       const keep = !!old?.keep;
-      const besieged = sim.war.besieged(v);
+      const besieged = this.locked(v);
       // Moving out, the town may keep its old wall standing as an inner wall: a second line to fall back on.
       // Then the new outer wall is built whole, not from the old one's timber and stone.
       let inner = old?.inner;
@@ -350,7 +355,7 @@ export class FortSystem {
         continue;
       }
       if (old && old.level >= level && old.ring === ring && old.houses === houses && old.towers === towers && old.keep === keep && old.inner === inner) continue;
-      if (besieged && old) continue; // no building works under siege
+      if (besieged) continue; // no building works under siege, or with enemies about
       const now: TownWorks = {
         level: old ? (Math.max(old.level, level) as WallLevel) : level,
         towers: towers || !!old?.towers,
@@ -384,6 +389,13 @@ export class FortSystem {
       }
     }
     if (changed) this.rebuild();
+  }
+
+  /** A town with an enemy army at its walls or in its streets: no building of any kind goes on. */
+  locked(v: Village): boolean {
+    const sim = this.sim;
+    if (sim.war.besieged(v) || sim.war.underAttack(v) || sim.war.sacks.of(v)) return true;
+    return this.foesNear(v.civId, [v], CONFIG.forts.buildSafeTiles).length > 0;
   }
 
   /** A town changed hands: walls are redrawn for both nations. */
@@ -459,6 +471,8 @@ export class FortSystem {
     this.byTile.clear();
 
     const civIds = [...new Set(sim.villages.filter((v) => this.works.has(v.id)).map((v) => v.civId))].sort((a, b) => a - b);
+    // A nation with a town under attack lays no new footings while it lasts (a redrawn line shows the gap).
+    const lockedTowns = new Set(sim.villages.filter((v) => this.works.has(v.id) && this.locked(v)).map((v) => v.civId));
     for (const civId of civIds) {
       const members = sim.villages.filter((v) => v.civId === civId && this.works.has(v.id));
       // Inside the walls: the square and every house, with a little room round them,
@@ -639,7 +653,7 @@ export class FortSystem {
                 x, y, corner, alongZ, inX, inY, gate, tower,
                 // A new stretch starts as a footing and is raised over the months; stone replacing
                 // a palisade keeps what stands until the masons build it up.
-                hp: old ? Math.min(old.hp, max) : max * f.footingShare,
+                hp: old ? Math.min(old.hp, max) : lockedTowns.has(civId) ? 0 : max * f.footingShare,
                 maxHp: max,
                 rising: old ? old.rising || old.maxHp < max : true,
                 hitTick: old?.hitTick,

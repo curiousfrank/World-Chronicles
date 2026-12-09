@@ -53,7 +53,7 @@ const MAJOR = new Set([
   'uprising', 'villageRevolted', 'civilWar', 'fleetSailed', 'seaBattle',
 ]);
 /** Road and outlaw news worth keeping: thrones, disasters, ages, conquests. */
-const MAJOR_NEWS = /entered the .* Age|Not content with|slain|taken prisoner|carried off to be ransomed|put them to death|contended for the throne|no heir or hero|first of a new line|true realm|empty ruins of|turned pirate|burned the outlaws' camp|rains failed|were drowned|launched the first warship|the last (soul|\d+ people) of/;
+const MAJOR_NEWS = /entered the .* Age|Not content with|slain|taken prisoner|carried off to be ransomed|put them to death|contended for the throne|no heir or hero|first of a new line|true realm|empty ruins of|turned pirate|burned the outlaws' camp|rains failed|were drowned|launched the first warship|the last (soul|\d+ people) of|gates were opened to the army|thrown in chains on suspicion|put to death for treason|refused .*'s call to arms|declared for .* and contended|recalled them from|warned in time and called|swore an alliance|broke (their|his|her) alliance|brokered a peace|came to the aid of|refused to honour/;
 
 function isMajor(kind: string, text: string): boolean {
   if (MAJOR.has(kind)) return true;
@@ -522,10 +522,12 @@ const WAR_CAUSE: Record<string, (e: Ev<'warDeclared'>) => string> = {
   spied: (e) => `Told by spies that ${e.target} was weakly held, ${full(e.attackerChief)} of ${e.attacker} `,
   plunder: (e) => `Told by spies of the riches of ${e.target} and how few guarded them, ${full(e.attackerChief)} of ${e.attacker} `,
   outlaws: (e) => `Sick of the cutthroats of ${e.defender} on the roads, ${full(e.attackerChief)} of ${e.attacker} `,
+  treachery: (e) => `Breaking faith with an old ally, ${full(e.attackerChief)} of ${e.attacker} `,
+  alliance: (e) => `Bound by an alliance, ${full(e.attackerChief)} of ${e.attacker} `,
 };
 
 const WAR_DECLARED: Template<Ev<'warDeclared'>>[] = [
-  (e) => `${WAR_CAUSE[e.cause](e)}${e.cause === 'cruel' || e.cause === 'brave' ? `led ${e.attacker}` : 'took'} to war against ${e.defender}. The spears were turned on ${e.target}.`,
+  (e) => `${(WAR_CAUSE[e.cause] ?? WAR_CAUSE.rivalry)(e)}${e.cause === 'cruel' || e.cause === 'brave' ? `led ${e.attacker}` : 'took'} to war against ${e.defender}. The spears were turned on ${e.target}.`,
   (e) => `War! ${e.attacker} marched on ${e.defender}${e.cause === 'hungry' ? ', driven by hunger' : e.cause === 'cruel' ? `, on the orders of ${titled(e.attackerChief)}` : ''}. ${full(e.defenderChief)} called the people of ${e.defender} to arms.`,
   (e) => `${titled(e.attackerChief)} of ${e.attacker} declared war on ${e.defender}${e.cause === 'hungry' ? ', for their land was not enough to feed them' : ''}, and sent warriors toward ${e.target}.`,
 ];
