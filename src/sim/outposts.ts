@@ -172,8 +172,9 @@ export class OutpostSystem {
         continue;
       }
       // Enemy soldiers who find a camp burn it (a walled one holds out a while).
-      const foe = sim.war.enemyOf(p.civId);
-      const raiders = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - p.x - 0.5, s.y - p.y - 0.5) < o.raidTiles).length;
+      const raiderList = sim.war.soldiers.filter((s) => sim.war.isFoe(p.civId, s.civId) && s.hp > 0 && Math.hypot(s.x - p.x - 0.5, s.y - p.y - 0.5) < o.raidTiles);
+      const foe = raiderList[0]?.civId ?? null;
+      const raiders = raiderList.filter((s) => s.hp > 0 && Math.hypot(s.x - p.x - 0.5, s.y - p.y - 0.5) < o.raidTiles).length;
       if (raiders > 0) {
         p.siege += raiders;
         if (!p.walled || p.siege >= o.walledHolds) {

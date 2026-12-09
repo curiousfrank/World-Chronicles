@@ -151,9 +151,8 @@ export class LeaverSystem {
   private caught(p: Leavers): boolean {
     const sim = this.sim;
     const L = CONFIG.leavers;
-    const foe = sim.war.enemyOf(p.civId);
-    if (foe === null) return false;
-    let s = sim.war.soldiers.find((q) => q.civId === foe && q.hp > 0 && !q.routed && Math.hypot(q.x - p.x, q.y - p.y) <= L.catchTiles);
+    if (sim.war.enemiesOf(p.civId).length === 0) return false;
+    let s = sim.war.soldiers.find((q) => sim.war.isFoe(p.civId, q.civId) && q.hp > 0 && !q.routed && Math.hypot(q.x - p.x, q.y - p.y) <= L.catchTiles);
     // Slipping out of a besieged town, they must cross the besiegers' lines: the patrols walking them
     // may spot them, the more likely the more men there are along the ring.
     const from = sim.village(p.fromId);
@@ -162,12 +161,13 @@ export class LeaverSystem {
       const d = Math.hypot(p.x - from.x - 0.5, p.y - from.y - 0.5);
       if (ring && d >= ring.r - L.lineBand) {
         p.pastLines = true;
-        const watch = sim.war.soldiers.filter((q) => q.civId === foe && q.hp > 0 && !q.routed && Math.abs(Math.hypot(q.x - from.x - 0.5, q.y - from.y - 0.5) - ring.r) <= L.lineBand + 2);
+        const watch = sim.war.soldiers.filter((q) => sim.war.isFoe(p.civId, q.civId) && q.hp > 0 && !q.routed && Math.abs(Math.hypot(q.x - from.x - 0.5, q.y - from.y - 0.5) - ring.r) <= L.lineBand + 2);
         const chance = Math.min(L.lineCatchMax, (watch.length * L.lineWatchTiles) / (2 * Math.PI * ring.r));
         if (watch.length > 0 && sim.rng.chance(chance)) s = watch.reduce((a, b) => (Math.hypot(b.x - p.x, b.y - p.y) < Math.hypot(a.x - p.x, a.y - p.y) ? b : a));
       }
     }
     if (!s) return false;
+    const foe = s.civId;
     p.gone = true;
     const killed = Math.max(1, Math.round(p.people * L.killedShare));
     const home = sim.village(s.homeId) ?? sim.villagesOf(foe)[0];
@@ -221,7 +221,7 @@ export class LeaverSystem {
     let best: Leavers | null = null;
     let bd = CONFIG.leavers.chaseTiles;
     for (const p of this.parties) {
-      if (this.sim.war.enemyOf(p.civId) !== s.civId) continue;
+      if (!this.sim.war.isFoe(p.civId, s.civId)) continue;
       const d = Math.hypot(p.x - s.x, p.y - s.y);
       if (d < bd) {
         bd = d;

@@ -460,7 +460,7 @@ export class TradeSystem {
   /** Same people, or two peoples at peace whose borders have met. */
   canTrade(a: Village, b: Village): boolean {
     if (a.civId === b.civId) return true;
-    if (this.sim.war.enemyOf(a.civId) === b.civId) return false;
+    if (this.sim.war.isFoe(a.civId, b.civId)) return false;
     // Nobody deals with a town of outlaws until it has made something of its name.
     const O = CONFIG.outlaws;
     // Nor with rebels, until other rulers recognise them.
@@ -616,9 +616,8 @@ export class TradeSystem {
     const sight = CONFIG.trade.fleeSightTiles;
     for (const c of this.caravans) {
       if (c.leg === 'home') continue;
-      const enemy = this.sim.war.enemyOf(c.civId);
-      if (enemy === null) continue;
-      const seen = this.sim.war.soldiers.some((s) => s.civId === enemy && s.hp > 0 && !s.routed && Math.abs(s.x - c.x) < sight && Math.abs(s.y - c.y) < sight);
+      if (this.sim.war.enemiesOf(c.civId).length === 0) continue;
+      const seen = this.sim.war.soldiers.some((s) => this.sim.war.isFoe(c.civId, s.civId) && s.hp > 0 && !s.routed && Math.abs(s.x - c.x) < sight && Math.abs(s.y - c.y) < sight);
       if (seen) this.turnBack(c);
     }
   }
@@ -629,11 +628,10 @@ export class TradeSystem {
     const reach = CONFIG.trade.robReachTiles;
     const robbed: Caravan[] = [];
     for (const c of this.caravans) {
-      const enemy = this.sim.war.enemyOf(c.civId);
-      if (enemy === null) continue;
-      const thief = this.sim.war.soldiers.find((s) => s.civId === enemy && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
+      if (this.sim.war.enemiesOf(c.civId).length === 0) continue;
+      const thief = this.sim.war.soldiers.find((s) => this.sim.war.isFoe(c.civId, s.civId) && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
       if (!thief) continue;
-      if (this.fendOff(c, this.sim.civ(enemy)?.name ?? 'the enemy')) continue;
+      if (this.fendOff(c, this.sim.civ(thief.civId)?.name ?? 'the enemy')) continue;
       this.lost(c);
       robbed.push(c);
       const home = this.sim.village(thief.homeId);
@@ -643,6 +641,7 @@ export class TradeSystem {
         if (c.horse) home.store.horses += 1;
       }
       const victim = this.sim.civ(c.civId);
+      const enemy = thief.civId;
       const robber = this.sim.civ(enemy);
       // The Chronicle hears of it now and then, not every time.
       const key = pairKey(c.civId, enemy);
@@ -668,9 +667,8 @@ export class TradeSystem {
       if (c.kind !== 'trade' || c.leg !== 'out') continue;
       const to = sim.village(c.toId);
       if (!to || !sim.war.besieged(to)) continue;
-      const war = sim.war.warOf(to.civId);
-      if (!war) continue;
-      const guard = sim.war.soldiers.find((s) => s.civId === war.attackerId && s.hp > 0 && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
+      if (sim.war.enemiesOf(to.civId).length === 0) continue;
+      const guard = sim.war.soldiers.find((s) => sim.war.isFoe(to.civId, s.civId) && s.hp > 0 && Math.abs(s.x - c.x) < reach && Math.abs(s.y - c.y) < reach);
       if (!guard) continue;
       // Turn round where they stand and go home.
       this.turnBack(c);
@@ -678,7 +676,7 @@ export class TradeSystem {
       const last = this.lastRobTold.get(key) ?? -Infinity;
       if (sim.tick - last >= 24) {
         this.lastRobTold.set(key, sim.tick);
-        sim.emit({ kind: 'traderTurnedBack', tick: sim.tick, villageName: to.name, besieger: sim.civ(war.attackerId)?.name ?? '?' });
+        sim.emit({ kind: 'traderTurnedBack', tick: sim.tick, villageName: to.name, besieger: sim.civ(guard.civId)?.name ?? '?' });
       }
     }
   }

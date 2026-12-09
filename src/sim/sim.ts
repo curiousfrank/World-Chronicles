@@ -1073,12 +1073,12 @@ export class Sim {
 
   /** Enemy warships lying off a town's harbour keep its boats in: unless its own warships are there to meet them. */
   blockaded(v: Village): boolean {
-    const foe = this.war.enemyOf(v.civId);
-    if (foe === null) return false;
+    const foes = this.war.enemiesOf(v.civId);
+    if (foes.length === 0) return false;
     const R = CONFIG.sea.blockadeTiles;
     // Enemy warships close by, more of them than the town's own: its boats stay in, and its ships can't get out.
     const near = (civ: number) => this.war.navy.ships.filter((s) => s.civId === civ && s.kind === 'warship' && Math.abs(s.x - v.x) < R && Math.abs(s.y - v.y) < R).length;
-    const theirs = near(foe);
+    const theirs = foes.reduce((n, f) => n + near(f), 0);
     return theirs > 0 && theirs > near(v.civId);
   }
 

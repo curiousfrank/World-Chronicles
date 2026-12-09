@@ -734,8 +734,7 @@ export class NavySystem {
       const near = sim.villagesOf(other.id).some((o) => sim.knowsOf(civId, o) && coast.some((c) => Math.hypot(c.x - o.x, c.y - o.y) < F.threatTiles));
       if (near) threat = Math.max(threat, theirs);
     }
-    const foe = sim.war.enemyOf(civId);
-    const war = foe !== null && sim.villagesOf(foe).some((v) => this.harbour(v)) ? F.warExtra : 0;
+    const war = sim.war.enemiesOf(civId).some((foe) => sim.villagesOf(foe).some((v) => this.harbour(v))) ? F.warExtra : 0;
     // Some peoples look to the sea more than others.
     const taste = F.tasteMin + (((civId * 2654435761) >>> 0) % 1000) / 1000 * (F.tasteMax - F.tasteMin);
     return Math.min(F.max, Math.round((F.base + coast.length * F.perCoastTown + threat * F.matchShare + war) * taste));
@@ -1277,14 +1276,13 @@ export class NavySystem {
     if (ship.task === 'raid' && ship.raid?.landed) return false;
     if (ship.task !== 'moored') return true;
     const n = CONFIG.navy;
-    const enemy = this.sim.war.enemyOf(ship.civId);
     let ours = 0;
     let theirs = 0;
     for (const o of this.ships) {
       if (o.kind !== 'warship' || o.hp <= 0) continue;
       const d = Math.hypot(o.x - ship.x, o.y - ship.y);
       if (o.civId === ship.civId && d < 6) ours++;
-      else if (o.civId === enemy && d < n.sightTiles + 4) theirs++;
+      else if (this.sim.war.isFoe(ship.civId, o.civId) && d < n.sightTiles + 4) theirs++;
     }
     return ours > theirs;
   }
@@ -1363,11 +1361,10 @@ export class NavySystem {
     if (this.ships.length === 0) return;
     this.shore = [];
     for (const v of sim.villages) {
-      const foe = sim.war.enemyOf(v.civId);
-      if (foe === null) continue;
+      if (sim.war.enemiesOf(v.civId).length === 0) continue;
       const h = this.harbour(v);
       if (!h) continue;
-      const targets = this.ships.filter((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - h.x - 0.5, s.y - h.y - 0.5) <= n.harbourBowTiles);
+      const targets = this.ships.filter((s) => sim.war.isFoe(v.civId, s.civId) && s.hp > 0 && Math.hypot(s.x - h.x - 0.5, s.y - h.y - 0.5) <= n.harbourBowTiles);
       if (targets.length === 0) continue;
       const archers = this.harbourArchers(v);
       if (archers === 0) continue;
@@ -1473,7 +1470,7 @@ export class NavySystem {
       // The enemy's soldiers who catch them fight them.
       for (const s of sim.war.soldiers) {
         if (r.men <= 0) break;
-        if (s.civId === r.civId || s.hp <= 0 || s.aboard !== undefined || sim.war.enemyOf(s.civId) !== r.civId) continue;
+        if (s.civId === r.civId || s.hp <= 0 || s.aboard !== undefined || !sim.war.isFoe(s.civId, r.civId)) continue;
         if (Math.abs(s.x - r.x) > 1.4 || Math.abs(s.y - r.y) > 1.4) continue;
         if (sim.rng.chance(0.35)) r.men--;
         if (sim.rng.chance(0.25)) s.hp -= 3;
@@ -1561,12 +1558,11 @@ export class NavySystem {
   }
 
   private nearestFoe(ship: Ship, range: number): Ship | null {
-    const enemy = this.sim.war.enemyOf(ship.civId);
-    if (enemy === null) return null;
+    if (this.sim.war.enemiesOf(ship.civId).length === 0) return null;
     let best: Ship | null = null;
     let bestD = range;
     for (const o of this.ships) {
-      if (o.hp <= 0 || o.civId !== enemy) continue;
+      if (o.hp <= 0 || !this.sim.war.isFoe(ship.civId, o.civId)) continue;
       // Ships lying in a defended harbour are left alone, unless sent in after them.
       if (o.task === 'moored' && !ship.assault && ship.task !== 'moored' && this.sheltered(o)) continue;
       const d = Math.hypot(o.x - ship.x, o.y - ship.y);

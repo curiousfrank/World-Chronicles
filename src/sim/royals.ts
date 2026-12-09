@@ -251,14 +251,13 @@ export class RoyalSystem {
   private trouble(civ: Civ, t: Tour): boolean {
     const sim = this.sim;
     const R = CONFIG.royals;
-    const foe = sim.war.enemyOf(civ.id);
     let near = Infinity;
     let nx = t.x;
     let ny = t.y;
     let n = 0;
     const foes: { kind: 'soldier' | 'party'; ref: unknown; d: number }[] = [];
     for (const s of sim.war.soldiers) {
-      if (foe === null || s.civId !== foe || s.hp <= 0 || s.routed) continue;
+      if (!sim.war.isFoe(civ.id, s.civId) || s.hp <= 0 || s.routed) continue;
       const d = Math.hypot(s.x - t.x, s.y - t.y);
       if (d > R.sightTiles) continue;
       n++;

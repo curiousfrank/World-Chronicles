@@ -171,9 +171,9 @@ export class SpySystem {
       const keen = S.sendChance[trait] ?? S.sendChance.default;
       const out = new Set(this.missions.filter((m) => m.civId === civ.id && m.job === 'look').map((m) => m.targetCivId));
       // Neighbours first, nearest first; at war, the enemy before all.
-      const enemy = sim.war.enemyOf(civ.id);
       const others = sim.war.neighbours(civ).filter((o) => !out.has(o.id) && !this.realmIntel(civ.id, o.id));
-      others.sort((a, b) => (a.id === enemy ? -1 : b.id === enemy ? 1 : 0));
+      const isE = (o: { id: number }) => (sim.war.isFoe(civ.id, o.id) ? 0 : 1);
+      others.sort((a, b) => isE(a) - isE(b));
       for (const other of others) {
         if (this.out(civ.id) >= S.maxOut) break;
         if (!sim.rng.chance(keen)) continue;
@@ -220,8 +220,7 @@ export class SpySystem {
     const sim = this.sim;
     const A = CONFIG.spies.agitate;
     if (trait === 'kind' || this.out(civ.id) >= CONFIG.spies.maxOut) return;
-    const enemy = sim.war.enemyOf(civ.id);
-    const foes = sim.war.neighbours(civ).filter((o) => o.id === enemy || this.grudge(civ.id, o.id));
+    const foes = sim.war.neighbours(civ).filter((o) => sim.war.isFoe(civ.id, o.id) || this.grudge(civ.id, o.id));
     const chance = (foes.length > 0 ? A.atWarChance : A.peaceChance) * (trait === 'cruel' ? 2 : 1);
     if (!sim.rng.chance(chance)) return;
     const pool = foes.length > 0 ? foes : sim.war.neighbours(civ);

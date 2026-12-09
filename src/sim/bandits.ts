@@ -456,7 +456,7 @@ export class BanditSystem {
       if (!ch || !ch.alive) return false;
       const home = sim.civ(h.captive.civId);
       const holder = sim.civ(h.holderCivId);
-      const atWar = sim.war.enemyOf(h.holderCivId) === h.captive.civId;
+      const atWar = sim.war.isFoe(h.holderCivId, h.captive.civId);
       if (!home || !home.alive || !holder || !holder.alive || !atWar) {
         // Peace: prisoners go home.
         ch.captive = false;

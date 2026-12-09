@@ -560,11 +560,12 @@ function groundsRow(v: Village): { label: string; value: string } {
 }
 
 function warRow(v: Village): InfoRow {
-  const enemy = sim.war.enemyOf(v.civId);
+  const enemies = sim.war.enemiesOf(v.civId);
   const soldiers = sim.war.soldiers.filter((s) => s.civId === v.civId).length;
-  if (enemy === null) return { label: 'War', value: 'at peace' };
-  if (sim.war.disheartened(v.civId)) return { label: 'War', value: `with ${sim.civ(enemy)?.name ?? '?'} (${soldiers} soldiers, lost heart)` };
-  return { label: 'War', value: `with ${sim.civ(enemy)?.name ?? '?'} (${soldiers} soldiers)` };
+  if (enemies.length === 0) return { label: 'War', value: 'at peace' };
+  const names = enemies.map((e) => sim.civ(e)?.name ?? '?').join(' and ');
+  if (sim.war.disheartened(v.civId)) return { label: 'War', value: `with ${names} (${soldiers} soldiers, lost heart)` };
+  return { label: 'War', value: `with ${names} (${soldiers} soldiers)` };
 }
 
 function heroRows(v: Village): InfoRow[] {

@@ -324,7 +324,8 @@ export const CONFIG = {
     allyMinTrust: 30,
     allyChance: 0.45,
     lapseBelow: 5,
-    defendChance: 0.55, // the base chance an ally answers a call to defend...
+    defendChance: 0.55,
+    frontChance: 0.6, // an ally able to, declares war itself rather than only sending men // the base chance an ally answers a call to defend...
     joinAttackChance: 0.2, // ...or to join an attack
     perOpinion: 0.004,
     perTrustHonour: 0.006,
@@ -833,6 +834,23 @@ export const CONFIG = {
     // whose borders touch its own. Traits, hunger and crowding change it.
     // Every nation's aim is to rule the whole land: wars come steadily, and are fought to take and keep towns.
     baseChancePerYear: 0.06,
+    // Fighting on more than one front: only with strength to spare, and getting out when overwhelmed.
+    multiWar: {
+      secondAtTowns: 3, // a realm this many towns strong may fight two wars at once...
+      thirdAtTowns: 10, // ...and three at this many (a kind or wise ruler one fewer)
+      spareRatio: 1.3, // its strength must be this many times all the enemies it already fights...
+      frontRatio: 1.15, // ...and this many times those enemies plus the new one
+      distracted: 2, // a people already at war is a tempting target
+      extraFront: 0.75, // each war already being fought halves the will to start another
+      bearRatio: 0.9, // fighting enemies this much stronger than itself, a nation seeks to get out of a war
+      tributeShare: 0.3, // suing for peace, it offers this share of its treasury...
+      tributeMax: 3000,
+      acceptBase: 0.25, // ...and the attacker accepts with this chance, more if:
+      stretchedAccept: 0.3, // it is fighting other wars too
+      acceptByTrait: { kind: 0.25, cruel: -0.2, wise: 0.15, foolish: 0.05, brave: -0.1 } as Record<string, number>,
+      perTribute: 0.6, // the gold offered against its own treasury
+      winningRefuse: 0.25, // less if it has already taken towns in this war
+    },
     restYears: 2, // after a war, a nation rests and rebuilds this long before starting another
     cruelBonus: 0.05,
     braveBonus: 0.03,

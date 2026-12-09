@@ -339,16 +339,15 @@ export class SackSystem {
       let finished = !v || looters.length === 0 || sack.months > K.maxMonths || (sack.houses.length === 0 && sack.works.length === 0 && looters.every((s) => s.lootAt === undefined));
       // Word of a relief army on its way: better to leave with what they have than lose it all, and their lives.
       if (!finished && v) {
-        const foe = v.civId === sack.civId ? sim.war.enemyOf(sack.civId) : v.civId;
         // Only a real army on its way counts: not townsfolk, disarmed men walking home, or the beaten and fleeing.
-        const coming = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && !s.routed && !s.disarmed && s.state !== 'return' && s.kind !== 'militia' && Math.hypot(s.x - v.x, s.y - v.y) < K.reliefSightTiles).length;
+        const coming = sim.war.soldiers.filter((s) => (v.civId === sack.civId ? sim.war.isFoe(sack.civId, s.civId) : s.civId === v.civId) && s.hp > 0 && !s.routed && !s.disarmed && s.state !== 'return' && s.kind !== 'militia' && Math.hypot(s.x - v.x, s.y - v.y) < K.reliefSightTiles).length;
         // Weighed against the whole host at hand, not only the men busy plundering.
         const host = sim.war.soldiers.filter((s) => s.civId === sack.civId && s.hp > 0 && !s.routed && Math.hypot(s.x - v.x, s.y - v.y) < K.reliefSightTiles).length;
         // The longer they stay, and the more they have already, the readier they are to go.
         const greed = Math.max(0, 1 - sack.months / K.maxMonths);
         if (coming >= K.reliefMin && coming >= host * K.reliefFear * (0.5 + greed)) {
           finished = true;
-          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Hearing that ${coming} soldiers of ${sim.civ(foe!)?.name ?? 'the enemy'} were coming to relieve ${v.name}, its plunderers loaded what they had taken and made off before they could be caught.` });
+          sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Hearing that ${coming} soldiers of ${v.civId === sack.civId ? 'the enemy' : sim.civ(v.civId)?.name ?? 'the enemy'} were coming to relieve ${v.name}, its plunderers loaded what they had taken and made off before they could be caught.` });
         }
       }
       if (v) sim.looted.set(v.id, sim.tick);
@@ -498,8 +497,9 @@ export class SackSystem {
         }
       }
       // Caught on the road.
-      const foe = sim.war.enemyOf(w.civId);
-      const hunters = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && !s.routed && Math.hypot(s.x - w.x, s.y - w.y) < K.catchTiles).length;
+      const hunterList = sim.war.soldiers.filter((s) => sim.war.isFoe(w.civId, s.civId) && s.hp > 0 && !s.routed && Math.hypot(s.x - w.x, s.y - w.y) < K.catchTiles);
+      const foe = hunterList[0]?.civId ?? null;
+      const hunters = hunterList.length;
       const rogues = sim.bandits.parties.filter((p) => Math.hypot(p.x - w.x, p.y - w.y) < K.catchTiles).reduce((n, p) => n + p.n, 0);
       if (hunters + rogues > w.guards * 2) {
         this.seized(w, foe, hunters >= rogues);
@@ -524,8 +524,9 @@ export class SackSystem {
   private caught(w: Wagon, done: Set<Wagon>): boolean {
     const sim = this.sim;
     const K = S();
-    const foe = sim.war.enemyOf(w.civId);
-    const hunters = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && !s.routed && Math.hypot(s.x - w.x, s.y - w.y) < K.catchTiles).length;
+    const hunterList = sim.war.soldiers.filter((s) => sim.war.isFoe(w.civId, s.civId) && s.hp > 0 && !s.routed && Math.hypot(s.x - w.x, s.y - w.y) < K.catchTiles);
+    const foe = hunterList[0]?.civId ?? null;
+    const hunters = hunterList.length;
     const rogues = sim.bandits.parties.filter((p) => Math.hypot(p.x - w.x, p.y - w.y) < K.catchTiles).reduce((n, p) => n + p.n, 0);
     if (hunters + rogues <= w.guards * 2) return false;
     this.seized(w, foe, hunters >= rogues);

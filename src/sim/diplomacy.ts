@@ -104,8 +104,7 @@ export class DiplomacySystem {
     // Long years of peace and trade breed goodwill.
     if (f === undefined || sim.tick - f > D.peacefulYears * yr) t += D.peaceful;
     // A common enemy: both at war with the same people, or both wronged by it.
-    const ea = sim.war.enemyOf(a.id);
-    if (ea !== null && ea === sim.war.enemyOf(b.id)) t += D.sharedEnemy;
+    if (sim.war.enemiesOf(a.id).some((e) => sim.war.isFoe(b.id, e))) t += D.sharedEnemy;
     // A dangerous neighbour both share draws them together; a much stronger neighbour is feared.
     const sa = str.get(a.id) ?? 0;
     const sb = str.get(b.id) ?? 0;
@@ -166,8 +165,7 @@ export class DiplomacySystem {
       for (const b of civs) {
         if (b.id <= a.id || this.allied(a.id, b.id) || !sim.metPairs.has(pairKey(a.id, b.id))) continue;
         if (this.alliesOf(b.id).length >= D.maxAllies) continue;
-        const w = sim.war.warOf(a.id);
-        if (w && (w.attackerId === b.id || w.defenderId === b.id)) continue;
+        if (sim.war.isFoe(a.id, b.id)) continue;
         if (this.opinionOf(a.id, b.id) < D.allyAt || this.opinionOf(b.id, a.id) < D.allyAt) continue;
         // A nation with a name for treachery finds few who will swear with it.
         if (Math.min(this.trustOf(a.id), this.trustOf(b.id)) < D.allyMinTrust) continue;
@@ -222,11 +220,16 @@ export class DiplomacySystem {
     if (cause !== 'rebellion' && cause !== 'civil war') {
       for (const c of sim.livingCivs()) if (c.id !== attacker.id && c.id !== defender.id && sim.metPairs.has(pairKey(c.id, defender.id))) this.shift(c.id, attacker.id, -D.aggression * Math.max(0, this.opinionOf(c.id, defender.id)) / 50);
     }
+    // (An ally that joins a war does not in turn call its own allies: alliances do not drag the whole world in.)
+    if (cause === 'alliance') return;
     for (const [side, foe, called] of [[defender, attacker, D.defendChance], [attacker, defender, D.joinAttackChance]] as [Civ, Civ, number][]) {
       for (const ally of this.alliesOf(side.id)) {
         if (ally.id === foe.id) continue;
-        // An ally already at war has its own fight to see to; it is excused, and nobody holds it against them.
-        if (sim.war.warOf(ally.id)) continue;
+        // Already fighting that foe: the alliance is honoured as it is.
+        if (sim.war.isFoe(ally.id, foe.id)) continue;
+        // An ally with its own wars to fight, and no strength to spare, is excused; nobody holds it against them.
+        const front = sim.war.canOpenFront(ally, foe);
+        if (sim.war.warOf(ally.id) && !front) continue;
         const r = sim.characters.get(ally.chiefId);
         if (!r) continue;
         // Will it answer? Liking for its ally, its own good name, its ruler's temper, and whether it dares the foe.
@@ -234,6 +237,15 @@ export class DiplomacySystem {
         if (sim.war.strength(foe) > sim.war.strength(ally) * D.dareRatio) p -= D.fearful;
         if (this.opinionOf(ally.id, foe.id) > D.friendOfFoe) p -= D.fearful;
         if (sim.rng.chance(Math.max(0.05, Math.min(0.95, p)))) {
+          // Strong enough and close enough: it declares war itself and opens a second front. Otherwise it sends men or gold.
+          if (front && sim.rng.chance(D.frontChance)) {
+            this.earn(ally.id, D.honourTrust);
+            this.shift(side.id, ally.id, D.honourOpinion);
+            this.deed(r, 'honoured');
+            sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${this.ruler(ally)} of ${ally.name} came to the aid of ${side.name}, declaring war on ${foe.name} and marching on it from the other side.` });
+            sim.war.declareWar(ally, foe, 'alliance', null);
+            continue;
+          }
           const sent = sim.war.sendAid(ally, side, foe);
           this.earn(ally.id, D.honourTrust);
           this.shift(side.id, ally.id, D.honourOpinion);
@@ -307,19 +319,19 @@ export class DiplomacySystem {
     const sim = this.sim;
     const D = CONFIG.diplomacy;
     for (const a of sim.livingCivs()) {
-      if (sim.war.warOf(a.id)) continue;
       const r = sim.characters.get(a.chiefId);
       if (!r) continue;
       const temper = (D.stabByTrait[r.trait] ?? 0) * (0.5 + sim.lords.ambition(r));
       if (temper <= 0) continue;
       for (const b of this.alliesOf(a.id)) {
-        if (sim.war.warOf(b.id)) continue;
+        if (!sim.war.canOpenFront(a, b)) continue;
+        const busy = !!sim.war.warOf(b.id);
         if (!sim.war.neighbours(a).some((c) => c.id === b.id)) continue;
         const ratio = sim.war.strength(a) / Math.max(1, sim.war.strength(b));
         if (ratio < D.stabRatio) continue;
         // Worn down by a war lately ended: the moment to strike.
         const lately = sim.war.restingSince(b.id);
-        const worn = lately !== undefined && sim.tick - lately < D.stabWornYears * CONFIG.time.ticksPerYear;
+        const worn = busy || (lately !== undefined && sim.tick - lately < D.stabWornYears * CONFIG.time.ticksPerYear);
         if (!sim.rng.chance(temper * (worn ? 2 : 1) * Math.max(0, 1 - this.opinionOf(a.id, b.id) / 100))) continue;
         this.allies.delete(pairKey(a.id, b.id));
         this.earn(a.id, -D.stabTrust);
@@ -327,7 +339,7 @@ export class DiplomacySystem {
         this.shift(b.id, a.id, -100);
         for (const c of sim.livingCivs()) if (c.id !== a.id && c.id !== b.id && sim.metPairs.has(pairKey(c.id, a.id))) this.shift(c.id, a.id, -D.stabOthers);
         this.deed(r, 'betrayed');
-        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${r.name} ${r.family} of ${a.name} broke their alliance with ${b.name} without warning and marched on their old friends while they were still weak from war.` });
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${r.name} ${r.family} of ${a.name} broke their alliance with ${b.name} without warning and marched on their old friends while they were ${busy ? 'busy with another war' : 'still weak from war'}.` });
         sim.war.declareWar(a, b, 'treachery', null);
         break;
       }

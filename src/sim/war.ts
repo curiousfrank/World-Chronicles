@@ -351,10 +351,52 @@ export class WarSystem {
     return this.wars.find((w) => !w.over && (w.attackerId === civId || w.defenderId === civId));
   }
 
+  /** The enemy in a nation's first war (for the few things that want one name); see enemiesOf for all of them. */
   enemyOf(civId: number): number | null {
     const w = this.warOf(civId);
     if (!w) return null;
     return w.attackerId === civId ? w.defenderId : w.attackerId;
+  }
+
+  /** Bumped whenever a war starts or ends, so the table of who is at war with whom is rebuilt. */
+  private warsVer = 0;
+  private hostileVer = -1;
+  private hostile = new Map<number, Set<number>>();
+
+  private foesMap(): Map<number, Set<number>> {
+    if (this.hostileVer !== this.warsVer) {
+      this.hostile.clear();
+      for (const w of this.wars) {
+        if (w.over) continue;
+        for (const [a, b] of [[w.attackerId, w.defenderId], [w.defenderId, w.attackerId]]) {
+          let s = this.hostile.get(a);
+          if (!s) this.hostile.set(a, (s = new Set()));
+          s.add(b);
+        }
+      }
+      this.hostileVer = this.warsVer;
+    }
+    return this.hostile;
+  }
+
+  /** Are these two peoples at war with each other (in any war)? */
+  isFoe(a: number, b: number): boolean {
+    return a !== b && !!this.foesMap().get(a)?.has(b);
+  }
+
+  /** Every people a nation is at war with. */
+  enemiesOf(civId: number): number[] {
+    return [...(this.foesMap().get(civId) ?? [])].sort((x, y) => x - y);
+  }
+
+  /** Every war a nation is fighting. */
+  warsOf(civId: number): War[] {
+    return this.wars.filter((w) => !w.over && (w.attackerId === civId || w.defenderId === civId));
+  }
+
+  /** The war between two peoples, if they are fighting one. */
+  warBetween(a: number, b: number): War | undefined {
+    return this.wars.find((w) => !w.over && ((w.attackerId === a && w.defenderId === b) || (w.attackerId === b && w.defenderId === a)));
   }
 
   soldiersOf(civId: number): Soldier[] {
@@ -386,15 +428,27 @@ export class WarSystem {
 
     // Will anyone start a new war?
     const G = w.strategy;
+    // A nation fighting more wars than it can bear sues for peace, or calls off its own attacks, to survive.
+    this.seekPeace();
+    const M = w.multiWar;
     for (const civ of sim.livingCivs()) {
-      if (this.warOf(civ.id)) continue;
+      // A nation may fight on more than one front, but only with strength to spare: what it already fights is
+      // weighed against what it has, and a second (or third) war is opened only against a foe it can still beat.
+      const fighting = this.warsOf(civ.id);
+      // (Wars it is defending in count against its strength below, but not against how many it will start.)
+      if (fighting.filter((x) => x.attackerId === civ.id).length >= this.maxWars(civ)) continue;
+      const mine = this.strength(civ);
+      const committed = this.enemiesOf(civ.id).reduce((n, e) => n + this.strength(this.sim.civ(e)!), 0);
+      if (fighting.length > 0 && mine < committed * M.spareRatio) continue;
       // Every ruler means to rule the whole land in the end, but a nation rests and rebuilds a few years between wars.
       if (sim.tick - (this.restFrom.get(civ.id) ?? -1e9) < w.restYears * CONFIG.time.ticksPerYear) continue;
       // With spies' reports on a people, a ruler weighs its towns one by one and goes for the best
       // prize it can take at good odds, or leaves that people alone. Without, it marches blind on the
       // nearest town, and only against a people about its own size.
       const options = this.neighbours(civ)
-        .filter((o) => !this.warOf(o.id) && !sim.diplomacy.allied(civ.id, o.id) && (this.peaceUntil.get(pairKey(civ.id, o.id)) ?? 0) <= sim.tick)
+        .filter((o) => !this.isFoe(civ.id, o.id) && !sim.diplomacy.allied(civ.id, o.id) && (this.peaceUntil.get(pairKey(civ.id, o.id)) ?? 0) <= sim.tick)
+        // Another front only against a foe that, with everything else, it can still outmatch.
+        .filter((o) => fighting.length === 0 || mine >= (committed + this.strength(o)) * M.frontRatio)
         .map((o) => ({ other: o, spied: !!sim.spies.realmIntel(civ.id, o.id), plan: sim.spies.plan(civ, o) }))
         .filter((o) => !o.spied || o.plan);
       options.sort((x, y) => (y.plan?.score ?? -1) - (x.plan?.score ?? -1));
@@ -412,6 +466,10 @@ export class WarSystem {
         let base = wc.chance + stain * CONFIG.outlaws.warPerStigma + (sim.isRebel(other.id) ? CONFIG.rebels.warChanceAgainst : 0) + (sim.spies.grudge(civ.id, other.id) ? G.grudge : 0);
         // Good odds make a ruler bolder; a town that weakly held tempts even a peaceful one.
         if (plan) base = base * Math.max(G.chanceMin, Math.min(G.chanceMax, plan.odds / G.chanceAt)) + (plan.odds >= G.opportunityOdds ? G.opportunity : 0);
+        // A people already at war with someone else is distracted: a tempting moment to strike.
+        if (this.warOf(other.id)) base *= M.distracted;
+        // Opening a second front takes nerve; a third, more.
+        if (fighting.length > 0) base *= Math.pow(M.extraFront, fighting.length);
         // War is bought with coin: an empty treasury keeps a ruler at home, a full one makes them bold.
         const chance = base * this.warChest(civ);
         let cause = stain > CONFIG.outlaws.lawfulBelow && sim.rng.chance(0.5) ? 'outlaws' : wc.cause;
@@ -420,6 +478,77 @@ export class WarSystem {
           this.declare(civ, other, cause, plan?.target ?? null, plan?.aim);
           break;
         }
+      }
+    }
+  }
+
+  /** Could this nation take on this foe as well as everything it is already fighting? */
+  canOpenFront(civ: Civ, foe: Civ): boolean {
+    const M = CONFIG.war.multiWar;
+    const fighting = this.warsOf(civ.id);
+    if (fighting.filter((x) => x.attackerId === civ.id).length >= this.maxWars(civ) || this.isFoe(civ.id, foe.id)) return false;
+    if (!this.neighbours(civ).some((o) => o.id === foe.id)) return false;
+    const committed = this.enemiesOf(civ.id).reduce((n, e) => n + this.strength(this.sim.civ(e)!), 0);
+    return this.strength(civ) >= (committed + this.strength(foe)) * M.frontRatio;
+  }
+
+  /** How many wars at once a nation will take on: more for a big realm, and for a bold ruler. */
+  private maxWars(civ: Civ): number {
+    const M = CONFIG.war.multiWar;
+    const towns = this.sim.villagesOf(civ.id).length;
+    let n = 1 + (towns >= M.secondAtTowns ? 1 : 0) + (towns >= M.thirdAtTowns ? 1 : 0);
+    const t = this.sim.characters.get(civ.chiefId)?.trait;
+    if (t === 'wise' || t === 'kind') n = Math.max(1, n - 1);
+    return n;
+  }
+
+  /**
+   * Once a year a nation weighs the wars it is in. If its enemies together are too much for it, it gets out of
+   * one: an attack of its own is called off (the army comes home to defend), or it sues one of its attackers for
+   * peace, offering gold. An attacker that is itself stretched, or that is offered enough, accepts.
+   */
+  private seekPeace(): void {
+    const sim = this.sim;
+    const M = CONFIG.war.multiWar;
+    for (const civ of sim.livingCivs()) {
+      const wars = this.warsOf(civ.id).filter((x) => !x.raid || x.attackerId === civ.id);
+      if (wars.length < 2) continue;
+      const mine = this.strength(civ);
+      const total = wars.reduce((n, x) => n + this.strength(sim.civ(x.attackerId === civ.id ? x.defenderId : x.attackerId)!), 0);
+      if (mine >= total * M.bearRatio) continue;
+      // Rebels and claimants to the throne are not bargained with.
+      const open = wars.filter((x) => {
+        const other = sim.civ(x.attackerId === civ.id ? x.defenderId : x.attackerId)!;
+        return !(other.rebelOf === civ.id || civ.rebelOf === other.id) && x.yielded === undefined;
+      });
+      if (open.length === 0) continue;
+      // First, its own attacks: called off, the soldiers marched home to defend what it has.
+      const mineAtk = open.filter((x) => x.attackerId === civ.id).sort((a, b) => this.strength(sim.civ(b.defenderId)!) - this.strength(sim.civ(a.defenderId)!));
+      if (mineAtk.length > 0) {
+        const x = mineAtk[mineAtk.length - 1];
+        const foe = sim.civ(x.defenderId)!;
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Beset on more than one front, ${sim.char(civ.chiefId).name} of ${civ.name} called off the war on ${foe.name} and brought the army home to defend the realm.` });
+        this.endWar(x, 'truce');
+        continue;
+      }
+      // Then, sue an attacker for peace: the one most likely to take it.
+      let best: { war: War; p: number; gold: number } | null = null;
+      for (const x of open) {
+        const foe = sim.civ(x.attackerId)!;
+        const gold = Math.min(civ.treasury * M.tributeShare, M.tributeMax);
+        const stretched = this.warsOf(foe.id).length > 1 ? M.stretchedAccept : 0;
+        const trait = sim.characters.get(foe.chiefId)?.trait ?? 'brave';
+        const winning = (x.taken ?? 0) > 0 ? M.winningRefuse : 0;
+        const p = M.acceptBase + stretched + (M.acceptByTrait[trait] ?? 0) + gold / Math.max(1, foe.treasury + gold) * M.perTribute - winning + sim.diplomacy.opinionOf(foe.id, civ.id) * 0.003;
+        if (!best || p > best.p) best = { war: x, p, gold };
+      }
+      if (!best) continue;
+      const foe = sim.civ(best.war.attackerId)!;
+      if (sim.rng.chance(Math.max(0.02, Math.min(0.9, best.p)))) {
+        civ.treasury -= best.gold;
+        foe.treasury += best.gold;
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Fighting on more than one front, ${sim.char(civ.chiefId).name} of ${civ.name} sued ${foe.name} for peace and paid ${Math.round(best.gold)} gold to be left alone.` });
+        this.endWar(best.war, 'truce');
       }
     }
   }
@@ -477,10 +606,9 @@ export class WarSystem {
 
   /** War that doesn't wait on the usual reasons: a rebellion to put down, or a civil war. Any war either side is in ends first. */
   declareWar(attacker: Civ, defender: Civ, cause: string, target: Village | null): void {
-    for (const war of this.wars) {
-      if (war.over) continue;
-      if ([war.attackerId, war.defenderId].some((id) => id === attacker.id || id === defender.id)) this.endWar(war, 'truce');
-    }
+    // Any war already between the two ends first; wars with others go on.
+    const old = this.warBetween(attacker.id, defender.id);
+    if (old) this.endWar(old, 'truce');
     this.declare(attacker, defender, cause, target);
   }
 
@@ -519,6 +647,7 @@ export class WarSystem {
     war.goals = cause === 'rebellion' || cause === 'civil war' ? 1 : this.campaignGoals(attacker, defender);
     war.taken = 0;
     this.wars.push(war);
+    this.warsVer++;
     if (crossing) this.navy.begin(war, crossing);
     sim.emit({
       kind: 'warDeclared',
@@ -639,7 +768,11 @@ export class WarSystem {
       if (v === skip) continue;
       if (v.population < w.minVillageToRaise) continue;
       if (this.navy.landOf(v) !== land) continue;
-      const already = this.soldiers.filter((s) => s.homeId === v.id).length;
+      // Men already out in this war count in full; those away in another war count for half (a town can send
+      // men to two wars, but not its whole share to each).
+      let already = 0;
+      for (const s of this.soldiers) if (s.homeId === v.id) already += s.warId === war.id ? 1 : 0.5;
+      already = Math.floor(already);
       // A disloyal village sends fewer men, or none; and every man taken costs the crown some loyalty.
       let want = Math.floor(v.population * share * sim.loyalty.compliance(v)) - already;
       if (want > 0) sim.loyalty.conscripted(v, want);
@@ -1587,7 +1720,8 @@ export class WarSystem {
         continue;
       }
       // Pillage an enemy town's stores nearby.
-      const foe = this.enemyOf(s.civId);
+      const pw = this.wars.find((x) => x.id === s.warId && !x.over);
+      const foe = pw ? (pw.attackerId === s.civId ? pw.defenderId : pw.attackerId) : null;
       if (foe !== null && s.state !== 'return') {
         let robbed = false;
         for (const v of owns(foe)) {
@@ -2091,7 +2225,7 @@ export class WarSystem {
   sendAid(ally: Civ, side: Civ, foe: Civ): { men: number; gold: number } {
     const sim = this.sim;
     const D = CONFIG.diplomacy;
-    const war = this.warOf(side.id);
+    const war = this.warBetween(side.id, foe.id);
     const target = war ? sim.village(war.targetId) : undefined;
     if (!war || !target) return { men: 0, gold: 0 };
     // Toward the fight: the attacker's men gather with the host; the defender's at the threatened town.
@@ -2130,7 +2264,6 @@ export class WarSystem {
     const gold = ally.treasury * D.aidGoldShare;
     ally.treasury -= gold;
     side.treasury += gold;
-    void foe;
     return { men: 0, gold };
   }
 
@@ -2534,11 +2667,10 @@ export class WarSystem {
     const a = CONFIG.war.alarm;
     const r2 = a.tiles * a.tiles;
     for (const v of this.sim.villages) {
-      const foe = this.enemyOf(v.civId);
       let threat = false;
       for (const s of this.soldiers) {
         if (s.hp <= 0 || s.civId === v.civId) continue;
-        if (s.civId !== foe && s.state !== 'fight') continue;
+        if (!this.isFoe(v.civId, s.civId) && s.state !== 'fight') continue;
         const dx = s.x - v.x;
         const dy = s.y - v.y;
         if (dx * dx + dy * dy <= r2) {
@@ -2551,7 +2683,7 @@ export class WarSystem {
       if (threat || shut) {
         const walled = (this.sim.forts.fortOf(v)?.level ?? 0) > 0;
         // Under siege nobody gets out to the fields at all, walls or not.
-        const share = shut ? a.walledShare : this.besieged(v) && this.enemyOf(v.civId) !== null ? a.besiegedShare : walled ? a.walledShare : a.openShare;
+        const share = shut ? a.walledShare : this.besieged(v) ? a.besiegedShare : walled ? a.walledShare : a.openShare;
         if (v.alarm < 0.1 && v.population >= 20) this.sim.emit({ kind: 'villagersFled', tick: this.sim.tick, villageName: v.name, walled });
         v.alarm = shut ? share : Math.max(v.alarm, share);
       } else {
@@ -2629,8 +2761,8 @@ export class WarSystem {
   }
 
   private nearestEnemy(s: Soldier, grid: Map<number, Soldier[]>, range: number, only?: (o: Soldier) => boolean): Soldier | null {
-    const enemy = this.enemyOf(s.civId);
-    if (enemy === null) return null;
+    const foes = this.foesMap().get(s.civId);
+    if (!foes || foes.size === 0) return null;
     const w = this.sim.world.width;
     const r = Math.ceil(range);
     let best: Soldier | null = null;
@@ -2642,7 +2774,7 @@ export class WarSystem {
         const list = grid.get((cy + dy) * w + (cx + dx));
         if (!list) continue;
         for (const o of list) {
-          if (o.civId !== enemy || o.hp <= 0 || o.disarmed) continue;
+          if (o.hp <= 0 || o.disarmed || !foes.has(o.civId)) continue;
           if (only && !only(o)) continue;
           const d = Math.hypot(o.x - s.x, o.y - s.y);
           if (d < bestD || (d === bestD && best && o.id < best.id)) {
@@ -3212,7 +3344,8 @@ export class WarSystem {
     if (foe.hp <= 0 && shooter) this.felled(shooter, foe);
     else if (foe.hp <= 0 && !foe.killedBy) {
       // An arrow from a tower on the walls.
-      const by = this.enemyOf(foe.civId);
+      const fw = this.wars.find((x) => x.id === foe.warId);
+      const by = fw ? (fw.attackerId === foe.civId ? fw.defenderId : fw.attackerId) : this.enemyOf(foe.civId);
       if (by !== null) {
         foe.killedBy = by;
         const c = this.sim.civ(by);
@@ -3954,7 +4087,7 @@ export class WarSystem {
       this.fieldsForts = this.sim.forts.version;
       this.fieldsNav = nav.version;
     }
-    const foe = this.enemyOf(civId) ?? v.civId;
+    const foe = this.isFoe(civId, v.civId) ? v.civId : this.enemyOf(civId) ?? v.civId;
     const key = `${v.id}:${civId}`;
     let f = this.fields.get(key);
     if (f) return f;
@@ -4091,7 +4224,8 @@ export class WarSystem {
     // A royal who came to the throne while in the field falls as the chief, below.
     const reigning = !!civ && civ.alive && civ.chiefId === ch.id;
     if (s.leader === 'hero' && civ && !reigning && sim.rng.chance(CONFIG.bandits.heroTakenChance)) {
-      const enemy = this.enemyOf(civ.id);
+      const hw = this.wars.find((x) => x.id === s.warId);
+      const enemy = hw ? (hw.attackerId === civ.id ? hw.defenderId : hw.attackerId) : this.enemyOf(civ.id);
       if (enemy !== null) {
         sim.bandits.takePrisoner(enemy, ch.id, civ.id, s.homeId);
         sim.emit({ kind: 'heroTaken', tick: sim.tick, civName: civ.name, captor: sim.civ(enemy)?.name ?? '?', who: snap(ch), placeName: place });
@@ -4612,8 +4746,7 @@ export class WarSystem {
       }
       if (!best) continue;
       // An escort: more if enemy soldiers are about the army, or outlaws on the roads; the town can only spare so many.
-      const foe = this.enemyOf(civId);
-      const danger = foe === null ? 0 : this.soldiers.filter((s) => s.civId === foe && s.hp > 0 && !s.routed && Math.hypot(s.x - cx, s.y - cy) < W.dangerTiles).length;
+      const danger = this.soldiers.filter((s) => this.isFoe(civId, s.civId) && s.hp > 0 && !s.routed && Math.hypot(s.x - cx, s.y - cy) < W.dangerTiles).length;
       const rogues = sim.bandits.parties.length > 0 ? W.outlawGuards : 0;
       const guards = Math.min(W.maxGuards, Math.floor(best.population * W.guardShare), W.baseGuards + Math.ceil(danger * W.guardsPerFoe) + rogues);
       best.food -= food * (1 + bd / sup.trainCostPerTiles);
@@ -4789,6 +4922,7 @@ export class WarSystem {
   private endWar(war: War, result: string): void {
     const sim = this.sim;
     war.over = true;
+    this.warsVer++;
     if (war.sally) {
       const t = sim.village(war.targetId);
       const f = t ? sim.forts.fortOf(t) : undefined;

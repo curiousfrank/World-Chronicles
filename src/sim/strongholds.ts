@@ -119,8 +119,7 @@ export class StrongholdSystem {
     for (const f of [...this.forts]) {
       if (f.built >= 1) this.victual(f);
       // No building goes on with enemy soldiers close by.
-      const foe = sim.war.enemyOf(f.civId);
-      const unsafe = foe !== null && (f.built < 1 || (f.stone !== undefined && f.stone < 1)) && sim.war.soldiers.some((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - f.x, s.y - f.y) < CONFIG.forts.buildSafeTiles);
+      const unsafe = (f.built < 1 || (f.stone !== undefined && f.stone < 1)) && sim.war.soldiers.some((s) => sim.war.isFoe(f.civId, s.civId) && s.hp > 0 && Math.hypot(s.x - f.x, s.y - f.y) < CONFIG.forts.buildSafeTiles);
       if (f.stone !== undefined && f.stone < 1 && !unsafe) {
         f.stone = Math.min(1, f.stone + 1 / C.stoneUpgrade.months);
         if (f.stone >= 1) sim.claimVersion++;
@@ -132,10 +131,9 @@ export class StrongholdSystem {
         continue;
       }
       // Enemies close by: the garrison shoots, and if outnumbered the fort is stormed.
-      const enemy = sim.war.enemyOf(f.civId);
-      if (enemy === null) continue;
+      if (sim.war.enemiesOf(f.civId).length === 0) continue;
       // Its archers shoot at any enemy passing within bowshot; those who come right up to it may storm it.
-      const inRange = sim.war.soldiers.filter((s) => s.civId === enemy && s.hp > 0 && s.aboard === undefined && !s.disarmed && Math.hypot(s.x - f.x, s.y - f.y) <= C.archerTiles);
+      const inRange = sim.war.soldiers.filter((s) => sim.war.isFoe(f.civId, s.civId) && s.hp > 0 && s.aboard === undefined && !s.disarmed && Math.hypot(s.x - f.x, s.y - f.y) <= C.archerTiles);
       if (inRange.length === 0) continue;
       const near = inRange.filter((s) => Math.hypot(s.x - f.x, s.y - f.y) <= C.stormTiles);
       const stone = (f.stone ?? 0) >= 1;
@@ -158,7 +156,7 @@ export class StrongholdSystem {
       if (near.length === 0) continue;
       if (near.filter((s) => s.hp > 0).length > f.garrison * C.stormRatio * (stone ? C.stoneUpgrade.holds : 1)) {
         const civ = sim.civ(f.civId);
-        sim.emit({ kind: 'strongholdFell', tick: sim.tick, civName: civ?.name ?? '?', fortName: f.name, enemy: sim.civ(enemy)?.name ?? '?', garrison: f.garrison });
+        sim.emit({ kind: 'strongholdFell', tick: sim.tick, civName: civ?.name ?? '?', fortName: f.name, enemy: sim.civ(near[0].civId)?.name ?? '?', garrison: f.garrison });
         this.remove(f, 'stormed');
       }
     }
@@ -200,9 +198,8 @@ export class StrongholdSystem {
     const spare = Math.max(0, home.food - home.population * per * C.homeKeepsYears);
     const load = Math.min(spare, C.foodCap - f.food, CONFIG.war.supply.wagons.loadFood);
     if (load < C.minWagonFood) return;
-    const foe = sim.war.enemyOf(f.civId);
     const W = CONFIG.war.supply.wagons;
-    const danger = foe === null ? 0 : sim.war.soldiers.filter((s) => s.civId === foe && s.hp > 0 && Math.hypot(s.x - f.x, s.y - f.y) < W.dangerTiles).length;
+    const danger = sim.war.soldiers.filter((s) => sim.war.isFoe(f.civId, s.civId) && s.hp > 0 && Math.hypot(s.x - f.x, s.y - f.y) < W.dangerTiles).length;
     const guards = Math.min(W.maxGuards, Math.floor(home.population * W.guardShare), W.baseGuards + Math.ceil(danger * W.guardsPerFoe) + (sim.bandits.camps.length > 0 ? W.outlawGuards : 0));
     if (guards < 1) return;
     home.food -= load;

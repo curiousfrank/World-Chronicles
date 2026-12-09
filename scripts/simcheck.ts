@@ -171,7 +171,10 @@ function runWorld(seed: number): Sim {
       if (!sim.civ(so.civId)?.alive) fail(`Seed ${seed}: a soldier of a dead people is still walking about.`);
     }
     for (const civ of sim.livingCivs()) {
-      if (ws.wars.filter((w) => !w.over && (w.attackerId === civ.id || w.defenderId === civ.id)).length > 1) fail(`${civ.name} is in two wars at once.`);
+      // Several wars at once are allowed now, but never two between the same pair of peoples.
+      const mine = ws.wars.filter((w) => !w.over && (w.attackerId === civ.id || w.defenderId === civ.id));
+      const foes = mine.map((w) => (w.attackerId === civ.id ? w.defenderId : w.attackerId));
+      if (new Set(foes).size !== foes.length) fail(`${civ.name} is in two wars with the same people at once.`);
     }
     for (const e of sim.events) {
       if (e.kind === 'warDeclared') warsSeen.set(seed, (warsSeen.get(seed) ?? 0) + 1);
