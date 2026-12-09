@@ -66,6 +66,10 @@ export interface Soldier {
   auxOf?: number;
   /** Called out by their own town to defend it (the town's id): they stand at home and go back to their trades after. */
   townArms?: number;
+  /** On patrol in their own restless town (its id), keeping order: outside any war. */
+  patrol?: number;
+  /** Where on their round they are walking to. */
+  patrolTo?: { x: number; y: number };
   /** A royal guard: the character they keep close to and protect. */
   guardOf?: number;
   /** What their weapon and armour are made of: 0 wood and leather, 1 bronze, 2 iron, 3 steel. */
@@ -377,6 +381,8 @@ export class WarSystem {
   }
 
   /** Bumped whenever a war starts or ends, so the table of who is at war with whom is rebuilt. */
+  /** Set just before a risen town's war is declared: the street fight stands in for its levy. */
+  rising = false;
   private warsVer = 0;
   private hostileVer = -1;
   private hostile = new Map<number, Set<number>>();
@@ -677,10 +683,15 @@ export class WarSystem {
       target: target.name,
       cause,
     });
+    const rising = this.rising;
+    this.rising = false;
     this.raise(war, attacker.id);
-    this.raise(war, defender.id);
+    // A town that has just risen has no army and no royal guard: only the townsfolk who rose (see beginRising).
+    if (!rising) {
+      this.raise(war, defender.id);
+      this.callLeaders(war, defender);
+    }
     this.callLeaders(war, attacker);
-    this.callLeaders(war, defender);
     // Each side's allies are called to its aid.
     sim.diplomacy.warBegun(attacker, defender, cause);
     // Against a raid, a governor may take up a sword and lead the defence of their own town.
@@ -1687,6 +1698,8 @@ export class WarSystem {
     const wanting = new Map<string, number>();
     for (const s of this.soldiers) {
       if (s.hp <= 0 || s.aboard !== undefined || s.leader || s.kind === 'militia') continue;
+      // The town watch eats at home.
+      if (s.patrol !== undefined && s.warId < 0) continue;
       if (s.food === undefined) s.food = sup.startMonths;
       const camped = s.state === 'siege' || s.state === 'guard';
       // Salt pork goes further than the same food eaten fresh at home.
@@ -2261,7 +2274,8 @@ export class WarSystem {
     let soldiers = 0;
     for (const s of this.soldiers) {
       if (s.civId !== war.attackerId || s.hp <= 0 || s.aboard !== undefined || s.routed) continue;
-      if (Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) > near) continue;
+      // (The town's patrols are in its streets wherever they are on their rounds.)
+      if (s.patrol !== v.id && Math.hypot(s.x - v.x - 0.5, s.y - v.y - 0.5) > near) continue;
       s.warId = war.id;
       s.goalId = v.id;
       s.townArms = v.id;
@@ -2524,6 +2538,115 @@ export class WarSystem {
         }
       }
     }
+  }
+
+  /**
+   * A restless town keeps soldiers on its streets: the watch walks its rounds, and is there in numbers when
+   * the town rises. The angrier the town, the more of them; when it calms down, they go back to their trades.
+   * With an enemy at the gates, they join the town's defence.
+   */
+  private patrols(): void {
+    const sim = this.sim;
+    const P = CONFIG.unrest.patrol;
+    const have = new Map<number, Soldier[]>();
+    for (const s of this.soldiers) {
+      if (s.patrol === undefined || s.hp <= 0) continue;
+      let l = have.get(s.patrol);
+      if (!l) have.set(s.patrol, (l = []));
+      l.push(s);
+    }
+    for (const [vid, list] of have) {
+      // Fighting a rising in the streets: they are busy.
+      if (this.risings.has(vid)) {
+        have.delete(vid);
+        continue;
+      }
+      const v = sim.village(vid);
+      // The town lost, or gone over to someone else: they go home (or are simply townsfolk again).
+      if (!v || list.some((s) => s.civId !== v.civId)) {
+        // The town's watch melts back into the town (they never left its rolls).
+        for (const s of list) if (s.warId < 0 || this.wars.find((w) => w.id === s.warId)?.over !== false) s.hp = -999;
+        have.delete(vid);
+      }
+    }
+    for (const v of sim.villages) {
+      const civ = sim.civ(v.civId);
+      if (!civ || !civ.alive || sim.isRebel(civ.id)) continue;
+      const mine = have.get(v.id) ?? [];
+      const u = sim.unrest.tension(v);
+      // An enemy army at the town: the patrol joins its defence.
+      const war = this.wars.find((w) => !w.over && w.defenderId === v.civId && w.targetId === v.id);
+      if (war) {
+        for (const s of mine) if (s.warId !== war.id && (s.warId < 0 || this.wars.find((w) => w.id === s.warId)?.over !== false)) {
+          s.warId = war.id;
+          s.goalId = v.id;
+          s.townArms = v.id;
+        }
+        continue;
+      }
+      if (u < P.standDown || v.population < P.minPeople) {
+        // Calm again: back to their trades.
+        // (They were townsfolk all along, counted among its people: they simply go back to their work.)
+        for (const s of mine) if (s.warId < 0 || this.wars.find((w) => w.id === s.warId)?.over !== false) s.hp = -999;
+        continue;
+      }
+      if (u < P.from && mine.length === 0) continue;
+      const want = sim.unrest.patrolWanted(v, u);
+      let n = Math.min(want - mine.length, CONFIG.war.maxSoldiersInWorld - this.soldiers.length);
+      if (n <= 0) continue;
+      const first = mine.length === 0;
+      const stub = { id: -1, attackerId: -1, defenderId: v.civId, targetId: v.id } as War;
+      const kinds: TroopClass[] = ['spear', 'spear', 'sword'];
+      let posted = 0;
+      // The watch are townsmen on duty: they stay on the town's rolls (and eat at home), and only a death costs it.
+      while (n-- > 0) {
+        const s = this.spawn(stub, v.civId, v, v.x + 0.5, v.y + 0.5, null, null);
+        s.kind = kinds[(mine.length + posted) % kinds.length];
+        s.hp = troop(s.kind).hp + this.armourBonus(v.civId);
+        s.state = 'guard';
+        s.patrol = v.id;
+        posted++;
+      }
+      if (first && posted > 0) {
+        const lord = sim.governors.person(v);
+        const who = civ.capitalId === v.id ? `The crown` : lord ? `${lord.name} ${lord.family}, ${sim.lords.title(v)} of ${v.name},` : `The elders of ${v.name}`;
+        sim.emit({ kind: 'roadNews', tick: sim.tick, text: `${who} put ${posted} soldiers on the streets of ${v.name} to keep the restless town in order.` });
+      }
+    }
+  }
+
+  /** Walking the rounds of the town. */
+  private patrolStep(s: Soldier): void {
+    const sim = this.sim;
+    const v = sim.village(s.patrol!);
+    if (!v || v.civId !== s.civId) {
+      s.hp = -999; // the watch of a town that is no longer theirs melts back into it
+      return;
+    }
+    // Back from a war (a rising, or the town's defence): on the rounds again.
+    if (s.warId >= 0) {
+      s.warId = -1;
+      s.townArms = undefined;
+      s.foeId = null;
+    }
+    const r = Math.min(CONFIG.town.maxRadius - 1, 1.5 + Math.sqrt(v.huts) * 0.45);
+    if (!s.patrolTo || Math.hypot(s.patrolTo.x - s.x, s.patrolTo.y - s.y) < 0.4) {
+      s.patrolTo = undefined;
+      for (let k = 0; k < 6 && !s.patrolTo; k++) {
+        const a = sim.rng.next() * Math.PI * 2;
+        const d = r * Math.sqrt(sim.rng.next());
+        const x = v.x + 0.5 + Math.cos(a) * d;
+        const y = v.y + 0.5 + Math.sin(a) * d;
+        if (walkable(sim.world, Math.floor(x), Math.floor(y))) s.patrolTo = { x, y };
+      }
+      // A pause at a corner now and then.
+      if (!s.patrolTo || sim.rng.chance(0.3)) {
+        s.state = 'guard';
+        return;
+      }
+    }
+    s.state = 'march';
+    if (!this.moveToward(s, s.patrolTo.x, s.patrolTo.y)) s.patrolTo = undefined;
   }
 
   /** Armed villagers struck in a fight may lose their nerve and run for home. */
@@ -2800,6 +2923,7 @@ export class WarSystem {
     this.feedArmies();
     this.learn();
     this.streetFights();
+    this.patrols();
     this.callTownArms();
     this.betrayals();
     this.callMilitia();
@@ -2921,7 +3045,14 @@ export class WarSystem {
     const dead = this.soldiers.filter((s) => s.hp <= 0);
     if (dead.length > 0) {
       this.soldiers = this.soldiers.filter((s) => s.hp > 0);
-      for (const d of dead) this.died(d);
+      for (const d of dead) {
+        // A watchman killed is a townsman lost (they were never taken off the town's rolls).
+        if (d.patrol !== undefined && d.hp > -999) {
+          const pv = this.sim.village(d.patrol);
+          if (pv && pv.population > 1) pv.population--;
+        }
+        this.died(d);
+      }
     }
   }
 
@@ -2986,7 +3117,7 @@ export class WarSystem {
         return;
       }
       if (Math.hypot(home.x + 0.5 - s.x, home.y + 0.5 - s.y) < 1) {
-        home.population++;
+        if (s.patrol === undefined) home.population++;
         this.stowKit(s, home);
         s.hp = -999; // home among the townsfolk, not dead
         return;
@@ -3006,6 +3137,10 @@ export class WarSystem {
     }
 
     // War over (or our people gone, or they fled): walk home.
+    if (s.patrol !== undefined && !s.routed && (!war || war.over)) {
+      this.patrolStep(s);
+      return;
+    }
     if (!war || war.over || s.routed) {
       s.state = 'return';
       s.foeId = null;
@@ -3160,7 +3295,8 @@ export class WarSystem {
           s.hp = -999;
           return;
         }
-        home.population++;
+        // The town watch never left the town's rolls.
+        if (s.patrol === undefined) home.population++;
         this.stowKit(s, home);
         // Wounded, they mend at home over the months: called up again too soon, they march out still hurt.
         const hurt = (s.topHp ?? s.hp) - s.hp;

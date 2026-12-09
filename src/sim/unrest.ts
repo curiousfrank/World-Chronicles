@@ -112,14 +112,19 @@ export class UnrestSystem {
       }
     }
     const guards = new Map<number, number>();
-    for (const s of sim.war.soldiers) if (s.hp > 0 && s.state === 'guard') guards.set(s.homeId, (guards.get(s.homeId) ?? 0) + 1);
+    const patrol = new Map<number, number>();
+    for (const s of sim.war.soldiers) {
+      if (s.hp <= 0) continue;
+      if (s.patrol !== undefined) patrol.set(s.patrol, (patrol.get(s.patrol) ?? 0) + 1);
+      else if (s.state === 'guard') guards.set(s.homeId, (guards.get(s.homeId) ?? 0) + 1);
+    }
     for (const v of [...sim.villages]) {
       const civ = sim.civ(v.civId);
       if (!civ) continue;
       const loyal = sim.loyalty.of(v);
       let u = this.of(v);
       const stir = Math.max(0, U.moodBelow - v.mood) * U.perMoodPoint + Math.max(0, U.loyaltyBelow - loyal) * U.perLoyaltyPoint + this.agitatorsIn(v).length * U.perAgitator;
-      const calm = U.calm + Math.max(0, v.mood - U.happyAbove) * U.perHappyPoint + this.police(v) * U.police.calmPerLevel + Math.min(U.guardCalmMax, (guards.get(v.id) ?? 0) * U.perGuard);
+      const calm = U.calm + Math.max(0, v.mood - U.happyAbove) * U.perHappyPoint + this.police(v) * U.police.calmPerLevel + Math.min(U.guardCalmMax, (guards.get(v.id) ?? 0) * U.perGuard) + Math.min(U.patrol.calmMax, (patrol.get(v.id) ?? 0) * U.patrol.calmEach);
       u = Math.max(0, Math.min(100, u + stir - calm));
       this.byVillage.set(v.id, u);
       if (v.population < U.minPeople) continue;
@@ -127,8 +132,21 @@ export class UnrestSystem {
         this.rise(v, civ, null);
         continue;
       }
-      if (u >= U.riotFrom && sim.rng.chance(U.riotChance + ((u - U.riotFrom) / (100 - U.riotFrom)) * U.riotChanceMore)) this.riot(v);
+      const watched = Math.min(1, (patrol.get(v.id) ?? 0) / Math.max(1, this.patrolWanted(v)));
+      if (u >= U.riotFrom && sim.rng.chance((U.riotChance + ((u - U.riotFrom) / (100 - U.riotFrom)) * U.riotChanceMore) * (1 - U.patrol.riotCut * watched))) this.riot(v);
     }
+  }
+
+  /** How many soldiers a town this restless keeps on its streets. */
+  /** How troubled the town is, for keeping order: its unrest, or its disloyalty if that is worse. */
+  tension(v: Village): number {
+    const P = CONFIG.unrest.patrol;
+    return Math.max(this.of(v), (P.disloyalBelow - this.sim.loyalty.of(v)) * P.disloyalWeight);
+  }
+
+  patrolWanted(v: Village, u = this.tension(v)): number {
+    const P = CONFIG.unrest.patrol;
+    return Math.min(P.max, Math.max(P.min, Math.round(v.population * P.share * (u / 50))));
   }
 
   private riot(v: Village): void {

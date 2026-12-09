@@ -1724,6 +1724,19 @@ export const CONFIG = {
       crushedYears: 5, // ...for this long
       crushedLoyalty: 8,
     },
+    patrol: {
+      from: 25, // a town this restless puts soldiers on its streets...
+      standDown: 12, // ...and sends them home once it has calmed below this
+      share: 0.08, // how many: this share of the people, times unrest/50...
+      min: 2,
+      max: 24, // ...within these
+      riotCut: 0.6, // a fully patrolled town riots this much less often
+      calmEach: 0.1, // and each soldier on patrol calms it this much a month...
+      calmMax: 1.5, // ...up to this
+      minPeople: 10, // even a village keeps a watch, if it has the people
+      disloyalBelow: 45, // a disloyal town is watched too: it counts as this much unrest per point of loyalty below this...
+      disloyalWeight: 2, // ...times this
+    },
     police: {
       maxLevel: 3,
       coinsPerLevel: 8, // a year, from the treasury, per level of each town's secret police house

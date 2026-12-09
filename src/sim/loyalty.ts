@@ -186,7 +186,9 @@ export class LoyaltySystem {
     this.byVillage.delete(v.id);
     this.brink.delete(v.id);
     this.takenTick.delete(v.id);
+    sim.war.rising = true;
     const war = sim.war.declareWar(civ, rebel, 'rebellion', v);
+    sim.war.rising = false;
     if (!war) {
       // The crown cannot reach it to fight: the town is simply free.
       sim.emit({ kind: 'villageRevolted', tick: sim.tick, villageName: v.name, oldCiv: civ.name, newCiv: rebel.name, leader: snap(leader), wasGovernor: gov !== null });
