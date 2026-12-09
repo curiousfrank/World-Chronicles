@@ -148,6 +148,8 @@ export interface Soldier {
   face?: number;
   /** Locked in a shield wall this substep (front-rank swords and spears under a seasoned general). */
   shieldWall?: boolean;
+  /** Charging out in a final stand: never runs, and sells their life dear. */
+  lastStand?: boolean;
 }
 
 /** A second army split off from the main host, under its own leader, sent against another town. */
@@ -178,7 +180,8 @@ export interface War {
   /** The enemy village the attackers are trying to take. */
   targetId: number;
   /** The besieged are sallying out: how many went out, and until when. */
-  sally?: { from: number; until: number } | null;
+  /** A sally under way; `last` marks a final stand: the starving garrison charges out to die fighting, and never turns back. */
+  sally?: { from: number; until: number; last?: boolean; slain?: number; started?: number } | null;
   /** No new sally before this tick (after one is beaten back). */
   sallyReady?: number;
   /** A raid: burn and loot the town and go home, rather than take it and hold it. */
@@ -2678,8 +2681,10 @@ export class WarSystem {
   /** Damage dealt, as a factor, from the soldier's general (a horse lord's riders hit harder, and so on). */
   private dealt(s: Soldier): number {
     const d = this.commandOf(s).fx.damage;
-    if (!d) return 1;
-    return 1 + (d.all ?? 0) + (s.leader ? 0 : d[s.kind] ?? 0);
+    // Men with nothing left to lose fight like it.
+    const fury = s.lastStand ? CONFIG.siege.lastStand.fury : 1;
+    if (!d) return fury;
+    return (1 + (d.all ?? 0) + (s.leader ? 0 : d[s.kind] ?? 0)) * fury;
   }
 
   /** Aim added to a bowman's shot by their general. */
@@ -2691,8 +2696,8 @@ export class WarSystem {
   /** How readily a soldier runs (deserting hungry or unpaid, or fleeing when the chief falls), as a factor. */
   private nerve(s: Soldier, fear = false): number {
     const fx = this.commandOf(s).fx;
-    // Under an unyielding leader, nobody runs from fear.
-    if (fear && fx.noSurrender) return 0;
+    // Under an unyielding leader, or making a final stand, nobody runs from fear.
+    if (s.lastStand || (fear && fx.noSurrender)) return 0;
     // Fed on salt pork, men stand firmer; and veterans far firmer than raw levies.
     const pork = 1 - CONFIG.animals.porkNerve * this.porkShare(s.civId);
     const steady = 1 + CONFIG.troops.xp.moralePerLevel * (s.level ?? 0);
@@ -3034,7 +3039,7 @@ export class WarSystem {
     }
 
     // Defending archers near a walled town go up onto the walls rather than fight in the street.
-    if (war && !war.over && !s.routed && s.state !== 'return' && s.civId === war.defenderId && troop(s.kind).ranged) {
+    if (war && !war.over && !s.routed && !s.lastStand && s.state !== 'return' && s.civId === war.defenderId && troop(s.kind).ranged) {
       const home = sim.village(s.goalId);
       if (home && sim.forts.fortOf(home) && Math.hypot(home.x - s.x, home.y - s.y) < CONFIG.town.maxRadius + 4 && this.climbWall(s, war, home)) return;
     }
@@ -3179,7 +3184,11 @@ export class WarSystem {
       return;
     }
 
-    // A town's own men stand at home: they meet the enemy only when it comes to them.
+    // A town's own men stand at home: they meet the enemy only when it comes to them (or charge out with the rest in a last stand).
+    if (s.lastStand && war && war.sally?.last) {
+      this.sallyStep(s, war, goal);
+      return;
+    }
     if (s.townArms !== undefined) {
       const d = Math.hypot(goal.x + 0.5 - s.x, goal.y + 0.5 - s.y);
       if (d < 1.8) {
@@ -3281,7 +3290,7 @@ export class WarSystem {
       const p = this.intercepts.get(war.id)!;
       s.state = 'march';
       if (!this.moveToward(s, p.x, p.y)) this.march(s, goal);
-    } else if (war && war.sally && s.civId === war.defenderId && !troop(s.kind).ranged && !s.leader) {
+    } else if (war && war.sally && s.civId === war.defenderId && (war.sally.last ? s.lastStand : !troop(s.kind).ranged && !s.leader)) {
       // Sallying out to break the siege.
       this.sallyStep(s, war, goal);
     } else if (war && troop(s.kind).ranged && this.climbWall(s, war, goal)) {
@@ -4386,6 +4395,10 @@ export class WarSystem {
     const sim = this.sim;
     const l = CONFIG.leaders;
     s.kills++;
+    if (s.lastStand) {
+      const st = this.wars.find((w) => !w.over && w.sally?.last && w.defenderId === s.civId)?.sally;
+      if (st) st.slain = (st.slain ?? 0) + 1;
+    }
     if (!foe.killedBy) {
       foe.killedBy = s.civId;
       const c = sim.civ(s.civId);
@@ -4580,9 +4593,14 @@ export class WarSystem {
     const sim = this.sim;
     const w = CONFIG.war;
     const fort = sim.forts.fortOf(target);
-    if (!fort) return;
     const near = (s: Soldier, r: number) => Math.hypot(target.x + 0.5 - s.x, target.y + 0.5 - s.y) < r;
     const R = this.siegeReach(target);
+    if (war.sally?.last) {
+      this.lastStandGoes(war, target, R);
+      return;
+    }
+    if (this.lastStandBegins(war, target, R)) return;
+    if (!fort) return;
     const defenders = this.soldiers.filter((s) => s.civId === war.defenderId && s.hp > 0 && !s.routed && near(s, R)).length;
     const attackers = this.soldiers.filter((s) => s.civId === war.attackerId && s.hp > 0 && near(s, R)).length;
     if (war.sally) {
@@ -4605,6 +4623,66 @@ export class WarSystem {
     war.sally = { from: defenders, until: sim.tick + w.sallyMonths };
     sim.forts.sallying.add(fort.id);
     sim.emit({ kind: 'sallyOut', tick: sim.tick, villageName: target.name, defenders, attackers, why: relief ? 'relief' : hungry ? 'hungry' : 'strong' });
+  }
+
+  /**
+   * A garrison that is starving, with no help coming, and will not open its gates, does not wait to die of
+   * hunger: every man who can hold a weapon charges out at the besiegers, to take as many with them as they can.
+   * An unyielding commander leads it out as soon as hunger bites; others when the months of hunger wear on.
+   */
+  private lastStandBegins(war: War, v: Village, R: number): boolean {
+    const sim = this.sim;
+    const L = CONFIG.siege.lastStand;
+    if (war.yielded !== undefined || war.raid) return false;
+    const starving = war.starving ?? 0;
+    if (starving < L.starveMonths) return false;
+    const near = (s: Soldier) => s.hp > 0 && Math.hypot(v.x + 0.5 - s.x, v.y + 0.5 - s.y) < R;
+    const garrison = this.soldiers.filter((s) => s.civId === war.defenderId && !s.routed && !s.aboard && near(s));
+    const foes = this.soldiers.filter((s) => s.civId === war.attackerId && near(s));
+    // A garrison that outnumbers its besiegers simply sallies; a last stand is the few against the many.
+    if (garrison.length < 2 || foes.length < 3 || foes.length <= garrison.length) return false;
+    // Help on the road: worth holding on for.
+    if (this.reliefCount(war, v, R, R + 18) > 0) return false;
+    const proud = this.unyielding(war, v, garrison);
+    if (!proud && !sim.rng.chance(Math.min(1, L.chance * (1 + starving - L.starveMonths)))) return false;
+    for (const s of garrison) {
+      s.lastStand = true;
+      s.routed = false;
+      s.onWall = undefined;
+      s.wallGoal = undefined;
+    }
+    war.sally = { from: garrison.length, until: Infinity, last: true, slain: 0, started: sim.tick };
+    const fort = sim.forts.fortOf(v);
+    if (fort) sim.forts.sallying.add(fort.id);
+    const lead = sim.lords.leaderFor(v) ?? null;
+    const who = lead ? `${lead.who.name} ${lead.who.family}, ${lead.role === 'hero' ? 'hero' : sim.lords.title(v)} of ${v.name}, led` : 'Its captains led';
+    sim.emit({ kind: 'roadNews', tick: sim.tick, text: `Starving, with no help coming, ${v.name} would not yield. ${who} all ${garrison.length} of its defenders out of the gates in a last charge against ${foes.length} ${sim.civ(war.attackerId)?.name ?? 'enemy'} besiegers, to sell their lives as dearly as they could.` });
+    return true;
+  }
+
+  /** A final stand goes on until the defenders or the besiegers are all gone. */
+  private lastStandGoes(war: War, v: Village, R: number): void {
+    const sim = this.sim;
+    const st = war.sally!;
+    const left = this.soldiers.filter((s) => s.civId === war.defenderId && s.hp > 0 && s.lastStand);
+    const foesLeft = this.soldiers.filter((s) => s.civId === war.attackerId && s.hp > 0 && Math.hypot(v.x + 0.5 - s.x, v.y + 0.5 - s.y) < R + 6).length;
+    if (left.length > 0 && foesLeft > 0 && sim.tick - (st.started ?? sim.tick) < CONFIG.siege.lastStand.maxMonths) return;
+    const slain = st.slain ?? 0;
+    for (const s of left) s.lastStand = undefined;
+    war.sally = null;
+    war.sallyReady = sim.tick + CONFIG.war.sallyCooldownMonths;
+    const fort = sim.forts.fortOf(v);
+    if (fort) sim.forts.sallying.delete(fort.id);
+    const foe = sim.civ(war.attackerId)?.name ?? 'the enemy';
+    sim.emit({
+      kind: 'roadNews',
+      tick: sim.tick,
+      text: left.length === 0
+        ? `The last charge of ${v.name} was over: all ${st.from} of its defenders fell, and took ${slain} soldiers of ${foe} with them.`
+        : foesLeft === 0
+          ? `The last charge of ${v.name} broke the siege: ${left.length} of its ${st.from} defenders lived${slain > 0 ? `, and ${slain} soldiers of ${foe} lay dead` : `, and the besiegers fell back`}.`
+          : `The last charge of ${v.name} spent itself: ${left.length} of its ${st.from} defenders lived to fall back inside, and ${slain} soldiers of ${foe} lay dead.`,
+    });
   }
 
   /** Out through the nearest gate and at the besiegers. */
@@ -5128,6 +5206,7 @@ export class WarSystem {
     war.over = true;
     this.warsVer++;
     if (war.sally) {
+      for (const s of this.soldiers) if (s.lastStand && s.civId === war.defenderId) s.lastStand = undefined;
       const t = sim.village(war.targetId);
       const f = t ? sim.forts.fortOf(t) : undefined;
       if (f) sim.forts.sallying.delete(f.id);

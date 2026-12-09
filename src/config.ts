@@ -1852,6 +1852,12 @@ export const CONFIG = {
     hopelessRatio: 0.35, // ...and only when its defenders are fewer than this share of the besiegers (victory all but impossible)
     yieldChance: 0.3, // even then, each month it gives in only with this chance...
     levelSteadies: 0.35, // ...divided by (1 + this x the garrison's average rank): veterans hold on far longer
+    lastStand: {
+      starveMonths: 3, // a garrison starving this many months, with no help coming, may charge out in a final stand (an unyielding one does)...
+      chance: 0.2, // ...each month with this chance, more for each month longer it starves
+      fury: 1.3, // men with nothing left to lose hit this much harder (and never run)
+      maxMonths: 36, // a stand that has not ended by then is over (it takes months to reach the siege lines)
+    },
     reliefShare: 0.14, // most of its towns' people a nation will call up to relieve a besieged town
     reliefOutnumber: 1.3, // the relief army it aims to send, against the besiegers' numbers
     reliefOdds: 0.8, // a ruler won't send men to certain death: needs at least this share of the besiegers' numbers
